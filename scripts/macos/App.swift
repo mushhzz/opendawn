@@ -230,7 +230,7 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     private func prepareWindow(browser: Bool = false, reload: Bool = false) {
         guard opening == nil && !shuttingDown else { return }
-        opening = Task { @MainActor in
+        opening = Task { @MainActor [self] in
             defer { opening = nil }
             do {
                 try await services.prepare()
