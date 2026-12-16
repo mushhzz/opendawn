@@ -507,3 +507,14 @@
     margin-right: 0;
   }
 }
+
+.task-deadline {
+  color: var(--ink);
+  font-weight: 500;
+}
+.task-proposal .task-deadline {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  gap: 5px;
+}

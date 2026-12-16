@@ -88,6 +88,9 @@ function emailItem(connector: Connector, message: Data): SourceItem {
       .slice(0, 32)
       .map((value) => value.address || value.name),
     unread: Array.isArray(message.labelIds) && message.labelIds.includes('UNREAD'),
+    threadId: id(message.threadId || message.id),
+    sentByMe: Array.isArray(message.labelIds) && message.labelIds.includes('SENT'),
+    promotion: Array.isArray(message.labelIds) && message.labelIds.includes('CATEGORY_PROMOTIONS'),
     inInbox:
       Array.isArray(message.labelIds) && message.labelIds.includes('INBOX') && !blockedMail(message.labelIds),
     url: mailUrl(connector.name, id(message.threadId || message.id)),

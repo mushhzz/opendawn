@@ -1,0 +1,127 @@
+import { taskDeadline, type BriefItem, type Message, type Task } from '../../shared/app.ts'
+import type { SourceItem } from '../../shared/connectors.ts'
+import { localBrief } from '../brief.ts'
+import { citation } from '../context.ts'
+import { agenda } from '../structured.ts'
+import { zoned } from '../time.ts'
+import type { Job, Store } from '../store.ts'
+import { dueTime, hash, revision } from './assess.ts'
+import type { Changes } from './state.ts'
+
+function sortByPriority(a: Task, b: Task, zone: string) {
+  return (
+    Number(b.priority) - Number(a.priority) ||
+    (dueTime(a.due, zone) ?? Infinity) - (dueTime(b.due, zone) ?? Infinity) ||
+    b.updatedAt - a.updatedAt
+  )
+}
+
+function nextStep(task: Task) {
+  if (task.finding?.kind === 'prepare') return 'I can prepare an agenda and pull in related material.'
+  if (task.finding?.kind === 'commitment') return 'I can outline the next steps.'
+  if (task.finding?.kind === 'waiting') return 'I can suggest a follow-up.'
+  if (task.finding?.sources[0].kind === 'mail') return 'I can draft a reply for your review.'
+  return 'I can pull together the next steps.'
+}
+
+/** An imminent event still gets one heads-up when the invitation has not
+ * changed since the morning brief. A calendar entry need not be a task. */
+function calendarItems(s: Store, j: Job, rows: SourceItem[], now: number, shown: Task[]) {
+  const events = rows.filter((i) => i.kind === 'event')
+  if (j.mode === 'brief') return events
+  const seen = s.getMeta<string[]>('eventHeadsUp', [])
+  const next = events
+    .filter((i) => {
+      const time = Date.parse(i.start || i.date)
+      return (
+        !i.allDay && time > now && time <= now + 90 * 60000 && !seen.includes(hash(j.compose.channel, revision(i)))
+      )
+    })
+    .slice(0, 3)
+  if (next.length)
+    s.meta('eventHeadsUp', [...seen, ...next.map((i) => hash(j.compose.channel, revision(i)))].slice(-150))
+  return next.filter((i) => !shown.some((t) => t.sourceId === i.id))
+}
+
+export function renderUpdate(
+  s: Store,
+  j: Job,
+  rows: SourceItem[],
+  changes: Changes,
+  now: number,
+): Partial<Message> | undefined {
+  const { timezone: zone, name } = s.settings
+  const daily = j.mode === 'brief'
+  const itemsById = new Map(rows.map((i) => [i.id, i]))
+  const pending = daily
+    ? s
+        .all('tasks')
+        .filter(
+          (t) =>
+            t.channel === j.compose.channel &&
+            t.status === 'suggested' &&
+            t.finding?.sources.every((i) => itemsById.has(i.id)),
+        )
+    : changes.urgent
+  const ranked = pending.toSorted((a, b) => sortByPriority(a, b, zone))
+  const visible = ranked.slice(0, 3)
+  const events = calendarItems(s, j, rows, now, visible)
+  const calendar = agenda(events, zone, now)
+  const sources = new Map(events.map((i) => [i.id, citation(i)]))
+  const entries: BriefItem[] = visible.map((t) => {
+    for (const ref of t.finding!.sources) {
+      const item = itemsById.get(ref.id)
+      if (item) sources.set(item.id, citation(item))
+    }
+    const source = [...sources.keys()].indexOf(t.sourceId!) + 1
+    const due = t.due ? 'Due ' + taskDeadline(t.due, zone) + '. ' : ''
+    return {
+      title: t.title,
+      task: t.id,
+      status: t.status,
+      detail: due + t.summary + ' ' + nextStep(t),
+      source: source || undefined,
+    }
+  })
+  const open = daily ? localBrief(s, j, []).brief?.items || [] : []
+  const main = [...entries, ...open].slice(0, 3)
+  const more = [
+    ...ranked.slice(3).map((t) => t.id),
+    ...open.slice(Math.max(0, 3 - entries.length)).map((i) => i.task!),
+    ...changes.added.filter((t) => !daily && !t.priority).map((t) => t.id),
+  ].slice(0, 3)
+  if (!calendar && !main.length) return
+  const hour = zoned(now, zone).hour
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const intro = daily
+    ? greeting +
+      (name && name !== 'You' ? ', ' + name.split(' ')[0] : '') +
+      '.' +
+      (main.length ? ' Here’s where I’d start.' : '')
+    : main.length
+      ? main.length === 1
+        ? 'One thing needs your attention.'
+        : 'A few things need your attention.'
+      : 'Coming up on your calendar.'
+  const text = [
+    intro,
+    calendar,
+    main.map((i) => '- ' + i.title + ' · ' + i.detail + (i.source ? ' [' + i.source + ']' : '')).join('\n'),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+  return {
+    text,
+    brief: { intro, calendar, items: main, ...(more.length && { more }) },
+    sources: [...sources.values()],
+  }
+}
+
+export function historySummary(changes: Changes) {
+  const notes = [
+    changes.added.length && changes.added.length + ' new suggestion' + (changes.added.length === 1 ? '' : 's'),
+    changes.updated && changes.updated + ' updated',
+    changes.retired && changes.retired + ' retired',
+  ].filter(Boolean)
+  return notes.length ? 'Tasks · ' + notes.join(' · ') : 'No new priority items.'
+}

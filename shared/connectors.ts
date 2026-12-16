@@ -174,6 +174,10 @@ export interface SourceItem {
   from?: string
   to?: string[]
   unread?: boolean
+  /** Provider conversation reference. Only meaningful within one connector. */
+  threadId?: string
+  sentByMe?: boolean
+  promotion?: boolean
   /** Gmail message membership at the time of this read. Other sources omit it. */
   inInbox?: boolean
   start?: string

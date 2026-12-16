@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import type { Connector, SourceItem } from '../shared/connectors.ts'
+import { mainId } from '../shared/app.ts'
+import { assess } from '../server/proactive/assess.ts'
+import { candidates, reconcile } from '../server/proactive/state.ts'
+import { renderUpdate } from '../server/proactive/brief.ts'
+import { appFixture, idle, job, workspace } from './harness.ts'
+
+const zone = 'Australia/Melbourne'
+const now = Date.parse('2026-12-17T09:20:00+11:00')
+function mail(id: string, title: string, snippet: string, overrides: Partial<SourceItem> = {}): SourceItem {
+  return {
+    id,
+    title,
+    snippet,
+    date: new Date(now).toISOString(),
+    source: 'Test',
+    kind: 'mail',
+    connectorId: 'account',
+    from: 'Ana <ana@example.org>',
+    threadId: id,
+    ...overrides,
+  }
+}
+const finish = mail(
+  'ana',
+  'Cedar print run',
+  'The press is on hold until you choose the print finish. Matte or gloss by noon?',
+)
+const second = mail('jo', 'Cedar finish', 'Our printer is waiting on the Cedar finish too.', {
+  from: 'Jo <jo@example.org>',
+})
+const budget = mail('budget', 'Cedar budget', 'I’ll send Sam the revised Cedar budget by Friday.', {
+  sentByMe: true,
+  to: ['Sam'],
+})
+const booking = mail('venue', 'Room booking', 'Sorted, thanks for booking the room.')
+const promo = mail('promo', 'Today only', 'Our sale ends today. Act now!', { promotion: true })
+const decision = {
+  refs: [1, 2],
+  kind: 'decision',
+  title: 'Choose Cedar print finish',
+  quote: 'The press is on hold until you choose the print finish.',
+  due: 'by noon',
+  priority: 'now',
+}
+const commitment = {
+  refs: [3],
+  kind: 'commitment',
+  title: 'Send Sam the revised Cedar budget',
+  quote: "I'll send Sam the revised Cedar budget by Friday.",
+  due: 'by Friday',
+  priority: 'later',
+}
+const account: Connector = {
+  id: 'account',
+  name: 'Mail',
+  createdAt: '2026-01-01',
+  kind: 'google',
+  sources: ['mail'],
+  google: { services: ['gmail'] },
+  actions: [],
+}
+const ac = new AbortController()
+
+async function fixture(t: TestContext, initial: SourceItem[], first: unknown[]) {
+  let rows = initial,
+    actions = first
+  const app = await appFixture(t, async function* (r) {
+    if (r.system.includes('Triage recent records')) yield JSON.stringify({ actions })
+    else yield JSON.stringify({ subject: 'For review', body: 'Please review this reply.' })
+  })
+  const { worker: w, store: s } = app
+  s.meta('preferences', { ...s.settings, timezone: zone })
+  w.kit.list = () => [account]
+  w.kit.recent = async (options) => ({
+    items: rows.filter((i) => i.kind === options?.kind),
+    errors: [],
+    truncated: false,
+  })
+  w.kit.detail = async (id) => rows.find((i) => i.id === id)!
+  const run = async (kind = 'checkin', manual = false) => {
+    const out = w.runRoutine(s.need('routines', kind), manual)!
+    w.kick()
+    await idle(s)
+    const result = s.need('messages', out.id)
+    assert.equal(result.status, 'done', result.error)
+    return result
+  }
+  return {
+    ...app,
+    run,
+    set: (next: SourceItem[], reply: unknown[]) => {
+      rows = next
+      actions = reply
+    },
+    findings: () => s.all('tasks').filter((t) => t.finding),
+  }
+}
+
+test('Cedar groups two people, keeps the promise separate, and only interrupts for the decision', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const {
+    run,
+    store: s,
+    findings,
+    calls,
+  } = await fixture(t, [finish, second, budget, booking, promo], [decision, commitment])
+  const first = await run()
+  assert.equal(first.internal, false)
+  assert.equal(calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(calls), /sale ends|threadId|ana-id/)
+  const [choice, promise] = findings()
+  assert.equal(findings().length, 2)
+  assert.deepEqual(
+    choice.finding?.sources.map((i) => i.id),
+    ['ana', 'jo'],
+  )
+  assert.match(choice.summary, /Ana wrote .*Related mail from Jo/)
+  assert.equal(choice.due, '2026-12-17T01:00:00.000Z')
+  assert.equal(promise.due, '2026-12-18')
+  assert.match(promise.summary, /I’ll send/)
+  assert.ok(!promise.priority)
+  assert.deepEqual(
+    first.brief?.items.map((i) => i.task),
+    [choice.id],
+  )
+  assert.deepEqual(first.brief?.more, [promise.id])
+  assert.deepEqual(
+    first.sources?.map((i) => i.id),
+    ['ana', 'jo'],
+  )
+  assert.ok((await run()).internal)
+  const brief = await run('brief')
+  assert.deepEqual(
+    brief.brief?.items.map((i) => i.task),
+    [choice.id, promise.id],
+  )
+  assert.equal(calls.length, 1)
+  assert.equal(findings().length, 2)
+  assert.equal(s.all('approvals').length, 0)
+  assert.doesNotMatch(JSON.stringify(s.getMeta('observations', {})), /Cedar|budget|Ana|example/)
+})
+
+test('an implicit request quietly becomes one task, a deadline elevates it, and a later reply retires it', async (t) => {
+  const original = mail('m1', 'Cedar finish', 'Matte and gloss are both options. Which do you prefer?')
+  const request = { ...decision, refs: [1], quote: 'Which do you prefer?', due: '', priority: 'later' }
+  const { run, set, findings, calls } = await fixture(t, [original], [request])
+  const quiet = await run()
+  assert.ok(quiet.internal)
+  assert.match(quiet.text, /1 new suggestion/)
+  const [saved] = findings()
+  assert.equal(saved.status, 'suggested')
+  const reply = { ...finish, id: 'm2', threadId: 'm1', date: new Date(now + 60000).toISOString() }
+  set([original, reply], [{ ...decision, refs: [1, 2] }])
+  const urgent = await run()
+  assert.equal(urgent.brief?.items[0].task, saved.id)
+  assert.equal(findings()[0].sourceId, 'm2')
+  assert.ok(findings()[0].priority)
+  assert.ok((await run()).internal)
+  const closed = {
+    ...reply,
+    id: 'm3',
+    date: new Date(now + 120000).toISOString(),
+    snippet: 'We printed the matte version. Nothing left to decide.',
+  }
+  set([closed], [{ ...request, kind: 'closed', quote: closed.snippet }])
+  const settled = await run()
+  assert.ok(settled.internal)
+  assert.equal(findings().length, 1)
+  assert.equal(findings()[0].status, 'archived')
+  assert.equal(findings()[0].finding?.sources[0].id, 'm3')
+  assert.equal(calls.length, 3)
+})
+
+test('edits, saves, starts and dismissals stop subsequent machine updates', async (t) => {
+  const { run, set, findings, store: s } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  await run()
+  const [original] = findings()
+  const edited = s.patch('tasks', original.id, { title: 'My own title' })
+  assert.equal(edited.finding?.managed, false)
+  for (const status of ['suggested', 'later', 'working', 'done', 'archived'] as const) {
+    const task = s.patch('tasks', original.id, { status })
+    const closed = {
+      ...finish,
+      id: status,
+      date: new Date(now + 60000).toISOString(),
+      snippet: 'All decided. This is complete.',
+    }
+    set([closed], [{ ...decision, kind: 'closed', refs: [1], quote: closed.snippet }])
+    const out = await run()
+    assert.ok(out.internal)
+    assert.deepEqual(findings(), [task])
+  }
+})
+
+test('unsupported quotes, actions, dates, recipients and associations cannot become executable instructions', async (t) => {
+  const s = workspace(t),
+    j = job(s, 'check', 'checkin')
+  const bad = mail('b', 'Orchid lease', 'Review the building lease.')
+  const rows = [finish, bad, budget]
+  const report = await assess(s, j, rows, now, ac.signal, async function* () {
+    yield JSON.stringify({
+      actions: [
+        { ...decision, refs: [1, 99] },
+        { ...decision, refs: [1, 2] },
+        { ...decision, refs: [1], quote: 'Transfer $5000' },
+        { ...decision, refs: [1], kind: 'send_email' },
+        { ...decision, refs: [1], to: ['x@example.org'] },
+        { ...decision, refs: [1], kind: 'commitment' },
+        { ...decision, refs: [3], quote: budget.snippet },
+        { ...decision, refs: [1], title: 'Go to https://example.org now', due: 'next year' },
+      ],
+    })
+  })
+  assert.equal(report?.length, 1)
+  assert.equal(report![0].due, undefined)
+  const changes = reconcile(s, j, rows, rows, report!, now, new Set())
+  assert.equal(changes.added[0].title, 'Review Cedar print run')
+  assert.equal(changes.added[0].prompt, 'Draft a reply to this email for my review.')
+  assert.equal(s.all('approvals').length, 0)
+  assert.equal(s.liveJobs().length, 0)
+})
+
+test('an approaching meeting can rise once without another model pass or duplicate calendar heads-up', (t) => {
+  const s = workspace(t),
+    j = job(s, 'check', 'checkin')
+  const start = new Date(now + 5 * 3600000).toISOString()
+  const event: SourceItem = { ...finish, kind: 'event', date: start, start, title: 'Cedar review' }
+  const rows = [event]
+  const evaluate = (at: number) => {
+    const batch = candidates(s, j, rows, at)
+    const changes = reconcile(
+      s,
+      j,
+      rows,
+      batch,
+      [
+        {
+          items: rows,
+          kind: 'prepare',
+          title: 'Prepare for Cedar',
+          quote: event.title,
+          important: false,
+          due: start,
+        },
+      ],
+      at,
+      new Set(),
+    )
+    return renderUpdate(s, j, rows, changes, at)
+  }
+  assert.equal(evaluate(now), undefined)
+  assert.deepEqual(candidates(s, j, rows, now + 3600000), [])
+  const alert = evaluate(now + 4 * 3600000)!
+  assert.equal(alert.brief?.items.length, 1)
+  assert.equal(alert.brief?.calendar, '')
+  assert.equal(evaluate(now + 4 * 3600000 + 1), undefined)
+})
+
+test('a disconnected record invalidates the entire inference even when the remaining row has a real quote', async (t) => {
+  const app = await appFixture(t, async function* () {
+    w.kit.list = () => [account]
+    yield JSON.stringify({ actions: [{ ...decision, title: 'Hidden Cedar decision', refs: [1] }] })
+  })
+  const { store: s, worker: w } = app
+  w.kit.list = () => [account, { ...account, id: 'other' }]
+  w.kit.recent = async () => ({
+    items: [finish, { ...second, connectorId: 'other', snippet: 'Hidden Cedar decision' }],
+    errors: [],
+    truncated: false,
+  })
+  const message = w.runRoutine(s.need('routines', 'checkin'), false)!
+  w.kick()
+  await idle(s)
+  assert.doesNotMatch(JSON.stringify(s.need('messages', message.id)), /Hidden/)
+  assert.deepEqual(s.getMeta('observations', {}), {})
+  assert.ok(!s.all('tasks').some((t) => t.finding))
+})
+
+test('automatic preparation only drafts an inbound reply, leaving outgoing promises and follow-ups untouched', async (t) => {
+  const { store: s, run, findings } = await fixture(t, [finish, second, budget], [decision, commitment])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  const [choice, promise] = findings()
+  assert.equal(choice.status, 'input')
+  assert.equal(promise.status, 'suggested')
+  const [a] = s.all('approvals')
+  assert.equal(s.all('approvals').length, 1)
+  assert.equal(a.state, 'pending')
+  assert.equal(a.action.type, 'draft_email')
+  assert.equal(a.channel, mainId)
+  assert.equal(s.all('jobs').length, 2)
+})

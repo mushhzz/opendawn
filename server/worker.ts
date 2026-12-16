@@ -1,4 +1,7 @@
 import { taskTool, scheduleTool } from './chat-tools.ts'
+import { assess } from './proactive/assess.ts'
+import { candidates, reconcile } from './proactive/state.ts'
+import { renderUpdate, historySummary } from './proactive/brief.ts'
 import { runGoal } from './goals/execute.ts'
 import { isRemote } from '../shared/goals.ts'
 import type { ModelConfig } from '../shared/providers.ts'
@@ -263,7 +266,7 @@ export class Worker {
                   ? 'Here’s what you may want to follow up on.'
                   : 'You have something waiting for review.',
               }
-            : { text: 'No new priority items.', internal: Boolean(j.scheduled) }
+            : { text: changes.text || 'No new priority items.', internal: Boolean(j.scheduled) }
       const m = s.patch('messages', j.output, {
         status: 'done',
         activity: undefined,
@@ -506,6 +509,10 @@ export class Worker {
       const checks = digestJob ? await checkQuiet(s, this.kit, j, signal) : []
       signal.throwIfAborted()
       if (digestJob) sources = { ...sources, items: this.backgroundItems(sources.items, readStartedAt) }
+      if (digestJob && !isRemote(j.model) && sources.items.length) {
+        await this.localUpdate(j, sources, checks, readStartedAt, signal)
+        return
+      }
       if (j.mode === 'checkin') {
         const result = this.checkChanges(j, sources, checks)
         if (!result) return
@@ -855,6 +862,79 @@ export class Worker {
         s.step(j.task, message, { status: s.reviewStatus(j.task) || 'failed' })
       })
     }
+  }
+  private async localUpdate(
+    j: Job,
+    result: SearchResult,
+    checks: Awaited<ReturnType<typeof checkQuiet>>,
+    readStartedAt: number,
+    signal: AbortSignal,
+  ) {
+    const s = this.store
+    const rows = candidates(s, j, result.items, Date.now())
+    if (rows.length) this.activity(j, 'Looking for decisions and commitments')
+    const actions = await assess(s, j, rows, Date.now(), signal, this.stream)
+    signal.throwIfAborted()
+    const current = this.backgroundItems(result.items, readStartedAt)
+    if (!actions || current.length !== result.items.length) {
+      // A changed grant invalidates every model inference, including grouping.
+      // Keep literal evidence only, with no second call or automatic draft.
+      if (!current.length && (j.mode === 'checkin' || !openBriefTasks(s, j).length)) {
+        this.finish(j, {}, 'done', checks, true)
+        return
+      }
+      const fallback =
+        j.mode === 'checkin' ? this.checkChanges(j, { ...result, items: current }, checks)?.items : current
+      if (!fallback) return
+      const seen = s.getMeta<Record<string, string>>('seen', {})
+      for (const i of fallback) seen[i.id] = digest(i)
+      s.meta('seen', Object.fromEntries(Object.entries(seen).slice(-400)))
+      this.finish(
+        j,
+        { ...localBrief(s, j, fallback), sourceWarning: 'I could only verify source excerpts on this pass.' },
+        'done',
+        checks,
+      )
+      return
+    }
+    const outlook = new Set(
+      this.kit
+        .list()
+        .filter((c) => c.kind === 'microsoft')
+        .map((c) => c.id),
+    )
+    s.atomic(() => {
+      const now = Date.now()
+      const changes = reconcile(s, j, current, rows, actions, now, outlook)
+      const update = renderUpdate(s, j, current, changes, now)
+      this.finish(j, update || { text: historySummary(changes) }, 'done', checks, !update)
+      if (!s.settings.prepare || !j.scheduled || !j.routine) return
+      let count = 0
+      for (const t of changes.added) {
+        const i = current.find((i) => i.id === t.sourceId)
+        if (
+          !i ||
+          t.finding?.kind === 'waiting' ||
+          i.sentByMe ||
+          outlook.has(i.connectorId) ||
+          (i.kind !== 'mail' && i.kind !== 'event')
+        )
+          continue
+        enqueue(
+          s,
+          {
+            channel: t.channel,
+            task: t.id,
+            sourceId: i.id,
+            text: t.prompt,
+            intent: i.kind === 'mail' ? 'email' : 'task',
+            kind: i.kind === 'event' ? 'document' : undefined,
+          },
+          { noInput: true, scheduled: true, scheduledBy: j.routine },
+        )
+        if (++count === 2) break
+      }
+    })
   }
   private checkChanges(j: Job, result: SearchResult, checks: Awaited<ReturnType<typeof checkQuiet>>) {
     const s = this.store

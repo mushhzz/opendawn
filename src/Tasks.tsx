@@ -36,6 +36,7 @@ import {
   type Message,
   type Routine,
   taskLabels,
+  taskDeadline,
   isRunning,
   mainId,
   scheduleText,
@@ -59,7 +60,7 @@ import {
   timeLabel,
   useAutoSize,
 } from './ui.tsx'
-import { Transcript } from './Chat.tsx'
+import { SourcesRow, Transcript } from './Chat.tsx'
 import { isActiveGoal } from '../shared/goals.ts'
 import { Composer } from './Composer.tsx'
 import { AccountMenu } from './Navigation.tsx'
@@ -197,6 +198,9 @@ function TaskRow({ task }: { task: Task }) {
               {task.priority && <Star size={12} weight="fill" className="prio" />}
             </span>
             <span className="task-excerpt truncate">
+              {task.due && !['done', 'archived'].includes(task.status) && (
+                <span className="task-deadline">Due {taskDeadline(task.due, data.settings.timezone)} · </span>
+              )}
               {status && (
                 <>
                   <span className="status-word">{taskLabels[task.status]}</span>
@@ -326,7 +330,9 @@ function TaskEntry() {
         aria-label="Add a task"
         rows={1}
         ref={input}
-        placeholder={later ? 'Save a task for later' : small ? 'Add a task' : 'Add a task and OpenDawn starts on it'}
+        placeholder={
+          later ? 'Save a task for later' : small ? 'Add a task' : 'Add a task and OpenDawn starts on it'
+        }
         maxLength={20000}
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -729,9 +735,15 @@ function Detail({ task }: { task: Task }) {
         <div className="task-proposal">
           <TaskMark status={task.status} size={26} />
           <h2>{task.title}</h2>
+          {task.due && (
+            <span className="task-deadline">
+              <Clock size={15} /> Due {taskDeadline(task.due, data.settings.timezone)}
+            </span>
+          )}
           <p className="selectable">{task.summary}</p>
+          {task.finding && <SourcesRow items={task.finding.sources} />}
           {task.prompt !== task.summary && <div className="proposal-prompt selectable">{task.prompt}</div>}
-          {task.sourceId && (
+          {task.sourceId && !task.finding && (
             <button className="text-btn" onClick={() => open({ name: 'source', id: task.sourceId! })}>
               View source <ArrowRight />
             </button>
@@ -784,6 +796,8 @@ function Detail({ task }: { task: Task }) {
             {expanded && (
               <div className="step-log selectable">
                 <p>{task.prompt}</p>
+                {task.due && <p>Due {taskDeadline(task.due, data.settings.timezone)}</p>}
+                {task.finding && <SourcesRow items={task.finding.sources} />}
                 {task.steps.map((s, i) => (
                   <div key={s.at + '-' + i}>
                     <time>

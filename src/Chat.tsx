@@ -356,7 +356,7 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
     </>
   )
 }
-function SourcesRow({ items }: { items: Citation[] }) {
+export function SourcesRow({ items }: { items: Citation[] }) {
   const { open } = useApp()
   const [visible, setVisible] = useState(false)
   return (
@@ -441,9 +441,10 @@ function FollowUps({ m, compact = false }: { m: Message; compact?: boolean }) {
   }
   const prep = m.sources?.filter((s) => ['event', 'mail'].includes(s.kind)).slice(0, 3) || []
   const hasActions =
-    m.routine === 'brief' ||
-    m.routine === 'checkin' ||
-    data.tasks.find((t) => t.id === m.task)?.title === 'Morning brief'
+    !m.brief?.intro &&
+    (m.routine === 'brief' ||
+      m.routine === 'checkin' ||
+      data.tasks.find((t) => t.id === m.task)?.title === 'Morning brief')
   const actions = (
     <>
       {pendingMeeting && m.sources?.length ? (
@@ -539,13 +540,20 @@ function FollowUps({ m, compact = false }: { m: Message; compact?: boolean }) {
   )
 }
 function BriefBody({ m }: { m: Message }) {
-  const { data, go, open } = useApp()
+  const { data, go, open, mutate } = useApp()
   if (!m.brief) return null
+  const more = (m.brief.more || [])
+    .map((id) => data.tasks.find((t) => t.id === id && t.status !== 'archived' && t.status !== 'done'))
+    .filter((t): t is Task => !!t)
+  const start = async (task: Task) => {
+    if (await mutate('/tasks/' + task.id + '/start')) go({ view: 'task', channel: task.channel, id: task.id })
+  }
   return (
     <>
-      {m.brief.calendar && <RichText text={m.brief.calendar} sources={m.sources} />}
+      {m.brief.intro && <p className="brief-intro">{m.brief.intro}</p>}
+      {!m.brief.intro && m.brief.calendar && <RichText text={m.brief.calendar} sources={m.sources} />}
       {m.brief.items.length > 0 && (
-        <div className="rich brief-list">
+        <div className={cx('rich brief-list', m.brief.intro && 'with-priorities')}>
           <ul>
             {m.brief.items.map((item, i) => {
               const task = item.task ? data.tasks.find((t) => t.id === item.task) : undefined
@@ -580,19 +588,49 @@ function BriefBody({ m }: { m: Message }) {
                             : source && open({ name: 'source', id: source.id })
                       }
                     >
-                      {task ? <TaskMark size={14} status={item.status || task.status} /> : <Icon size={14} />}
+                      {task ? <TaskMark size={14} status={task.status} /> : <Icon size={14} />}
                       <span className="truncate">{label}</span>
                     </button>
                   ) : (
                     <strong>{item.title}</strong>
                   )}
-                  <span> · {item.detail}</span>
+                  {m.brief?.intro && task?.status === 'suggested' && task.finding && (
+                    <button
+                      type="button"
+                      className="brief-start"
+                      aria-label={'Start ' + task.title}
+                      onClick={() => start(task)}
+                    >
+                      Start
+                    </button>
+                  )}
+                  <span className="brief-detail">
+                    {!m.brief?.intro && ' · '}
+                    {item.detail}
+                  </span>
                 </li>
               )
             })}
           </ul>
         </div>
       )}
+      {more.length > 0 && (
+        <div className="brief-related">
+          <span>Also in Tasks</span>
+          {more.map((t) => (
+            <button
+              key={t.id}
+              className="text-btn"
+              type="button"
+              onClick={() => go({ view: 'task', id: t.id, channel: t.channel })}
+            >
+              <TaskMark status={t.status} size={14} />
+              <span className="truncate">{t.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {m.brief.intro && m.brief.calendar && <RichText text={m.brief.calendar} sources={m.sources} />}
     </>
   )
 }
@@ -1065,6 +1103,7 @@ function MessageWindow({ messages, task }: Conversation) {
   const scroller = useRef<HTMLDivElement>(null),
     list = useRef<HTMLDivElement>(null)
   const sticky = useRef(true)
+  const welcome = useRef(false)
   const [down, setDown] = useState(false)
   const last = messages.at(-1)
   const [range, setRange] = useState(() => {
@@ -1123,6 +1162,7 @@ function MessageWindow({ messages, task }: Conversation) {
       small &&
       messages.some((m) => m.introduction) &&
       messages.every((m) => m.introduction || m.onboarding || m.suggestion)
+    welcome.current = initial
     if (initial) {
       scroller.current.scrollTop = 0
       sticky.current = false
@@ -1136,6 +1176,7 @@ function MessageWindow({ messages, task }: Conversation) {
     let settling = !initial && !route.anchor && !more
     const interacted = () => {
       settling = false
+      welcome.current = false
     }
     const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown']
     for (const event of inputs) viewport.addEventListener(event, interacted, { passive: true })
@@ -1166,7 +1207,9 @@ function MessageWindow({ messages, task }: Conversation) {
       newestUser.id !== previousUser.current?.id &&
       newestUser.createdAt >= (previousUser.current?.createdAt || 0)
     previousUser.current = newestUser
-    if (sent || (last?.id !== initialLast.current && last?.status === 'queued')) {
+    const firstBrief = welcome.current && last?.brief && !route.anchor && !more
+    if (sent || firstBrief || (last?.id !== initialLast.current && last?.status === 'queued')) {
+      welcome.current = false
       initialLast.current = last?.id
       if (route.anchor) {
         go({ ...route, anchor: undefined }, true)

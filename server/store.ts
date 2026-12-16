@@ -288,6 +288,7 @@ export class Store {
     if (kind === 'tasks') {
       const task = next as Task,
         prior = existing as Task
+      if (prior.finding?.managed && !('finding' in changes)) task.finding = { ...prior.finding, managed: false }
       if (task.status === 'done')
         task.resolvedAt = prior.status === 'done' ? (prior.resolvedAt ?? prior.updatedAt) : Date.now()
       else if (task.status !== 'archived') delete task.resolvedAt

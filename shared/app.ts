@@ -76,6 +76,17 @@ export interface BriefItem {
   task?: string
   status?: TaskStatus
 }
+export type FindingKind = 'blocked' | 'decision' | 'request' | 'commitment' | 'waiting' | 'prepare'
+/** Local, read-only evidence behind a task. The prompt used to start it is set by the server. */
+export interface Finding {
+  kind: FindingKind
+  sources: Citation[]
+  /** Account-scoped hashes let later replies update a suggestion in place. */
+  threads: string[]
+  observedAt: number
+  revision: string
+  managed: boolean
+}
 export type ChatLink =
   | import('./projects.ts').ProjectHandoffLink
   | { type: 'web'; query: string; request: string }
@@ -128,7 +139,7 @@ export interface Message extends Entity {
   projectReview?: string
   sources?: Citation[]
   past?: import('./past.ts').PastRef[]
-  brief?: { calendar: string; items: BriefItem[] }
+  brief?: { calendar: string; items: BriefItem[]; intro?: string; more?: string[] }
   choices?: string[]
   chooseMeeting?: boolean
   followUps?: { task?: string; approval?: string }[]
@@ -244,6 +255,9 @@ export interface Task extends Entity {
   status: TaskStatus
   /** Recorded on the transition to Resolved. Renaming or moving a task keeps this date. */
   resolvedAt?: number
+  finding?: Finding
+  /** A local task deadline. A date without a time remains a date in the workspace zone. */
+  due?: string
   priority: boolean
   summary: string
   artifact?: string
@@ -396,4 +410,18 @@ export function scheduleText(schedule: Schedule, zone?: string): string {
         time(schedule.time)
       )
   }
+}
+
+/** A date-only deadline should never move a day when the workspace changes zone. */
+export function taskDeadline(due: string, zone: string) {
+  const timed = due.includes('T')
+  const stamp = Date.parse(due)
+  if (!Number.isFinite(stamp)) return due
+  return new Date(stamp).toLocaleString('en-AU', {
+    timeZone: timed ? zone : 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(timed && { hour: 'numeric', minute: '2-digit' }),
+  })
 }
