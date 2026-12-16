@@ -137,6 +137,8 @@ export interface McpTool {
 }
 
 export interface SearchOptions {
+  /** Local brief opt-in for recent Gmail sent snippets. */
+  includeSent?: boolean
   /** Exclude sources that did not opt into briefs and background work. */
   background?: boolean
   /** Restrict a service-specific request to that provider. */

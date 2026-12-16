@@ -31,6 +31,7 @@ export function instant(value: unknown, timeZone: string): number {
 }
 
 export interface Search {
+  includeSent?: boolean
   background?: boolean
   provider?: SearchOptions['provider']
   hubspotType?: SearchOptions['hubspotType']
@@ -71,6 +72,7 @@ export function searchOptions(query: string, options: SearchOptions, recent: boo
     now: Date.now(),
     signal,
     background: options.background,
+    includeSent: Boolean(options.includeSent && recent && options.background && kind === 'mail'),
     provider: options.provider,
     hubspotType: options.hubspotType,
   }

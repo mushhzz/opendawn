@@ -72,7 +72,7 @@ async function fixture(t: TestContext, initial: SourceItem[], first: unknown[]) 
     else yield JSON.stringify({ subject: 'For review', body: 'Please review this reply.' })
   })
   const { worker: w, store: s } = app
-  s.meta('preferences', { ...s.settings, timezone: zone })
+  s.meta('preferences', { ...s.settings, timezone: zone, sentMailBriefs: true })
   w.kit.list = () => [account]
   w.kit.recent = async (options) => ({
     items: rows.filter((i) => i.kind === options?.kind),
@@ -292,4 +292,122 @@ test('automatic preparation only drafts an inbound reply, leaving outgoing promi
   assert.equal(a.action.type, 'draft_email')
   assert.equal(a.channel, mainId)
   assert.equal(s.all('jobs').length, 2)
+})
+
+test('first check uses the existing local routine, waits for idle, and leaves custom schedules alone', async (t) => {
+  const { worker: w, store: s, findings } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  s.meta('preferences', { ...s.settings, quietStart: '00:00', quietEnd: '00:00' })
+  const time = Date.now()
+  const r = s.need('routines', 'checkin')
+  s.patch('routines', r.id, { next: time + 3600000, schedule: { type: 'checkin', times: ['14:00'] } })
+  w.tick(time)
+  assert.equal(s.liveJobs().length, 0)
+  s.patch('routines', r.id, { schedule: r.schedule, enabled: false })
+  w.tick(time)
+  assert.equal(s.liveJobs().length, 0)
+  s.patch('routines', r.id, { enabled: true })
+  s.meta('lastInteraction', time)
+  w.tick(time)
+  assert.equal(s.need('routines', r.id).next, time + 300000)
+  assert.equal(s.liveJobs().length, 0)
+  w.tick(time + 300001)
+  await idle(s)
+  w.tick(time + 300002)
+  assert.equal(findings().length, 1)
+  assert.equal(s.all('jobs').length, 1)
+  assert.equal(s.all('routines').length, 2)
+})
+
+test('a recurring inbox watch shares observations with check-ins, reads mail metadata only and keeps its cadence', async (t) => {
+  const { worker: w, store: s, findings, run } = await fixture(t, [finish], [])
+  const { createRoutine } = await import('../server/intent.ts')
+  const r = createRoutine(s, {
+    channel: mainId,
+    title: 'Watch mail',
+    kind: 'routine',
+    schedule: { type: 'interval', minutes: 15 },
+    prompt: 'Check my emails and provide updates / suggest any tasks',
+  })
+  const calls: string[] = []
+  w.stream = async function* (q) {
+    if (q.system.includes('Classify the purpose')) {
+      assert.doesNotMatch(JSON.stringify(q), /Cedar|example.org/)
+      calls.push('classify')
+      yield '{"purpose":"triage"}'
+    } else {
+      calls.push('triage')
+      yield JSON.stringify({ actions: [{ ...decision, refs: [1] }] })
+    }
+  }
+  w.kit.detail = async () => {
+    throw Error('Unexpected body request')
+  }
+  const original = w.kit.recent
+  const requests: unknown[] = []
+  w.kit.recent = async (options) => {
+    requests.push([options?.kind, options?.background, !!options?.includeSent])
+    return original(options)
+  }
+  s.meta('preferences', { ...s.settings, prepare: true })
+  const first = await run(r.id)
+  assert.ok(first.brief)
+  assert.ok((await run(r.id)).internal)
+  assert.ok((await run()).internal)
+  assert.deepEqual(calls, ['classify', 'triage'])
+  assert.deepEqual(requests, [
+    ['mail', true, false],
+    ['mail', true, false],
+    ['mail', true, true],
+  ])
+  assert.equal(findings().length, 1)
+  assert.equal(s.all('approvals').length, 0)
+  assert.deepEqual(s.need('routines', r.id), r)
+})
+
+test('sent snippets are local opt-in only and turning them off during analysis drops all decisions', async (t) => {
+  const { worker: w, store: s, run, findings } = await fixture(t, [budget], [])
+  let sent = false
+  w.kit.recent = async (options) => {
+    sent = !!options?.includeSent
+    return { items: sent ? [budget] : [], errors: [], truncated: false }
+  }
+  w.stream = async function* () {
+    s.meta('preferences', { ...s.settings, sentMailBriefs: false })
+    yield JSON.stringify({ actions: [{ ...commitment, refs: [1] }] })
+  }
+  assert.ok((await run()).internal)
+  assert.ok(sent)
+  assert.deepEqual(findings(), [])
+  assert.deepEqual(s.getMeta('observations', {}), {})
+  assert.ok((await run()).internal)
+  assert.ok(!sent)
+  s.meta('preferences', { ...s.settings, sentMailBriefs: true, model: { provider: 'codex', model: '' } })
+  await run()
+  assert.ok(!sent)
+})
+
+test('saved reports, provider-specific lookups, and negative requests cannot broaden into a watch', async (t) => {
+  const { mailMonitor } = await import('../server/proactive/monitor.ts')
+  const s = workspace(t)
+  let calls = 0
+  for (const text of [
+    'Check my Gmail',
+    'Check my Outlook mail',
+    'Check my emails from Jo',
+    'Do not read my inbox',
+    'Review my calendar and email',
+    'Check my email today',
+    'Summarize all my mail',
+  ]) {
+    const j = job(s, text)
+    j.routine = 'r1'
+    assert.equal(
+      await mailMonitor(s, j, ac.signal, async function* () {
+        calls++
+        yield '{"purpose":"answer"}'
+      }),
+      false,
+    )
+  }
+  assert.equal(calls, 1)
 })

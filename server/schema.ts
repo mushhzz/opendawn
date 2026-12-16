@@ -49,6 +49,7 @@ export const settings = z
     quietEnd: hhmm,
     prepare: z.boolean(),
     quietFollowUp: z.boolean(),
+    sentMailBriefs: z.boolean(),
     notifications: z.boolean(),
     sounds: z.boolean(),
     history: z.boolean(),

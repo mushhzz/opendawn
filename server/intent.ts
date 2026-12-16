@@ -788,7 +788,11 @@ export function enqueue(
       status: 'queued',
       activity: 'Waiting to start',
       searchReading: research ? true : undefined,
-      internal: threadOnly || (opts.scheduled && (mode === 'brief' || mode === 'checkin')),
+      // A background watch can finish silently. Keep the provisional reply
+      // out of the conversation until the worker decides to publish it.
+      internal:
+        threadOnly ||
+        (opts.scheduled && (mode === 'brief' || mode === 'checkin' || (mode === 'answer' && !!opts.routine))),
       task: task?.id,
       routine: opts.routine?.id,
       model,

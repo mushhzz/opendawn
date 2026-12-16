@@ -373,8 +373,8 @@ function Models() {
         />
       </div>
       <p className="pref-note">
-        Choose where OpenDawn sends your requests. The selected model handles chat, files and scheduled work. There’s
-        no automatic fallback to another provider.
+        Choose where OpenDawn sends your requests. The selected model handles chat, files and scheduled work.
+        There’s no automatic fallback to another provider.
       </p>
       <div className="model-list">
         {(Object.keys(providers) as ProviderId[]).map((id) => {
@@ -739,6 +739,16 @@ function Notifications() {
           label="Prepare drafts ahead of time"
           value={p.prepare}
           onChange={(prepare) => patch({ prepare })}
+        />
+      </Row>
+      <Row
+        title="Include sent Gmail in local briefs"
+        info="Use recent sent snippets to notice your promises and replies during local briefs and check-ins. This uses existing Gmail read access. It never sends mail."
+      >
+        <Switch
+          label="Include sent Gmail in local briefs"
+          value={Boolean(p.sentMailBriefs)}
+          onChange={(sentMailBriefs) => patch({ sentMailBriefs })}
         />
       </Row>
       <Row

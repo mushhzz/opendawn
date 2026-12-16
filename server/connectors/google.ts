@@ -125,7 +125,7 @@ export function gmailLabels(data: Data, key: string) {
 async function messages(connector: Connector, search: Search, get: Get): Promise<SearchResult> {
   const { from, until } = bounds(search, 'mail')
   const terms = [
-    search.recent ? 'in:inbox' : '',
+    search.recent ? (search.includeSent ? '{in:inbox in:sent}' : 'in:inbox') : '',
     search.query,
     from === undefined ? '' : 'after:' + (Math.floor(from / 1000) - 1),
     until === undefined ? '' : 'before:' + Math.ceil(until / 1000),
@@ -143,7 +143,10 @@ async function messages(connector: Connector, search: Search, get: Get): Promise
       const metadata = new URL(MAIL + '/' + id(entry.id))
       metadata.searchParams.set('format', 'metadata')
       for (const name of ['From', 'To', 'Subject']) metadata.searchParams.append('metadataHeaders', name)
-      const item = emailItem(connector, await readJson(await get(metadata)))
+      const data = await readJson(await get(metadata))
+      if (search.recent && Array.isArray(data.labelIds) && blockedMail(data.labelIds)) return
+      const item = emailItem(connector, data)
+      if (search.includeSent && !item.inInbox && !item.sentByMe) return
       if (inRange(item, search)) items.push(item)
     } catch (error) {
       search.signal?.throwIfAborted()

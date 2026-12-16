@@ -17,6 +17,7 @@ export interface Preferences {
   quietEnd: string
   prepare: boolean
   quietFollowUp?: boolean
+  sentMailBriefs?: boolean
   notifications: boolean
   sounds: boolean
   history: boolean

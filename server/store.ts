@@ -103,6 +103,7 @@ export function defaults(): Preferences {
     quietEnd: '07:30',
     prepare: false,
     quietFollowUp: false,
+    sentMailBriefs: false,
     notifications: false,
     sounds: false,
     history: true,

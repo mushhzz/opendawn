@@ -766,3 +766,36 @@ test('one receipt checks Gmail activity using two metadata projections and no bo
   await assert.rejects(() => connectors.threadActivity(replacement.id, 'approved1', new AbortController().signal))
   assert.equal(calls.length, end)
 })
+
+test('Gmail keeps sent mail limited to opted-in background metadata and excludes draft, trash and spam', async (t) => {
+  const { connectors, mode, login, calls } = await fixture(t)
+  const account = await login({ services: ['gmail'] })
+  const options = {
+    connectorId: account.id,
+    kind: 'mail' as const,
+    from: '2026-12-01',
+    until: '2027-01-01',
+    timeZone: 'UTC',
+    includeSent: true,
+  }
+  const query = () => calls.findLast((c) => c.url.pathname === GMAIL)?.url.searchParams.get('q')
+  const input = await connectors.recent(options)
+  assert.ok(query()?.startsWith('in:inbox '))
+  assert.equal(input.items[0].threadId, 'conversation1')
+  assert.equal(input.items[0].sentByMe, false)
+  mode.labels = ['SENT']
+  const auto = { ...options, background: true }
+  const sent = await connectors.recent(auto)
+  assert.ok(query()?.startsWith('{in:inbox in:sent} '))
+  assert.equal(sent.items[0].sentByMe, true)
+  for (const label of ['DRAFT', 'SPAM', 'TRASH']) {
+    mode.labels = ['SENT', label]
+    assert.deepEqual((await connectors.recent(auto)).items, [])
+  }
+  assert.equal(gmailPosts(calls).length, 0)
+  assert.ok(
+    calls
+      .filter((c) => c.url.pathname === GMAIL + '/mail123')
+      .every((c) => c.url.searchParams.get('format') === 'metadata'),
+  )
+})

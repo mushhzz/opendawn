@@ -1,5 +1,6 @@
 import { taskTool, scheduleTool } from './chat-tools.ts'
 import { assess } from './proactive/assess.ts'
+import { mailMonitor } from './proactive/monitor.ts'
 import { candidates, reconcile } from './proactive/state.ts'
 import { renderUpdate, historySummary } from './proactive/brief.ts'
 import { runGoal } from './goals/execute.ts'
@@ -110,12 +111,34 @@ export class Worker {
     }
     if (settings.background) {
       for (const r of s.all('routines')) {
-        if (!r.enabled || r.deletedAt || !r.next || r.next > now) continue
+        if (!r.enabled || r.deletedAt || !r.next) continue
         if (s.get('channels', r.channel)?.archived) continue
+        if (r.next > now) {
+          // The first local check can use the existing default routine as
+          // soon as a real connection is available. Keep custom times intact.
+          if (
+            r.id !== 'checkin' ||
+            r.kind !== 'checkin' ||
+            r.last ||
+            r.schedule.type !== 'checkin' ||
+            r.schedule.times.join() !== '08:00,11:00,14:00,17:00,20:00' ||
+            isRemote(settings.model) ||
+            !this.kit
+              .list()
+              .some(
+                (c) =>
+                  !c.builtin &&
+                  c.sources.some((k) => k !== 'tool') &&
+                  (!c.work || c.work.briefs) &&
+                  (!c.apple || c.appleStatus === 'connected'),
+              )
+          )
+            continue
+        }
         try {
           const wait = deferUntil(s, r, now)
           if (wait) {
-            s.patch('routines', r.id, { next: wait })
+            if (wait !== r.next) s.patch('routines', r.id, { next: wait })
             continue
           }
           s.atomic(() => {
@@ -462,13 +485,18 @@ export class Worker {
         }
       }
       const readStartedAt = Date.now()
-      let sources = await sourcesFor(this.kit, j, zone, signal)
+      const watch = j.routine && j.mode === 'answer' && (await mailMonitor(s, j, signal, this.stream))
+      signal.throwIfAborted()
+      const digestJob = j.mode === 'brief' || j.mode === 'checkin'
+      const includeSent = Boolean(digestJob && !isRemote(j.model) && s.settings.sentMailBriefs)
+      let sources: Awaited<ReturnType<typeof sourcesFor>> = watch
+        ? await this.kit.recent({ kind: 'mail', timeZone: zone, signal, background: true, limit: 10 })
+        : await sourcesFor(this.kit, j, zone, signal, includeSent)
       signal.throwIfAborted()
       const automatic = !!(j.scheduled || j.scheduledBy || j.routine)
-      const digestJob = j.mode === 'brief' || j.mode === 'checkin'
       const checkAutomatic = () => {
         signal.throwIfAborted()
-        if (!automatic || digestJob) return
+        if (!automatic || digestJob || watch) return
         if (j.scheduledBy && !s.settings.prepare)
           throw new AppError('Automatic preparation was switched off. Start this task manually to continue.')
         if (
@@ -508,9 +536,22 @@ export class Worker {
       }
       const checks = digestJob ? await checkQuiet(s, this.kit, j, signal) : []
       signal.throwIfAborted()
-      if (digestJob) sources = { ...sources, items: this.backgroundItems(sources.items, readStartedAt) }
-      if (digestJob && !isRemote(j.model) && sources.items.length) {
+      if (digestJob || watch)
+        sources = {
+          ...sources,
+          items: this.backgroundItems(sources.items, readStartedAt).filter(
+            (i) =>
+              (!watch || i.kind === 'mail') &&
+              (!i.sentByMe || i.inInbox || (includeSent && s.settings.sentMailBriefs)),
+          ),
+        }
+      if ((digestJob || watch) && !isRemote(j.model) && sources.items.length) {
         await this.localUpdate(j, sources, checks, readStartedAt, signal)
+        return
+      }
+      if (watch) {
+        if (sources.errors.length) throw new AppError('I couldn’t read the connected mailbox. Check Plugins.')
+        this.finish(j, {}, 'done', [], true)
         return
       }
       if (j.mode === 'checkin') {
@@ -875,16 +916,19 @@ export class Worker {
     if (rows.length) this.activity(j, 'Looking for decisions and commitments')
     const actions = await assess(s, j, rows, Date.now(), signal, this.stream)
     signal.throwIfAborted()
-    const current = this.backgroundItems(result.items, readStartedAt)
+    const sent = s.settings.sentMailBriefs
+    const current = this.backgroundItems(result.items, readStartedAt).filter(
+      (i) => !i.sentByMe || i.inInbox || sent,
+    )
     if (!actions || current.length !== result.items.length) {
       // A changed grant invalidates every model inference, including grouping.
       // Keep literal evidence only, with no second call or automatic draft.
-      if (!current.length && (j.mode === 'checkin' || !openBriefTasks(s, j).length)) {
+      if (!current.length && (j.mode !== 'brief' || !openBriefTasks(s, j).length)) {
         this.finish(j, {}, 'done', checks, true)
         return
       }
       const fallback =
-        j.mode === 'checkin' ? this.checkChanges(j, { ...result, items: current }, checks)?.items : current
+        j.mode !== 'brief' ? this.checkChanges(j, { ...result, items: current }, checks)?.items : current
       if (!fallback) return
       const seen = s.getMeta<Record<string, string>>('seen', {})
       for (const i of fallback) seen[i.id] = digest(i)
@@ -908,7 +952,7 @@ export class Worker {
       const changes = reconcile(s, j, current, rows, actions, now, outlook)
       const update = renderUpdate(s, j, current, changes, now)
       this.finish(j, update || { text: historySummary(changes) }, 'done', checks, !update)
-      if (!s.settings.prepare || !j.scheduled || !j.routine) return
+      if (!s.settings.prepare || !j.scheduled || !j.routine || j.mode === 'answer') return
       let count = 0
       for (const t of changes.added) {
         const i = current.find((i) => i.id === t.sourceId)

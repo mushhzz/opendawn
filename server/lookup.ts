@@ -246,10 +246,33 @@ function queryFor(text: string) {
     .trim()
 }
 type Sources = Pick<Connectors, 'list' | 'search' | 'recent' | 'detail'>
+/** Keep provider-specific, date-bounded and topical queries on their original lookup path. */
+export function generalMailRequest(j: Job) {
+  const { text, sourceId } = j.compose
+  return (
+    !sourceId &&
+    text.length <= 600 &&
+    needsSources(j) &&
+    mail.test(text) &&
+    !accounts(text).explicit &&
+    !workKinds(text).length &&
+    !queryFor(text) &&
+    !event.test(text) &&
+    !file.test(text) &&
+    !reminder.test(text) &&
+    !/\b(?:today|tomorrow|yesterday|last week|this week|next week|connected (?:apps|sources))\b/i.test(text)
+  )
+}
 interface Lookup extends SearchResult {
   meeting?: 'none' | 'choose' | 'ready'
 }
-export async function sourcesFor(kit: Sources, j: Job, zone: string, signal: AbortSignal): Promise<Lookup> {
+export async function sourcesFor(
+  kit: Sources,
+  j: Job,
+  zone: string,
+  signal: AbortSignal,
+  includeSent = false,
+): Promise<Lookup> {
   const c = j.compose
   const none: SearchResult = { items: [], errors: [], truncated: false }
   if (!needsSources(j)) return none
@@ -331,7 +354,8 @@ export async function sourcesFor(kit: Sources, j: Job, zone: string, signal: Abo
       signal,
       background: automatic(kind),
       timeZone: zone,
-      limit: brief ? 8 : prep && kind === 'event' ? 40 : 10,
+      ...(brief && kind === 'mail' && includeSent && { includeSent: true }),
+      limit: brief ? (kind === 'mail' && includeSent ? 14 : 8) : prep && kind === 'event' ? 40 : 10,
     }
     const providers = brief ? [undefined] : scope.providers(kind)
     const results = await Promise.all(
