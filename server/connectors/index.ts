@@ -29,6 +29,7 @@ import { Google } from './google.ts'
 import { GoogleAuth } from './google-auth.ts'
 import { GmailInbox } from './gmail-inbox.ts'
 import { Mcp, mcpOrigins } from './mcp.ts'
+import type { McpImport, McpScan } from '../../shared/mcp.ts'
 import { ConnectionStore } from './storage.ts'
 import { BINARY_EXTENSIONS } from './parser.ts'
 import { order, searchOptions, type Search } from './time.ts'
@@ -127,6 +128,7 @@ export class Connectors {
       googleConfigured: this.#google.auth.configured(),
       microsoftConfigured: this.#microsoft.auth.configured(),
       mcpOrigins: mcpOrigins(),
+      mcpRestricted: Boolean(process.env.OPENDAWN_MCP_ORIGINS?.trim()),
       folderExtensions: [...FOLDER_EXTENSIONS, ...BINARY_EXTENSIONS],
       writableExtensions: [...FOLDER_EXTENSIONS],
     }
@@ -222,6 +224,20 @@ export class Connectors {
     return this.#mcp.connect(input, signal ? AbortSignal.any([signal, workspace]) : workspace)
   }
 
+  previewMcp(input: McpScan) {
+    return this.#mcp.imports.scan(input)
+  }
+  discardMcp(batch: string) {
+    this.#mcp.imports.cancel(batch)
+  }
+  importMcp(input: McpImport, signal?: AbortSignal) {
+    const workspace = this.#workspace.signal
+    return this.#mcp.importServer(input, signal ? AbortSignal.any([signal, workspace]) : workspace)
+  }
+  closeMcp() {
+    this.#mcp.close()
+  }
+
   /** Inside the workspace transaction. A broken inbox must roll back the entire reset. */
   resetStorage(): void {
     this.#store.reset()
@@ -230,6 +246,7 @@ export class Connectors {
 
   /** Immediately after commit. A failed reset must leave active connections and sign-ins intact. */
   finishReset(): void {
+    this.#mcp.imports.reset()
     this.#workspace.abort(new ConnectorError('The workspace was reset. Connect again to continue.', 'cancelled'))
     this.#workspace = new AbortController()
     this.#google.auth.reset()

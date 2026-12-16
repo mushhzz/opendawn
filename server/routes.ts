@@ -5,6 +5,7 @@ import type { Worker } from './worker.ts'
 import { discoverProviders } from './providers/index.ts'
 import { isRunning, artifactKinds } from '../shared/app.ts'
 import { registerAppleChanges } from './connectors/apple-change-routes.ts'
+import { registerMcpImports } from './connectors/mcp-routes.ts'
 import { registerWorkConnections } from './connectors/work-routes.ts'
 import { registerGoals, cancelGoal } from './goals/state.ts'
 import { registerQuiet } from './quiet.ts'
@@ -682,6 +683,7 @@ export function routes(app: Express, w: Worker) {
     )
       throw new AppError('Wait for the approved action to finish before changing this connection.', 409)
   }
+  registerMcpImports(api, kit, () => s.touch())
   api.post('/connectors/mcp', async (req, res) => {
     const cancel = new AbortController()
     res.once('close', () => {

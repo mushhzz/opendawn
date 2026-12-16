@@ -169,7 +169,14 @@ export const google = z.object({
   createEvents: z.boolean().optional(),
   modifyInbox: z.boolean().optional(),
 })
-export const mcp = z.object({ name: title, url: z.string().max(2048), token: z.string().max(8192).optional() })
+export const mcp = z
+  .object({
+    name: title,
+    url: z.string().max(2048),
+    token: z.string().max(8192).optional(),
+    trustedOrigin: z.string().max(2048).optional(),
+  })
+  .strict()
 export const source = z.object({
   query: z.string().trim().max(180).default(''),
   connectorId: id.optional(),

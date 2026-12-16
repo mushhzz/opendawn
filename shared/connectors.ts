@@ -91,6 +91,7 @@ export interface Connector {
   builtin?: 'inbox' | 'examples'
   /** Origin only. An MCP endpoint can contain sensitive paths or query parameters. */
   origin?: string
+  transport?: 'http' | 'stdio'
   google?: GoogleAccess
   /** Public target identifier and a separate grant for automatic check-ins. */
   work?: { target: string; briefs: boolean }
@@ -116,8 +117,9 @@ export interface ConnectorOptions {
   googleConfigured: boolean
   /** A validated Microsoft Entra public-client registration is configured by the operator. */
   microsoftConfigured?: boolean
-  /** Non-loopback MCP origins must be explicitly listed by the operator. */
+  /** An operator allowlist limits which remote MCP origins users can trust. */
   mcpOrigins: string[]
+  mcpRestricted?: boolean
   folderExtensions: string[]
   /** New files can only be created in text-based formats. */
   writableExtensions: string[]
@@ -126,6 +128,8 @@ export interface ConnectorOptions {
 export interface McpInput {
   name: string
   url: string
+  /** Trust for this endpoint only, never a global allowlist edit. */
+  trustedOrigin?: string
   /** Optional. Write-only. */
   token?: string
 }

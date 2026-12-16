@@ -34,7 +34,7 @@ export type Secret =
     }
   | { kind: 'apple' }
   | { kind: 'google'; sub: string; accessToken: string; refreshToken: string; expires: number }
-  | { kind: 'mcp'; url: string; token?: string }
+  | import('./mcp-config.ts').McpConfig
   | { kind: 'folder'; device: string; inode: string }
 
 function keyFile(dataDir: string): Buffer {

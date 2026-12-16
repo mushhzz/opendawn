@@ -209,6 +209,7 @@ export async function application(options: ServerOptions = {}) {
     releaseRoutes()
     releaseMacTools()
     kit.closeApple()
+    kit.closeMcp()
     kit.closeWork()
     clearInterval(keepAlive)
     for (const c of clients) c.end()
