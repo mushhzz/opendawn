@@ -265,6 +265,7 @@ export function generalMailRequest(j: Job) {
 }
 interface Lookup extends SearchResult {
   meeting?: 'none' | 'choose' | 'ready'
+  emptyReminders?: boolean
 }
 export async function sourcesFor(
   kit: Sources,
@@ -454,6 +455,12 @@ export async function sourcesFor(
     items: current,
     errors,
     truncated: current.length < items.length || results.some((r) => r.truncated),
+    ...(!background &&
+      !chosen &&
+      !current.length &&
+      requested.length === 1 &&
+      requested[0] === 'reminder' &&
+      /\b(?:apple|icloud|mac(?:os)?|iphone) reminders?\b/i.test(subject) && { emptyReminders: true }),
     ...(prep && focus && { meeting: 'ready' as const }),
   }
 }

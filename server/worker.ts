@@ -1,4 +1,5 @@
 import { chatTools } from './chat-tools.ts'
+import { connectionTurn } from './connection-tools.ts'
 import { assess } from './proactive/assess.ts'
 import { mailMonitor } from './proactive/monitor.ts'
 import { candidates, reconcile } from './proactive/state.ts'
@@ -346,6 +347,14 @@ export class Worker {
         this.finish(j, { text })
         return
       }
+      if (j.allowChatTools) {
+        const connection = await connectionTurn(s, this.kit, j, this.stream, signal)
+        signal.throwIfAborted()
+        if (connection) {
+          this.finish(j, connection)
+          return
+        }
+      }
       if (j.mode === 'browser') {
         const url = requestedUrl(c.text)
         if (!url) throw new AppError('Include a public website address, such as https://example.com.')
@@ -509,6 +518,18 @@ export class Worker {
           )
       }
       checkAutomatic()
+      if (j.allowChatTools && sources.emptyReminders) {
+        const apple = this.kit.list().find((c) => c.apple === 'reminders')
+        this.finish(j, {
+          link: { type: 'plugins', id: 'apple-reminders', title: 'Apple Reminders' },
+          text: !apple
+            ? 'Apple Reminders isn’t connected. Connect it on this Mac to grant read access.'
+            : sources.errors.length || sources.truncated || apple.appleStatus !== 'connected'
+              ? 'I couldn’t verify these reminders. Check Apple Reminders access on your Mac.'
+              : 'I found no incomplete Apple Reminders matching your request.',
+        })
+        return
+      }
       if (sources.errors.length || sources.truncated) {
         const message = sources.errors.length
           ? 'Some connected sources could not be read. This result may be incomplete.'

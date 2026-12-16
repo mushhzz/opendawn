@@ -71,8 +71,24 @@ export function taskTool(request: ModelRequest, linked: Set<string> = new Set())
   }
 }
 
-// Bind edits to the most recently discussed interval in this channel. The model
-// cannot pick a different routine, rewrite its prompt or grant source access.
+// A tool call is a proposal. The current user turn must independently supply
+// the new interval. Never recover a number or a unit from chat history.
+function intervalEvidence(input: string) {
+  if (/[+-]\s*\d|\d[.,:]\d/.test(input)) return
+  const matches = [
+    ...input.matchAll(
+      /\b(?:(\d{1,5})\s*(minutes?|mins?|hours?|hrs?)|hourly|(?:each|every) (hour|minute)|(?:a )?(half|quarter)(?: an?)? hour)\b/gi,
+    ),
+  ]
+  if (matches.length !== 1) return
+  const [, amount, unit, single, fraction] = matches[0]
+  if (fraction) return fraction.toLowerCase() === 'half' ? 30 : 15
+  if (!amount) return single?.toLowerCase() === 'minute' ? 1 : 60
+  return Number(amount) * (/^h/i.test(unit) ? 60 : 1)
+}
+
+// Only an immediate, visible discussion of a schedule can resolve a pronoun.
+// A completed background run, or a routine several turns back, is not a target.
 export function scheduleTool(request: ModelRequest, s: Store, j: Job) {
   const history = s.all('messages')
   const recent = history
@@ -80,13 +96,8 @@ export function scheduleTool(request: ModelRequest, s: Store, j: Job) {
       0,
       history.findIndex((m) => m.id === j.input),
     )
-    .filter(
-      (m) =>
-        m.channel === j.compose.channel && !m.internal && !m.task && m.role === 'assistant' && m.status === 'done',
-    )
-    .slice(-3)
-    .findLast((m) => m.routine)
-  if (!recent?.routine) return
+    .findLast((m) => m.channel === j.compose.channel && !m.internal)
+  if (!recent?.routine || recent.task || recent.role !== 'assistant' || recent.status !== 'done') return
   const r = s.get('routines', recent.routine)
   if (
     !r ||
@@ -94,6 +105,27 @@ export function scheduleTool(request: ModelRequest, s: Store, j: Job) {
     r.deletedAt ||
     r.kind !== 'routine' ||
     r.schedule.type !== 'interval'
+  )
+    return
+  const input = j.compose.text.toLowerCase().trim()
+  if (/[“”"`]|\b(?:if|unless|example|why|when|what|how often does|don't|do not|never|not yet)\b/i.test(input))
+    return
+  const minutes = intervalEvidence(input)
+  const pause = /\b(?:pause|stop|disable|suspend|turn off)\b/.test(input)
+  const resume = /\b(?:resume|restart|enable|unpause|turn on)\b/.test(input)
+  const intervalChange = /\b(?:interval|frequency|how often)\b/.test(input)
+  if (!minutes && !pause && !resume && !intervalChange) return
+  // Distinct subjects such as an unrelated plugin must not inherit this routine.
+  const known = new Set((r.title + ' ' + r.prompt).toLowerCase().match(/[\p{L}\p{N}]+/gu))
+  const words = input.match(/\p{L}+/gu) ?? []
+  if (
+    words.some(
+      (word) =>
+        !known.has(word) &&
+        !/^(?:it|that|this|the|a|an|please|pls|could|can|would|will|you|i|to|for|me|my|make|set|do|change|adjust|update|switch|instead|now|just|back|run|runs|running|check|checks|its|how|often|cadence|frequency|interval|rate|routine|schedule|job|every|each|minutes?|mins?|hours?|hrs?|hourly|half|quarter|pause|resume|restart|unpause|enable|disable|stop|suspend|turn|off|on)$/.test(
+          word,
+        ),
+    )
   )
     return
   const tool: NonNullable<ModelRequest['tools']>[number] = {
@@ -129,6 +161,14 @@ export function scheduleTool(request: ModelRequest, s: Store, j: Job) {
     if (!current || current.updatedAt !== r.updatedAt || current.deletedAt)
       return { text: 'That schedule changed while I was working. I left it alone.' }
     const change = result.data
+    if (
+      change.action === 'interval'
+        ? change.minutes !== minutes || pause || resume
+        : change.action === 'pause'
+          ? !pause || resume || !!minutes
+          : !resume || pause || !!minutes
+    )
+      return { text: 'I couldn’t verify that schedule change. I left the schedule unchanged.' }
     const updated = updateRoutine(
       s,
       r.id,
@@ -164,13 +204,31 @@ export function chatTools(request: ModelRequest, s: Store, j: Job) {
       .filter((m) => m.channel === j.compose.channel && (m.brief || m.plan || m.routine))
       .map((m) => m.text.slice(0, 5000)),
   )
-  const save = reported ? undefined : taskTool(request, linked)
-  const edit = taskEdits(request, s, j)
   const schedule = reported ? undefined : scheduleTool(request, s, j)
+  // Expose only the relevant capability. A list in the conversation supplies
+  // candidates, never permission to save them on an unrelated turn.
+  const requestText = input.replace(/[“"][^"”]*["”]|\x60[^\x60]*\x60/g, ' ')
+  const saveRequest =
+    !reported &&
+    !schedule &&
+    !/^(?:how|why|what|which|when|should|would i|can i|could i|did|is|are|explain|describe)\b/i.test(
+      requestText.trim(),
+    ) &&
+    /\b(?:make|add|turn|capture|create|save|keep|put|queue|record|convert|log|track|remember|move)\b/i.test(
+      requestText,
+    )
+  const namesTasks = /\b(?:tasks?|to[- ]?dos?|action items?|backlog|for later|my list)\b/i.test(requestText)
+  const pointsToList =
+    /\b(?:these|those|them|both|all|suggestions?|items?|points?|first|second|third|last)\b/i.test(requestText)
+  const save =
+    saveRequest && (pointsToList || /\b(?:tasks|to[- ]?dos|action items)\b/i.test(requestText))
+      ? taskTool(request, linked)
+      : undefined
+  const edit = schedule || save ? undefined : taskEdits(request, s, j)
   return {
     save_tasks: save,
     update_schedule: schedule,
     update_tasks: edit,
-    add_task: edit || reported ? undefined : captureTask(request, s, j),
+    add_task: saveRequest && namesTasks && !edit && !save ? captureTask(request, s, j) : undefined,
   }
 }

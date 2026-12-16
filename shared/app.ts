@@ -101,7 +101,7 @@ export type ChatLink =
   | { type: 'import' }
   | { type: 'past' }
   | { type: 'memory' }
-  | { type: 'plugins' }
+  | { type: 'plugins'; id?: string; title?: string }
 export type MessageStatus = 'queued' | 'writing' | 'done' | 'error' | 'stopped'
 export type FollowCheck = {
   id: string

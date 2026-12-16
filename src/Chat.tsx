@@ -79,6 +79,7 @@ import { Attachments, Composer } from './Composer.tsx'
 import { VoicePlayback } from './VoicePlayback.tsx'
 import { AccountMenu } from './Navigation.tsx'
 import { downloadDraft } from './plugins/mailDraft.ts'
+import { nativeApple } from './plugins/apple.ts'
 import { BrowserCard, Sources as SearchSources } from './browser/BrowserCard.tsx'
 
 const Handoff = lazy(() => import('./projects/Handoff.tsx').then((m) => ({ default: m.ProjectHandoff })))
@@ -634,9 +635,67 @@ function BriefBody({ m }: { m: Message }) {
     </>
   )
 }
+function AppleAccess({ service }: { service: 'calendar' | 'reminders' }) {
+  const { data, refresh, notice, open, send, channel } = useApp()
+  const [pending, setPending] = useState(false)
+  const apple = data.connectors.find((c) => c.apple === service)
+  const bridge = nativeApple()
+  const connected = apple?.appleStatus === 'connected'
+  const name = service === 'calendar' ? 'Apple Calendar' : 'Apple Reminders'
+  const noun = service === 'calendar' ? 'event' : 'reminder'
+  async function grant() {
+    if (!bridge || pending) return
+    setPending(true)
+    try {
+      const result = await bridge.postMessage(
+        apple && connected
+          ? { action: 'allowCreation', service, connectorId: apple.id }
+          : { action: 'connect', service },
+      )
+      await refresh()
+      if (result.status === 'connected')
+        notice(
+          connected
+            ? 'Creation enabled for this Mac session. Each item still needs approval.'
+            : name + ' connected.',
+        )
+      else if (result.status === 'denied') notice('Check OpenDawn access in System Settings → Privacy & Security.')
+      else if (result.status === 'unavailable')
+        notice('Choose a writable default calendar or reminder list first.')
+      else if (result.status !== 'cancelled') notice('Reload the Mac app to connect ' + name + '.')
+    } catch {
+      notice('I couldn’t update access. Check ' + name + ' in Plugins.')
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="quick-replies">
+      {bridge && (!connected || !apple.appleDestination) && (
+        <button type="button" disabled={pending} onClick={grant}>
+          {connected ? 'Allow ' + noun + ' creation' : 'Connect ' + name}
+        </button>
+      )}
+      {connected && (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => send({ channel: channel.id, text: 'Test my ' + name + ' connection', typed: true })}
+        >
+          Test connection
+        </button>
+      )}
+      <button type="button" onClick={() => open({ name: 'plugins', id: apple?.id || 'apple-' + service })}>
+        Open {name} settings
+      </button>
+    </div>
+  )
+}
 function LaunchCard({ m }: { m: Message }) {
   const { data, open, go, setTasksTab } = useApp()
   const link = m.link!
+  if (link.type === 'plugins' && (link.id === 'apple-calendar' || link.id === 'apple-reminders'))
+    return <AppleAccess service={link.id === 'apple-calendar' ? 'calendar' : 'reminders'} />
   if (link.type === 'handoff') {
     return (
       <Suspense fallback={<small className="muted">Loading session…</small>}>
@@ -687,7 +746,11 @@ function LaunchCard({ m }: { m: Message }) {
       past: ['Past chats', Quotes, () => open({ name: 'past' })],
       memory: ['Review memory', Brain, () => open({ name: 'settings', section: 'Memory' })],
       import: ['Import a copy', FileText, () => open({ name: 'import' })],
-      plugins: ['Browse plugins', SquaresFour, () => open({ name: 'plugins' })],
+      plugins: [
+        link.type === 'plugins' && link.title ? 'Open ' + link.title : 'Browse plugins',
+        SquaresFour,
+        () => open({ name: 'plugins', id: link.type === 'plugins' ? link.id : undefined }),
+      ],
       tasks: [
         'Open tasks',
         ListChecks,

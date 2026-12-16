@@ -85,12 +85,18 @@ export function actionType(c: Compose) {
   if (informational.test(s) || meetingBrief(s)) return
   const apple = s.replace(/^(?:(?:please|can you|would you|could you|will you)\s+)+/i, '').trim()
   if (
+    /^(?:set up|setup|connect|configure|enable|add|link|install) (?:my |the )?(?:(?:apple|icloud|mac(?:os)?|iphone) reminders|(?:apple|google|icloud|mac(?:os)?|iphone) calendar)(?: (?:plug-?in|connector|integration|access))?(?: for me)?[.!?]*$/i.test(
+      apple,
+    )
+  )
+    return
+  if (
     !/\b(?:don['’]t|do not|never|avoid|without (?:adding|creating|making|using|setting|saving|scheduling))\b/i.test(
       apple,
     )
   ) {
     if (
-      /^(?:in (?:my )?(?:apple|mac(?:os)?|iphone|icloud) reminders,? )?(?:make|add|save|set|create|schedule|put|remind me)\b/i.test(
+      /^(?:in (?:my )?(?:apple|mac(?:os)?|iphone|icloud) reminders,? )?(?:make|add|save|set(?!\s+up\s+(?:my\s+)?(?:apple|mac(?:os)?|iphone|icloud) reminders\b)|create|schedule|put|remind me)\b/i.test(
         apple,
       ) &&
       /\b(?:apple|mac(?:os)?|iphone|icloud) reminders?\b/i.test(apple) &&
@@ -302,19 +308,31 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
       .replace(/\s+/g, ' ')
       .trim()
     const list = store.all('routines').filter((r) => !r.deletedAt)
+    const pronoun = /^(?:it|this|that)$/.test(key)
+    // The current user message has already been added. Do not look through
+    // an intervening answer, including a visible background task.
+    const previous = store
+      .all('messages')
+      .filter((m) => m.channel === channel && !m.internal)
+      .at(-2)
     const referenced =
-      desktopChat && /^(?:it|this|that)$/.test(key) && !/^(?:cancel|delete)$/i.test(manage[1])
-        ? store
-            .all('messages')
-            .filter((m) => m.channel === channel && m.role === 'assistant' && !m.task && !m.internal)
-            .at(-1)?.routine
+      desktopChat &&
+      pronoun &&
+      !/^(?:cancel|delete)$/i.test(manage[1]) &&
+      previous?.role === 'assistant' &&
+      previous.status === 'done' &&
+      !previous.task
+        ? previous.routine
         : undefined
+    if (pronoun && !referenced) return
     const matches = referenced
       ? list.filter((r) => r.channel === channel && r.id === referenced)
       : key.length >= 3
-        ? list.filter((r) => r.title.toLowerCase().includes(key) || r.kind === key)
+        ? list.filter((r) => r.channel === channel && (r.title.toLowerCase().includes(key) || r.kind === key))
         : /reminder|routine|schedule/.test(name)
-          ? list.filter((r) => r.kind === 'reminder' || r.kind === 'routine').slice(-1)
+          ? list.filter(
+              (r) => r.channel === channel && r.kind === (/reminder/.test(name) ? 'reminder' : 'routine'),
+            )
           : []
     if (matches.length === 1) {
       const routine = matches[0]
