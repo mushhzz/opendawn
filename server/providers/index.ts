@@ -77,7 +77,7 @@ export async function* streamModel(data: ModelRequest): AsyncGenerator<string> {
       } else yield token
     }
     signal.throwIfAborted()
-    if (!received)
+    if (!received && !request.tools?.some((t) => t.call !== undefined))
       throw new ModelError('The model returned an empty response. Try again or choose a different model.')
     if (json) {
       // Some local runtimes still emit a Markdown fence in JSON mode.

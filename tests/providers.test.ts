@@ -63,7 +63,11 @@ async function server(t: TestContext, respond: (res: ServerResponse, call: Call)
   const address = http.address()
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
-  env(t, { OPENDAWN_OLLAMA_URL: origin, OPENDAWN_OPENAI_BASE_URL: origin + '/v1', OPENDAWN_OPENAI_API_KEY: 'only-local' })
+  env(t, {
+    OPENDAWN_OLLAMA_URL: origin,
+    OPENDAWN_OPENAI_BASE_URL: origin + '/v1',
+    OPENDAWN_OPENAI_API_KEY: 'only-local',
+  })
   return calls
 }
 
@@ -453,4 +457,37 @@ test('CLI cancellation kills the worker and removes its private directory', { ti
   await assert.rejects(stream.next(), { name: 'AbortError' })
   const run = JSON.parse(await readFile(trace, 'utf8'))
   assert.ok(!existsSync(run.cwd))
+})
+
+test('local tools capture only a complete single function call, including split SSE arguments', async (t) => {
+  const definition = { name: 'save_tasks', description: 'Save', parameters: { type: 'object' } }
+  let index = 0
+  const calls = await server(t, (res, call) => {
+    if (call.path === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'chat:4b' }] }))
+    if (call.path === '/api/show')
+      return res.end(JSON.stringify({ capabilities: ['tools', 'vision', 'completion'] }))
+    if (call.path === '/api/chat') {
+      res.write(
+        JSON.stringify({
+          message: { tool_calls: [{ function: { name: 'save_tasks', arguments: { ids: ['1'] } } }] },
+        }) + '\n',
+      )
+      return res.end('{"done":true}\n')
+    }
+    res.setHeader('content-type', 'text/event-stream')
+    for (const fn of [{ name: 'save_tasks', arguments: '{"ids":' }, { arguments: '["1"]}' }]) {
+      res.write(
+        'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index, function: fn }] } }] }) + '\n\n',
+      )
+    }
+    res.end('data: {"choices":[{"finish_reason":"tool_calls"}]}\n\n')
+  })
+  for (const config of [base, compatible]) {
+    const tool: NonNullable<ModelRequest['tools']>[number] = { definition }
+    assert.deepEqual(await collect({ ...config, tools: [tool] }), [])
+    assert.deepEqual(tool.call, { ids: ['1'] })
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body).tools, [{ type: 'function', function: definition }])
+  }
+  index = 1
+  await assert.rejects(collect({ ...compatible, tools: [{ definition }] }), /Unexpected tool call/)
 })

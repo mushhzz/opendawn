@@ -257,7 +257,11 @@ async function* ollama(requestData: ModelRequest, model: string, signal: AbortSi
   if (Array.isArray(caps) && caps.length && !caps.includes('vision') && messages.some((m) => m.images?.length)) {
     throw new ModelError('Choose a vision model to read images.')
   }
+  const tools = Array.isArray(caps) && caps.includes('tools') ? requestData.tools : undefined
+  let selected: NonNullable<ModelRequest['tools']>[number] | undefined
+  let call: unknown
   const stream = await request('ollama', '/api/chat', signal, {
+    ...(tools && { tools: tools.map((t) => ({ type: 'function', function: t.definition })) }),
     model,
     stream: true,
     ...(choices.length ? { think: override ?? requestData.thinking ?? false } : {}),
@@ -280,10 +284,18 @@ async function* ollama(requestData: ModelRequest, model: string, signal: AbortSi
     if (!line.trim()) continue
     const chunk = packet(line)
     if (chunk.error) throw new ModelError('Ollama stopped generation. Check the model and available memory.')
-    const text = object(chunk.message).content
+    const { content: text, tool_calls: calls } = object(chunk.message)
+    if (Array.isArray(calls) && calls.length) {
+      const fn = object(object(calls[0]).function)
+      selected = tools?.find((t) => t.definition.name === fn.name)
+      if (!selected || calls.length !== 1 || call !== undefined || !fn.arguments)
+        throw new ModelError('Unexpected tool call. Nothing was changed.')
+      call = fn.arguments
+    }
     if (typeof text === 'string' && text) yield text
     if (chunk.done === true) {
       answerLimit(chunk.done_reason)
+      if (selected && call !== undefined) selected.call = call
       return
     }
   }
@@ -292,7 +304,14 @@ async function* ollama(requestData: ModelRequest, model: string, signal: AbortSi
 
 async function* openai(requestData: ModelRequest, model: string, signal: AbortSignal) {
   const { messages, system, responseFormat, maxTokens } = requestData
+  const tools = requestData.tools
+  let name = '',
+    args = ''
   const stream = await request('openai', '/chat/completions', signal, {
+    ...(tools && {
+      tools: tools.map((t) => ({ type: 'function', function: t.definition })),
+      parallel_tool_calls: false,
+    }),
     model,
     stream: true,
     max_tokens: maxTokens ?? 4096,
@@ -314,6 +333,22 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
     const choice = object(Array.isArray(chunk.choices) ? chunk.choices[0] : undefined)
     const delta = object(choice.delta)
     if (typeof delta.content === 'string' && delta.content) yield delta.content
+    if (Array.isArray(delta.tool_calls)) {
+      for (const part of delta.tool_calls) {
+        const call = object(part)
+        const fn = object(call.function)
+        if (!tools || call.index !== 0 || name.length + args.length > 4096)
+          throw new ModelError('Unexpected tool call. Nothing was changed.')
+        if (typeof fn.name === 'string') name += fn.name
+        if (typeof fn.arguments === 'string') args += fn.arguments
+      }
+    }
+    if (choice.finish_reason === 'tool_calls' || (choice.finish_reason === 'stop' && name)) {
+      const tool = tools?.find((t) => t.definition.name === name)
+      if (!tool || args.length > 4096) throw new ModelError('Unexpected tool call. Nothing was changed.')
+      tool.call = packet(args)
+      return
+    }
     if (choice.finish_reason === 'stop') return
     answerLimit(choice.finish_reason)
     if (choice.finish_reason) throw new ModelError('The local server ended the response unexpectedly.')

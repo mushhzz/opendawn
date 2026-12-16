@@ -56,6 +56,11 @@ export interface ModelMessage {
 }
 
 export interface ModelRequest {
+  /** Optional functions. Adapters capture arguments only after a completed call. */
+  tools?: {
+    definition: { name: string; description: string; parameters: Record<string, unknown> }
+    call?: unknown
+  }[]
   config: ModelConfig
   system: string
   messages: ModelMessage[]

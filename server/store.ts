@@ -27,6 +27,7 @@ import { DEFAULT_MODEL } from '../shared/providers.ts'
 import { nextDue, allDays } from './time.ts'
 
 export interface Job extends Entity {
+  allowChatTools?: boolean
   compose: Compose
   input?: string
   output: string

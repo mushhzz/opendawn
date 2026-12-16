@@ -1,3 +1,4 @@
+import { taskTool, scheduleTool } from './chat-tools.ts'
 import { runGoal } from './goals/execute.ts'
 import { isRemote } from '../shared/goals.ts'
 import type { ModelConfig } from '../shared/providers.ts'
@@ -667,6 +668,9 @@ export class Worker {
         checkAutomatic()
         return this.stream(request)
       }
+      const toolsAllowed = j.allowChatTools && !isRemote(j.model)
+      const saveTasks = toolsAllowed ? taskTool(params) : undefined
+      const editSchedule = toolsAllowed ? scheduleTool(params, s, j) : undefined
       const structured = structuredArtifact
         ? await generateStructured(outputJob, stream, params, previous)
         : file && ['page', 'design', 'motion'].includes(c.kind || '')
@@ -695,16 +699,23 @@ export class Worker {
           }
         }
       signal.throwIfAborted()
-      if (!text.trim()) throw new AppError('The selected model did not return any text.')
+      const called = params.tools?.find((t) => t.call !== undefined)
+      if (!called && !text.trim()) throw new AppError('The selected model did not return any text.')
       if (structured)
         for (const usage of structured.usage) s.countUsage(j.model, usage.input, usage.output, usage.duration)
       else
         s.countUsage(
           j.model,
-          request.system.length + request.messages.reduce((n, m) => n + m.content.length, 0),
-          text.length,
+          params.system.length + params.messages.reduce((n, m) => n + m.content.length, 0),
+          text.length + (called ? JSON.stringify(called.call).length : 0),
           Date.now() - start,
         )
+      if (called) {
+        const apply = called.definition.name === 'save_tasks' ? saveTasks : editSchedule
+        if (!apply) throw new AppError('That tool is unavailable.')
+        s.atomic(() => this.finish(j, apply(s, j)))
+        return
+      }
       let sourceWarning: string | undefined
       if (j.research && (!file || c.kind === 'document')) {
         let issues = reportIssues(text, j.research, c.text, file)

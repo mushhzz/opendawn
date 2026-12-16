@@ -187,8 +187,8 @@ export function Composer({ task, compact = false }: { task?: Task; compact?: boo
       title: 'New routine',
       description: 'Schedule a task',
       action: () => {
-        set({ text: '' })
-        open({ name: 'routine' })
+        set({ text: 'Schedule ' })
+        focus()
       },
     },
     ...(!task && targetChannel.kind !== 'session'
@@ -599,7 +599,13 @@ export function Composer({ task, compact = false }: { task?: Task; compact?: boo
               Start a goal
             </Item>
           )}
-          <Item icon={CalendarBlank} onClick={() => open({ name: 'routine' })}>
+          <Item
+            icon={CalendarBlank}
+            onClick={() => {
+              set({ text: draft.text ? draft.text.trimEnd() + ' every ' : 'Schedule ' })
+              focus()
+            }}
+          >
             Schedule a task
           </Item>
           {!task && targetChannel.kind !== 'session' && (

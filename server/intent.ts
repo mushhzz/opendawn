@@ -247,6 +247,16 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
       }
     }
   }
+  // A cadence without a standalone task is a follow-up, not a new routine.
+  if (
+    desktopChat &&
+    schedule?.kind === 'routine' &&
+    schedule.schedule.type === 'interval' &&
+    /^(?:(?:make|run|check|do|schedule) )?(?:it|that|this|the same|instead|works|please)?(?: instead)?[.!?]*$/i.test(
+      schedule.prompt,
+    )
+  )
+    return
   if (schedule) {
     if (!schedule.prompt) return reply('What should I remind you about? Include the time in your reply.')
     const routine = createRoutine(store, { ...schedule, title: titleFor(schedule.prompt), channel })
@@ -292,8 +302,16 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
       .replace(/\s+/g, ' ')
       .trim()
     const list = store.all('routines').filter((r) => !r.deletedAt)
-    const matches =
-      key.length >= 3
+    const referenced =
+      desktopChat && /^(?:it|this|that)$/.test(key) && !/^(?:cancel|delete)$/i.test(manage[1])
+        ? store
+            .all('messages')
+            .filter((m) => m.channel === channel && m.role === 'assistant' && !m.task && !m.internal)
+            .at(-1)?.routine
+        : undefined
+    const matches = referenced
+      ? list.filter((r) => r.channel === channel && r.id === referenced)
+      : key.length >= 3
         ? list.filter((r) => r.title.toLowerCase().includes(key) || r.kind === key)
         : /reminder|routine|schedule/.test(name)
           ? list.filter((r) => r.kind === 'reminder' || r.kind === 'routine').slice(-1)
@@ -795,6 +813,7 @@ export function enqueue(
       handoffGuard: handoff?.guard || opts.handoffGuard,
       version: c.artifact ? store.need('artifacts', c.artifact).version : undefined,
       extraContext: opts.extraContext,
+      allowChatTools: (desktopChat && !task && mode === 'answer' && !reference) || undefined,
       chatMemory:
         desktopChat && !task && mode === 'answer' && !reference ? chatMemorySources(store, c) : undefined,
     })

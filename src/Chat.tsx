@@ -969,17 +969,20 @@ export function Bubble({
       {a && <ApprovalCard a={a} message={m} />}
       {m.followCheck && <FollowNote m={m} />}
       {routine && (!task || task.routine !== routine.id) && (
-        <button className="message-card file-tile" onClick={() => open({ name: 'routine', id: routine.id })}>
-          <Clock size={20} />
-          <span className="card-copy">
-            <strong>{routine.title}</strong>
-            <small>
-              {scheduleText(routine.schedule, data.settings.timezone)}
-              {!routine.enabled ? ' · Paused' : ''}
-            </small>
+        <div className="routine-status">
+          <Clock size={16} />
+          <span>
+            {!data.settings.background
+              ? 'Scheduled work paused'
+              : !routine.enabled
+                ? routine.schedule.type === 'once' && routine.last
+                  ? 'Completed'
+                  : 'Paused'
+                : routine.next
+                  ? 'Next run · ' + timeLabel(routine.next, data.settings.timezone)
+                  : scheduleText(routine.schedule, data.settings.timezone)}
           </span>
-          <CaretRight size={14} />
-        </button>
+        </div>
       )}
       {m.projectReview && (
         <button
