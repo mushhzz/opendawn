@@ -149,6 +149,7 @@ export function taskContext(store: Store, j: Job) {
     task: t.title,
     status: t.status,
     detail: restricted.has(t.id) ? undefined : short(t.summary, 220),
+    due: t.due,
     updated: new Date(t.updatedAt).toISOString(),
   }))
 }
@@ -292,6 +293,7 @@ export function assemble(store: Store, j: Job, result: SearchResult, extra = '')
   if (j.task) {
     const t = store.need('tasks', j.task)
     if (t.prompt !== c.text) prompt.push(dataBlock('Original task', t.prompt))
+    if (t.userNote || t.due) prompt.push(dataBlock('User task context', { note: t.userNote, due: t.due }))
     if (j.goalThread && (j.mode === 'answer' || j.mode === 'artifact' || j.mode === 'action')) {
       const work = priorGoal(store, j, t)
       if (work)

@@ -1,4 +1,4 @@
-import { taskTool, scheduleTool } from './chat-tools.ts'
+import { chatTools } from './chat-tools.ts'
 import { assess } from './proactive/assess.ts'
 import { mailMonitor } from './proactive/monitor.ts'
 import { candidates, reconcile } from './proactive/state.ts'
@@ -716,9 +716,8 @@ export class Worker {
         checkAutomatic()
         return this.stream(request)
       }
-      const toolsAllowed = j.allowChatTools && !isRemote(j.model)
-      const saveTasks = toolsAllowed ? taskTool(params) : undefined
-      const editSchedule = toolsAllowed ? scheduleTool(params, s, j) : undefined
+      const toolsAllowed = j.allowChatTools && !isRemote(j.model) && !sources.items.length
+      const tools = toolsAllowed ? chatTools(params, s, j) : undefined
       const structured = structuredArtifact
         ? await generateStructured(outputJob, stream, params, previous)
         : file && ['page', 'design', 'motion'].includes(c.kind || '')
@@ -759,7 +758,7 @@ export class Worker {
           Date.now() - start,
         )
       if (called) {
-        const apply = called.definition.name === 'save_tasks' ? saveTasks : editSchedule
+        const apply = tools?.[called.definition.name as keyof NonNullable<typeof tools>]
         if (!apply) throw new AppError('That tool is unavailable.')
         s.atomic(() => this.finish(j, apply(s, j)))
         return

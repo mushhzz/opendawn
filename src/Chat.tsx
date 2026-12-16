@@ -715,7 +715,9 @@ function LaunchCard({ m }: { m: Message }) {
 }
 function TaskPlan({ ids }: { ids: string[] }) {
   const { data, go } = useApp()
-  const parts = ids.map((id) => data.tasks.find((t) => t.id === id)).filter((t): t is Task => !!t)
+  const parts = ids
+    .map((id) => data.tasks.find((t) => t.id === id && t.status !== 'archived'))
+    .filter((t): t is Task => !!t)
   if (!parts.length) return null
   return (
     <div className="message-card task-plan" role="group" aria-label="Related tasks">

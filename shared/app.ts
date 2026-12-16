@@ -257,6 +257,8 @@ export interface Task extends Entity {
   /** Recorded on the transition to Resolved. Renaming or moving a task keeps this date. */
   resolvedAt?: number
   finding?: Finding
+  /** Context explicitly supplied in a personal task update. */
+  userNote?: string
   /** A local task deadline. A date without a time remains a date in the workspace zone. */
   due?: string
   priority: boolean

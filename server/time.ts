@@ -66,7 +66,13 @@ export function readWhen(text: string, zone: string, now = Date.now(), strict = 
   const instant = c.isCertain('timezoneOffset')
     ? result.date().getTime()
     : date.toZonedDateTime(zone, { disambiguation: strict ? 'reject' : 'compatible' }).epochMilliseconds
-  return { date: instant, matched: result.text, index: result.index, timed: c.isCertain('hour') }
+  return {
+    date: instant,
+    matched: result.text,
+    index: result.index,
+    timed: c.isCertain('hour'),
+    range: !!result.end,
+  }
 }
 export interface ParsedSchedule {
   kind: 'reminder' | 'routine'

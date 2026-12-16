@@ -4,16 +4,17 @@ import { z } from 'zod'
 import type { ModelRequest } from '../shared/providers.ts'
 import type { Job, Store } from './store.ts'
 import { newTask } from './intent.ts'
+import { captureTask, taskEdits } from './task-edits.ts'
 
 /** Only expose IDs for existing list items. No free-form actions or generated prompts. */
-export function taskTool(request: ModelRequest) {
+export function taskTool(request: ModelRequest, linked: Set<string> = new Set()) {
   const items: string[] = []
   const lists: string[][] = []
   for (const message of request.messages
     .slice(0, -1)
     .filter((m) => m.role === 'assistant')
     .slice(-3)) {
-    if (message.content.length >= 5000 || message.content.includes('```')) continue
+    if (linked.has(message.content) || message.content.length >= 5000 || message.content.includes('```')) continue
     const lines = message.content.split('\n')
     const list = lines.flatMap((line) => {
       const match = /^ {0,3}(?:[-*+•]|\d+[.)])\s+(?:\[ \]\s+)?(.+)$/.exec(line)
@@ -140,5 +141,36 @@ export function scheduleTool(request: ModelRequest, s: Store, j: Job) {
       routine: r.id,
       text: `“${updated.title}” is ${updated.enabled ? 'active' : 'paused'}. ${scheduleText(updated.schedule, s.settings.timezone)}.`,
     }
+  }
+}
+
+export function chatTools(request: ModelRequest, s: Store, j: Job) {
+  // Never apply changes from an explicitly hypothetical or negated turn.
+  const input = j.compose.text.replaceAll('’', "'")
+  if (
+    /\b(?:what if|suppose|hypothetically|if i|if we|pretend|imagine|(?:don't|do not|never) (?:save|add|mark|complete|change|modify|create|update|edit)|(?:haven't|have not|didn't|did not|hasn't|has not|isn't|not|never) (?:yet )?(?:finish(?:ed)?|complete[d]?|do|done|resolve[d]?))\b/iu.test(
+      input,
+    )
+  )
+    return
+  // A status report is never permission to turn a previous list into new work.
+  const reported =
+    /\b(?:(?:i|we)(?:'ve| have)? (?:just |already )?(?:completed|finished|resolved)|(?:is|are|it's|that's) (?:now |already )?(?:complete[d]?|done|finished|resolved))\b/i.test(
+      input,
+    )
+  const linked = new Set(
+    s
+      .all('messages')
+      .filter((m) => m.channel === j.compose.channel && (m.brief || m.plan || m.routine))
+      .map((m) => m.text.slice(0, 5000)),
+  )
+  const save = reported ? undefined : taskTool(request, linked)
+  const edit = taskEdits(request, s, j)
+  const schedule = reported ? undefined : scheduleTool(request, s, j)
+  return {
+    save_tasks: save,
+    update_schedule: schedule,
+    update_tasks: edit,
+    add_task: edit || reported ? undefined : captureTask(request, s, j),
   }
 }

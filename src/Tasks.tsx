@@ -741,6 +741,7 @@ function Detail({ task }: { task: Task }) {
             </span>
           )}
           <p className="selectable">{task.summary}</p>
+          {task.userNote && <p className="selectable">{task.userNote}</p>}
           {task.finding && <SourcesRow items={task.finding.sources} />}
           {task.prompt !== task.summary && <div className="proposal-prompt selectable">{task.prompt}</div>}
           {task.sourceId && !task.finding && (
@@ -796,6 +797,7 @@ function Detail({ task }: { task: Task }) {
             {expanded && (
               <div className="step-log selectable">
                 <p>{task.prompt}</p>
+                {task.userNote && <p>{task.userNote}</p>}
                 {task.due && <p>Due {taskDeadline(task.due, data.settings.timezone)}</p>}
                 {task.finding && <SourcesRow items={task.finding.sources} />}
                 {task.steps.map((s, i) => (
