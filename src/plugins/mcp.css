@@ -1,3 +1,42 @@
+.dp-oauth-action {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.dp-oauth-action .btn {
+  min-height: 38px;
+  text-decoration: none;
+  max-width: 100%;
+}
+.dp-modal .dp-hosted-mark {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, #fff);
+}
+.dp-mine .dp-hero .dp-hosted-mark {
+  background: color-mix(in srgb, var(--tone) 12%, #fff);
+  font-size: 23px;
+}
+.dp-hosted-mark.tone-0 {
+  --tone: #0b655c;
+}
+.dp-hosted-mark.tone-1 {
+  --tone: #344fa2;
+}
+.dp-hosted-mark.tone-2 {
+  --tone: #7f3d82;
+}
+.dp-hosted-mark.tone-3 {
+  --tone: #994227;
+}
+.dp-hosted-mark.tone-4 {
+  --tone: #394b5e;
+}
+.dp-hosted-mark.tone-5 {
+  --tone: #375c1f;
+}
 .dp-mcp-tabs {
   display: flex;
   justify-content: center;

@@ -105,6 +105,20 @@ enum PolicyChecks {
         try expect(link, .block, link: true, download: true)
         try expect(link, .block, source: false, link: true)
         try expect(link, .block, main: false, link: true)
+        let handoffId = String(repeating: "A", count: 41) + "-_"
+        let launch = base + "api/connectors/mcp/oauth/launch/" + handoffId
+        try expect(launch, .external, main: nil, link: true)
+        try expect(launch, .block, main: nil)
+        try expect(launch, .block, source: false, main: nil, link: true)
+        try expect(launch, .block, main: false, link: true)
+        try expect(launch, .block, main: true, link: true)
+        try expect(launch, .block, main: nil, link: true, method: "POST")
+        try expect(launch, .block, main: nil, link: true, download: true)
+        for other in [launch + "?next=test", launch + "#test", launch + "/", String(launch.dropLast()),
+                      launch.replacingOccurrences(of: "launch", with: "callback"),
+                      launch.replacingOccurrences(of: "4417", with: "4418")] {
+            try expect(other, .block, main: nil, link: true)
+        }
         let handoff = URL(string: base + "task/task-1?channel=c_2&secret=private#hidden")!
         try check(
             policy.browserURL(for: handoff).absoluteString == base + "task/task-1?channel=c_2",

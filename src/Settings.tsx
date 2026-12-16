@@ -31,6 +31,7 @@ import {
   type Icon,
 } from '@phosphor-icons/react'
 import { type Note, type Preferences, type Effort, type Theme } from '../shared/app.ts'
+import { hostedMcp } from '../shared/mcp-catalog.ts'
 import { describeModel, EffortSelect, modelChoices, modelMissing, ModelTest } from './ModelPicker.tsx'
 import type { ProviderStatus, ProviderId, ModelConfig } from '../shared/providers.ts'
 import { request, type Section, useApp } from './workspace.tsx'
@@ -56,7 +57,8 @@ const sections: Record<Section, { icon: Icon; terms: string }> = {
   Plugins: {
     icon: SquaresFour,
     terms:
-      'apps connections inbox google calendar local gmail drive mcp folders github slack notion microsoft 365 hubspot calendly quickbooks docusign invoice signature',
+      'apps connections oauth sign in inbox google calendar local gmail drive mcp folders github slack notion microsoft 365 hubspot calendly quickbooks docusign invoice signature ' +
+      hostedMcp.map((p) => p.name).join(' '),
   },
   Rules: {
     icon: Scroll,
@@ -1203,6 +1205,14 @@ function Connected() {
         </button>
       </div>
       <p className="pref-note">Choose which apps, folders and tools OpenDawn can access.</p>
+      <button className="settings-plugin" onClick={() => open({ name: 'plugins', id: 'oauth' })}>
+        <PluginMark name="mcp" />
+        <span>
+          <strong>Connect with OAuth</strong>
+          <small>Browse account sign-ins and {hostedMcp.length} hosted MCP services.</small>
+        </span>
+        <CaretRight size={14} />
+      </button>
       <SectionTitle>Connected</SectionTitle>
       {data.connectors.filter(connected).map((c) => (
         <button className="settings-plugin" key={c.id} onClick={() => open({ name: 'plugins', id: c.id })}>

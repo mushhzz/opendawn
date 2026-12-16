@@ -17,6 +17,7 @@ export interface HttpConfig extends Settings {
   token?: string
   headers?: Record<string, string>
   trustedOrigin?: string
+  oauth?: import('./mcp-oauth.ts').McpGrant
 }
 
 export interface CommandConfig extends Settings {
@@ -264,6 +265,12 @@ function readServer(entry: Entry, candidate: McpCandidate, localConfig: boolean)
       transport: 'http',
       destination: target.origin,
       headers: Object.keys(headers).length,
+      ...(target.protocol === 'https:' &&
+        !LOCAL.includes(target.hostname) &&
+        !/[?#]/.test(target.href) &&
+        !d.url.includes('${') &&
+        !Object.keys(headers).length &&
+        !uses.size && { canSignIn: true }),
       uses: [...uses],
     })
     return { ...base, url: target.href, headers, trustedOrigin }
@@ -308,12 +315,13 @@ function readServer(entry: Entry, candidate: McpCandidate, localConfig: boolean)
   return { ...base, command, args, env, cwd }
 }
 
-type Batch = { configs: Map<string, McpConfig>; timer: NodeJS.Timeout; until: number }
+type PreviewServer = { config: McpConfig; canSignIn?: boolean }
+type Batch = { configs: Map<string, PreviewServer>; timer: NodeJS.Timeout; until: number }
 export class McpImports {
   readonly #batches = new Map<string, Batch>()
   scan(input: McpScan): McpPreview {
     const batch = randomUUID()
-    const configs = new Map<string, McpConfig>()
+    const configs = new Map<string, PreviewServer>()
     let bytes = 0
     const candidates = entries(input).map((entry) => {
       const candidate: McpCandidate = { name: 'Invalid name', scope: entry.scope }
@@ -323,7 +331,7 @@ export class McpImports {
         const size = Buffer.byteLength(JSON.stringify(config))
         check(size <= 128 * 1024 && (bytes += size) <= limit, 'This server configuration is too large.')
         candidate.id = randomUUID()
-        configs.set(candidate.id, config)
+        configs.set(candidate.id, { config, canSignIn: candidate.canSignIn })
       } catch (e) {
         candidate.problem = e instanceof ConnectorError ? e.message : 'Invalid server definition.'
       }
@@ -337,15 +345,30 @@ export class McpImports {
     }
     return { batch, candidates }
   }
-  take(input: McpImport): McpConfig {
+  #get(input: McpImport) {
     const batch = this.#batches.get(input.batch)
-    const config = batch?.configs.get(input.id)
-    check(batch && config && batch.until > Date.now(), 'This preview has expired. Scan again.', 'cancelled')
+    const entry = batch?.configs.get(input.id)
+    check(batch && entry && batch.until > Date.now(), 'This preview has expired. Scan again.', 'cancelled')
     check(
-      input.consent === ('command' in config ? 'launch' : 'connect'),
+      input.consent === ('command' in entry.config ? 'launch' : 'connect'),
       'Review the server before connecting.',
       'denied',
     )
+    return entry
+  }
+  forSignIn(input: McpImport): HttpConfig {
+    const { config, canSignIn } = this.#get(input)
+    // Never use an expanded local secret as the public OAuth resource URL.
+    check(
+      canSignIn && 'url' in config,
+      'Sign-in requires an HTTPS URL without variables, credentials or headers.',
+      'denied',
+    )
+    return config
+  }
+  take(input: McpImport): McpConfig {
+    const { config } = this.#get(input)
+    const batch = this.#batches.get(input.batch)!
     batch.configs.delete(input.id)
     if (!batch.configs.size) this.cancel(input.batch)
     return config

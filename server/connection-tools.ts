@@ -230,7 +230,9 @@ export async function connectionTurn(
     return answer(title + ' is configured, but the Mac app is offline. Reopen OpenDawn on your Mac and try again.')
   if (c.appleStatus === 'denied')
     return answer(
-      'macOS denied access to ' + title + '. Check System Settings → Privacy & Security, then reconnect it.',
+      'OpenDawn doesn’t currently have permission to read ' +
+        title +
+        '. Reconnect on this Mac, then check System Settings → Privacy & Security if access is still denied.',
     )
   const noun = c.apple === 'reminders' ? 'reminder' : 'event'
   const access = c.apple

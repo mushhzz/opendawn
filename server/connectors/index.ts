@@ -33,7 +33,7 @@ import { Google } from './google.ts'
 import { GoogleAuth } from './google-auth.ts'
 import { GmailInbox } from './gmail-inbox.ts'
 import { Mcp, mcpOrigins } from './mcp.ts'
-import type { McpImport, McpScan } from '../../shared/mcp.ts'
+import type { McpImport, McpScan, McpSignInRequest } from '../../shared/mcp.ts'
 import { ConnectionStore } from './storage.ts'
 import { BINARY_EXTENSIONS } from './parser.ts'
 import { order, searchOptions, type Search } from './time.ts'
@@ -250,6 +250,24 @@ export class Connectors {
   previewMcp(input: McpScan) {
     return this.#mcp.imports.scan(input)
   }
+  offerMcp(input: McpSignInRequest) {
+    return this.#mcp.offer(input)
+  }
+  activateMcp(handle: string) {
+    this.#mcp.auth.activate(handle)
+  }
+  launchMcp(id: string, port: number, signal: AbortSignal) {
+    return this.#mcp.auth.launch(id, port, signal)
+  }
+  finishMcp(state: string, code: unknown, issuer: unknown, denied: boolean, signal: AbortSignal) {
+    return this.#mcp.auth.callback(state, code, issuer, denied, signal)
+  }
+  pollMcp(handle: string, signal: AbortSignal) {
+    return this.#mcp.poll(handle, AbortSignal.any([signal, this.#workspace.signal]))
+  }
+  cancelMcp(handle: string) {
+    this.#mcp.auth.cancel(handle)
+  }
   discardMcp(batch: string) {
     this.#mcp.imports.cancel(batch)
   }
@@ -270,6 +288,7 @@ export class Connectors {
   /** Immediately after commit. A failed reset must leave active connections and sign-ins intact. */
   finishReset(): void {
     this.#mcp.imports.reset()
+    this.#mcp.auth.reset()
     this.#workspace.abort(new ConnectorError('The workspace was reset. Connect again to continue.', 'cancelled'))
     this.#workspace = new AbortController()
     this.#google.auth.reset()
@@ -285,6 +304,7 @@ export class Connectors {
     this.#stop(id)
     if (connector.kind === 'google') this.#google.auth.invalidate(connector.name)
     if (connector.kind === 'microsoft') this.#microsoft.auth.cancelPending()
+    if (connector.kind === 'mcp') this.#mcp.auth.disconnect(connector)
     if (workService(connector.kind)) this.#work.auth.disconnect(id, connector.kind)
     if (connector.apple) this.#apple.forget(connector.apple)
   }

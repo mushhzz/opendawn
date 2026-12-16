@@ -11,6 +11,8 @@ export interface McpCandidate {
   arguments?: number
   variables?: number
   headers?: number
+  /** This imported HTTPS server has no supplied credentials. */
+  canSignIn?: boolean
   /** External environment variable names only. Never their values. */
   uses?: string[]
   problem?: string
@@ -29,3 +31,15 @@ export interface McpImport {
   /** Launching a local program requires a different, explicit consent. */
   consent: 'connect' | 'launch'
 }
+
+export interface McpSignIn {
+  handle: string
+  launch: string
+  expiresAt: number
+}
+export type McpSignInRequest =
+  | { source: 'catalog'; provider: string; name?: string }
+  | { source: 'custom'; name: string; url: string; trustedOrigin?: string }
+  | { source: 'import'; name: string; batch: string; id: string }
+
+export type McpSignInStatus = { status: 'waiting' } | { status: 'connected'; id: string; name: string }

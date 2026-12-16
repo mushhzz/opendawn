@@ -1,4 +1,6 @@
-import type { McpImport } from '../../shared/mcp.ts'
+import type { McpImport, McpSignInRequest } from '../../shared/mcp.ts'
+import { hostedMcp } from '../../shared/mcp-catalog.ts'
+import { McpAuth } from './mcp-auth.ts'
 import { endpoint, McpImports, type McpConfig, type HttpConfig } from './mcp-config.ts'
 import { Stdio } from './mcp-stdio.ts'
 export { mcpOrigins } from './mcp-config.ts'
@@ -110,10 +112,12 @@ class Http {
 
   async close() {
     if (!this.headers['Mcp-Session-Id']) return
+    const headers = { ...this.headers }
+    delete this.headers['Mcp-Session-Id']
     try {
       const response = await request(
         this.#endpoint,
-        { method: 'DELETE', headers: this.headers, signal: timeout(1500) },
+        { method: 'DELETE', headers, signal: timeout(1500) },
         'MCP server',
       )
       await response.body?.cancel().catch(() => {})
@@ -223,6 +227,8 @@ function privateValues(config: McpConfig): string[] {
         ]
       : [
           config.token,
+          config.oauth?.refreshToken,
+          config.oauth?.clientSecret,
           ...Object.values(config.headers ?? {}).flatMap((value) => [value, value.replace(/^Bearer\s+/i, '')]),
           ...new URL(config.url).searchParams.values(),
         ]
@@ -233,14 +239,17 @@ function privateValues(config: McpConfig): string[] {
 
 export class Mcp {
   readonly imports = new McpImports()
+  readonly auth: McpAuth
   readonly #lifetime = new AbortController()
   readonly #store: ConnectionStore
   readonly #connecting = new Map<string, { signal?: AbortSignal }>()
   constructor(store: ConnectionStore) {
     this.#store = store
+    this.auth = new McpAuth(store)
   }
   close() {
     this.imports.reset()
+    this.auth.reset()
     this.#lifetime.abort()
   }
   #active(signal?: AbortSignal) {
@@ -259,6 +268,32 @@ export class Mcp {
   async importServer(input: McpImport, signal?: AbortSignal) {
     const name = singleLine(input.name, 80, 'server name')
     return this.#connect(name, this.imports.take(input), signal)
+  }
+
+  offer(input: McpSignInRequest) {
+    this.#lifetime.signal.throwIfAborted()
+    if (input.source === 'catalog') {
+      const entry = hostedMcp.find((e) => e.id === input.provider)
+      check(entry, 'Choose an available hosted server.')
+      return this.auth.offer(singleLine(input.name ?? entry.name, 80, 'connection name'), {
+        kind: 'mcp',
+        url: entry.url,
+        trustedOrigin: new URL(entry.url).origin,
+      })
+    }
+    const name = singleLine(input.name, 80, 'connection name')
+    if (input.source === 'import') {
+      const choice = { ...input, consent: 'connect' as const }
+      const config = this.imports.forSignIn(choice)
+      return this.auth.offer(name, config, () => this.imports.take(choice))
+    }
+    return this.auth.offer(name, { kind: 'mcp', url: input.url, trustedOrigin: input.trustedOrigin })
+  }
+
+  poll(handle: string, signal: AbortSignal) {
+    return this.auth.poll(handle, this.#active(signal), (name, config, active) =>
+      this.#connect(name, config, active),
+    )
   }
 
   async #connect(name: string, config: McpConfig, signal?: AbortSignal) {
@@ -285,6 +320,7 @@ export class Mcp {
           actions: ['call_tool'],
           origin: 'command' in config ? 'Local process' : new URL(config.url).origin,
           transport: 'command' in config ? 'stdio' : 'http',
+          ...('oauth' in config && config.oauth && { oauth: true }),
           tools,
           createdAt: new Date().toISOString(),
         },
@@ -328,17 +364,36 @@ export class Mcp {
     action: Extract<ConnectorAction, { type: 'call_tool' }>,
     signal?: AbortSignal,
   ): Promise<ActionResult> {
-    const secret = this.#store.secret(connector, 'mcp')
-    const session = new Session(secret, this.#active(signal))
+    const active = this.#active(signal)
+    const secret = await this.auth.current(connector, active)
+    let session = new Session(secret, active)
     try {
       const original = connector.tools?.find((value) => value.name === action.tool)
-      const current = (await session.tools()).find((value) => value.name === action.tool)
+      // A preflight 401 can refresh once. Never retry a tools/call, even
+      // when the provider did not acknowledge it.
+      let tools: McpTool[]
+      try {
+        tools = await session.tools()
+      } catch (error) {
+        if (!(
+          error instanceof ConnectorError &&
+          error.code === 'unauthorized' &&
+          'oauth' in secret &&
+          secret.oauth?.refreshToken
+        ))
+          throw error
+        await session.close()
+        session = new Session(await this.auth.current(connector, active, secret.token), active)
+        tools = await session.tools()
+      }
+      const current = tools.find((value) => value.name === action.tool)
       check(
         original && current && isDeepStrictEqual(original, current),
         'The tool definition changed. Reconnect and review a new proposal.',
         'denied',
       )
       this.#store.get(connector.id)
+      active.throwIfAborted()
       const result = await session.rpc('tools/call', { name: action.tool, arguments: action.args })
       check(
         !result.isError && (Array.isArray(result.content) || record(result.structuredContent)),

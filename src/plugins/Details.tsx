@@ -345,7 +345,7 @@ function AppleSetup({
       </div>
       {(error || !options.appleAvailable || reconnect) && (
         <p role="alert" className="form-note">
-          {error || (!options.appleAvailable ? offline : denied)}
+          {error || (!options.appleAvailable ? offline : 'Choose Reconnect to request access on this Mac.')}
         </p>
       )}
     </ConnectForm>

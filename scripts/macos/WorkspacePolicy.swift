@@ -242,6 +242,15 @@ struct WorkspacePolicy {
         if parts.host == "accounts.google.com" && parts.percentEncodedPath == "/o/oauth2/v2/auth" {
             return isGoogleConsent(parts) ? .googleConsent : .block
         }
+        // Open only this one-use handoff in the system browser. It still
+        // needs a separate POST from the originating workspace click.
+        let launch = "api/connectors/mcp/oauth/launch/"
+        if link, targetIsMain == nil, localComponents(url) != nil,
+            parts.query == nil, parts.fragment == nil,
+            url.absoluteString.hasPrefix(base + launch) {
+            let id = String(url.absoluteString.dropFirst((base + launch).count))
+            return id.utf8.count == 43 && isIdentifier(id) ? .external : .block
+        }
         return link && publicLink(parts) ? .external : .block
     }
 

@@ -13,6 +13,7 @@ import type { Connector } from '../../shared/connectors.ts'
 import type { McpCandidate, McpImport, McpPreview, McpScan } from '../../shared/mcp.ts'
 import { Segments } from '../ui.tsx'
 import { request, useApp } from '../workspace.tsx'
+import { McpOAuth } from './McpOAuth.tsx'
 import './mcp.css'
 
 type Select = (id: string) => void
@@ -55,6 +56,7 @@ function ServerUrl({ select }: { select: Select }) {
   const [trusted, setTrusted] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [waiting, setWaiting] = useState(false)
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
   let parsed: URL | undefined
@@ -68,9 +70,17 @@ function ServerUrl({ select }: { select: Select }) {
     parsed?.protocol === 'https:' && !local && !options.mcpOrigins.includes(parsed.origin) ? parsed.origin : ''
   const blocked = !!(remote && options.mcpRestricted)
   const disabled = !name.trim() || !url.trim() || busy || blocked || !!(remote && trusted !== remote)
+  const signIn =
+    !disabled &&
+    !token.trim() &&
+    parsed?.protocol === 'https:' &&
+    !local &&
+    !parsed.username &&
+    !parsed.password &&
+    !/[?#]/.test(parsed.href)
   async function connect(e: FormEvent) {
     e.preventDefault()
-    if (disabled || active.current) return
+    if (disabled || waiting || active.current) return
     const controller = (active.current = new AbortController())
     setBusy(true)
     setError('')
@@ -100,8 +110,8 @@ function ServerUrl({ select }: { select: Select }) {
     }
   }
   return (
-    <form className="dp-connect" onSubmit={connect} autoComplete="off" aria-busy={busy}>
-      <fieldset disabled={busy}>
+    <form className="dp-connect" onSubmit={connect} autoComplete="off" aria-busy={busy || waiting}>
+      <fieldset disabled={busy || waiting}>
         <label className="field">
           Name
           <input
@@ -175,13 +185,21 @@ function ServerUrl({ select }: { select: Select }) {
           </p>
         )}
       </fieldset>
+      {signIn && (
+        <McpOAuth
+          input={{ source: 'custom', name: name.trim(), url: url.trim(), trustedOrigin: remote || undefined }}
+          label="Sign in with OAuth"
+          select={select}
+          onWaiting={setWaiting}
+        />
+      )}
       <div className="dp-actions">
         {busy && (
           <button type="button" className="btn" onClick={() => active.current?.abort()}>
             Cancel
           </button>
         )}
-        <button className="btn primary" type="submit" disabled={disabled}>
+        <button className={signIn ? 'btn' : 'btn primary'} type="submit" disabled={disabled || waiting}>
           {busy && <Spinner />}Connect server
         </button>
       </div>
@@ -416,6 +434,7 @@ function ImportReview({ preview, select, back }: { preview: McpPreview; select: 
   )
   const [trust, setTrust] = useState(false)
   const [progress, setProgress] = useState('')
+  const [waiting, setWaiting] = useState(false)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
   const indices = rows.flatMap((r, i) => (r.selected && !r.error && !r.connected ? [i] : []))
@@ -425,12 +444,14 @@ function ImportReview({ preview, select, back }: { preview: McpPreview; select: 
     indices.some((j) => j !== i && rows[i].name.trim() === rows[j].name.trim())
   const blocked =
     !!progress || !indices.length || indices.some((i) => conflict(i) || !rows[i].name.trim()) || (local && !trust)
+  const single = !blocked && indices.length === 1 ? candidates[indices[0]] : undefined
+  const signIn = single?.canSignIn && single.id
   function patch(i: number, change: Partial<Selection>) {
     setRows((prev) => prev.map((r, n) => (n === i ? { ...r, ...change } : r)))
   }
   async function connect(e: FormEvent) {
     e.preventDefault()
-    if (blocked || pending.current) return
+    if (blocked || waiting || pending.current) return
     const controller = (pending.current = new AbortController())
     let connected: Connector | undefined
     try {
@@ -470,8 +491,8 @@ function ImportReview({ preview, select, back }: { preview: McpPreview; select: 
     }
   }
   return (
-    <form className="dp-connect" onSubmit={connect} aria-busy={!!progress} autoComplete="off">
-      <fieldset disabled={!!progress}>
+    <form className="dp-connect" onSubmit={connect} aria-busy={!!progress || waiting} autoComplete="off">
+      <fieldset disabled={!!progress || waiting}>
         <div className="dp-mcp-head">
           <button type="button" className="btn" onClick={back}>
             <ArrowLeft size={15} />
@@ -551,6 +572,14 @@ function ImportReview({ preview, select, back }: { preview: McpPreview; select: 
           stored encrypted on this computer. Every tool call needs approval.
         </p>
       </fieldset>
+      {signIn && (
+        <McpOAuth
+          input={{ source: 'import', batch, id: signIn, name: rows[indices[0]].name.trim() }}
+          label="Sign in with OAuth"
+          select={select}
+          onWaiting={setWaiting}
+        />
+      )}
       {progress && (
         <p role="status" className="form-note">
           {progress}
@@ -563,7 +592,7 @@ function ImportReview({ preview, select, back }: { preview: McpPreview; select: 
           </button>
         )}
         {rows.some((r, i) => candidates[i].id && !r.error && !r.connected) && (
-          <button className="btn primary" disabled={blocked}>
+          <button className={signIn ? 'btn' : 'btn primary'} disabled={blocked || waiting}>
             {progress && <Spinner />}
             {local ? 'Launch and connect' : 'Connect selected'}
             {indices.length > 1 ? ' (' + indices.length + ')' : ''}

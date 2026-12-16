@@ -56,6 +56,8 @@ For a local coding project, try “Start a coding session named Garden.” Then 
 
 Your first run has three starter suggestions. Personal accounts, imported conversations and sample customer data start disconnected. Approving a draft can have a real effect if you enable a live connector. Check the destination and contents.
 
+Open **Plugins → OAuth** or **Settings → Plugins → Connect with OAuth** for the [sign-in directory](docs/mcp.md). You can also add a custom server or import MCP definitions from Claude Code or Codex in **My plugins → Add custom connector**. Some [work services](docs/work-oauth.md) require an app registration.
+
 ## Configuration and data
 
 Defaults work without a paid account, API key or cloud database. See [.env.example](.env.example) for optional overrides. Create a private `.env` file in the workspace folder and restart the server. For the movable app that folder is `~/Library/Application Support/OpenDawn`. For `npm start` it is this checkout. `OPENDAWN_NAME` sets the initial display name. Change it later under **Settings → Account**. The default workspace uses the system time zone.

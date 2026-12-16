@@ -116,6 +116,8 @@ The first command builds the production web client. The second compiles and ad h
 
 Rebuild the developer launcher if the project or Node moves. The developer launcher records paths to the project and detected executables. Use **File → Show Project in Finder** to reveal the source folder.
 
+For changes to the web client, run `npm run build` and reload the app. Quit and reopen the launcher to pick up server changes. Recompile the launcher when its Swift code changes. An ad hoc signature can change after a rebuild and macOS may ask for permissions again. If an Apple plugin shows **Permission needed**, choose **Reconnect**. If access is still denied, check **System Settings → Privacy & Security → Reminders** or **Calendars**. Reconnecting starts with read access. Creation requires a separate grant each session.
+
 ## Startup and privacy
 
 - The launcher checks `http://127.0.0.1:4417/api/health` for a healthy OpenDawn instance. It reuses an existing instance for this workspace or starts a private Node process. A fresh challenge checks the server against the owner-only locator before opening a window or handing off to the browser. The app also checks again before reading and delivering approved Finder files. A different workspace, unsafe locator, redirect or malformed response stops the handoff. This does not request Calendar or Reminders access.

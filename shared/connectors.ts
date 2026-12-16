@@ -116,6 +116,8 @@ export interface Connector {
   /** Origin only. An MCP endpoint can contain sensitive paths or query parameters. */
   origin?: string
   transport?: 'http' | 'stdio'
+  /** Hosted tool sign-in only. Credentials stay in the connector store. */
+  oauth?: boolean
   google?: GoogleAccess
   /** Public target identifier and a separate grant for automatic check-ins. */
   work?: { target: string; briefs: boolean; slackPosting?: SlackPosting }

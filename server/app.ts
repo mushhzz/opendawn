@@ -95,6 +95,7 @@ export async function application(options: ServerOptions = {}) {
     const oauth =
       req.method === 'GET' &&
       (req.path === '/api/connectors/google/callback' ||
+        req.path === '/api/connectors/mcp/oauth/callback' ||
         workServices.some((service) => req.path === '/api/connectors/work/' + service + '/callback'))
     if (
       !host ||

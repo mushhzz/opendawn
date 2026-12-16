@@ -7,6 +7,7 @@ import {
   Play,
   PlugsConnected,
   Plus,
+  SignIn,
   Shuffle,
   X,
 } from '@phosphor-icons/react'
@@ -17,6 +18,8 @@ import { Connection, Setup } from './Details.tsx'
 import { Invoices } from './Invoices.tsx'
 import { nativeApple } from './apple.ts'
 import { PluginMark } from './Marks.tsx'
+import { HostedList, HostedSetup, hostedMatches, hostedPlugin } from './McpOAuth.tsx'
+import { workService } from '../../shared/connectors.ts'
 import {
   accessLabel,
   availablePlugins,
@@ -34,7 +37,7 @@ import {
 } from './registry.ts'
 
 type Page = 'Browse' | 'My plugins'
-type Filter = 'all' | 'connected' | SourceKind
+type Filter = 'all' | 'connected' | 'oauth' | SourceKind
 type Select = (id: string) => void
 
 // A temporary invoice check is available without registering a persistent source.
@@ -77,6 +80,7 @@ function reportMatches(query: string, filter?: Filter) {
 
 const filters: { id: Filter; title: string }[] = [
   { id: 'all', title: 'All' },
+  { id: 'oauth', title: 'OAuth' },
   { id: 'connected', title: 'Connected' },
   { id: 'file', title: 'Files & documents' },
   { id: 'mail', title: 'Email & messages' },
@@ -139,7 +143,51 @@ function Directory({
   const {
     data: { connectors, options },
   } = useApp()
-  const kind = filter === 'all' || filter === 'connected' ? undefined : filter
+  const oauth = filter === 'oauth'
+  const kind = filter === 'all' || filter === 'connected' || oauth ? undefined : filter
+  const hosted = (!kind && filter !== 'connected') || kind === 'tool' ? hostedMatches(query) : []
+  if (oauth) {
+    const direct = plugins.filter(
+      (p) =>
+        (['gmail', 'calendar', 'drive', 'microsoft'].includes(p.key) || workService(p.key)) &&
+        includesQuery(query, p.title, p.summary, 'OAuth'),
+    )
+    const ready = (p: Plugin) =>
+      workService(p.key)
+        ? options.workOAuth?.includes(p.key)
+        : p.key === 'microsoft'
+          ? options.microsoftConfigured
+          : options.googleConfigured
+    const group = (title: string, list: Plugin[]) =>
+      !!list.length && (
+        <section>
+          <h3>{title}</h3>
+          <div className="dp-grid">
+            {list.map((p) => {
+              const existing = connectors.find((c) => pluginFor(c, p.key))
+              return (
+                <CatalogRow
+                  key={p.key}
+                  plugin={existing && !repeatable(p.key) ? { ...p, summary: 'Connected · Manage access' } : p}
+                  onSelect={() => onSelect(existing && !repeatable(p.key) ? existing.id : p.key)}
+                />
+              )
+            })}
+          </div>
+        </section>
+      )
+    return (
+      <>
+        {!direct.length && !hosted.length && <Empty icon={PlugsConnected} title="No matching plugins" />}
+        {group('Direct sign-in', direct.filter(ready))}
+        <HostedList providers={hosted} select={onSelect} />
+        {group(
+          'Requires app registration',
+          direct.filter((p) => !ready(p)),
+        )}
+      </>
+    )
+  }
   const results = visibleConnections(connectors, query, kind)
   const connected = results.filter(active)
   const inactive = filter === 'connected' ? [] : results.filter((c) => !active(c))
@@ -148,7 +196,7 @@ function Directory({
       ? []
       : availablePlugins(connectors, query, kind, Boolean(nativeApple() || options.appleAvailable))
   const business = reportMatches(query, filter)
-  if (!connected.length && !inactive.length && !available.length && !business.length)
+  if (!connected.length && !inactive.length && !available.length && !business.length && !hosted.length)
     return (
       <Empty icon={PlugsConnected} title={query ? 'No matching plugins' : 'No connected plugins'}>
         {query ? 'Try a service, folder name or tool.' : 'Choose a plugin in All to get started.'}
@@ -176,6 +224,7 @@ function Directory({
           </div>
         </section>
       )}
+      {filter && <HostedList providers={hosted} select={onSelect} current={current} />}
       {!!business.length && (
         <section>
           <h3>Small business</h3>
@@ -196,6 +245,7 @@ function Directory({
           </div>
         </section>
       )}
+      {!filter && <HostedList providers={hosted} select={onSelect} current={current} />}
     </>
   )
 }
@@ -209,12 +259,21 @@ function shuffle(values: Entry[]) {
   return next
 }
 
-function Browse({ onSelect, manage }: { onSelect: Select; manage: () => void }) {
+function Browse({
+  onSelect,
+  manage,
+  filter,
+  setFilter,
+}: {
+  onSelect: Select
+  manage: () => void
+  filter: Filter
+  setFilter: (value: Filter) => void
+}) {
   const {
     data: { connectors, settings, options },
     open,
   } = useApp()
-  const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [paused, setPaused] = useState(false)
@@ -322,7 +381,7 @@ function Browse({ onSelect, manage }: { onSelect: Select; manage: () => void }) 
                 size={17}
                 label="Search plugins"
                 onClick={() => {
-                  setFilter('all')
+                  if (filter !== 'oauth') setFilter('all')
                   setSearch(true)
                 }}
               />
@@ -344,7 +403,7 @@ function Manage({
 }: {
   selection?: string
   select: (id?: string) => void
-  browse: () => void
+  browse: (filter?: Filter) => void
 }) {
   const {
     data: { connectors, options },
@@ -361,10 +420,17 @@ function Manage({
     undefined,
     Boolean(nativeApple() || options.appleAvailable),
   )
-  const matches = visible.some((c) => c.id === selection) || available.some((p) => p.key === selection)
-  const current = matches ? selection : visible[0]?.id || available[0]?.key
+  const hosted = hostedMatches(query)
+  const matches =
+    visible.some((c) => c.id === selection) ||
+    available.some((p) => p.key === selection) ||
+    hosted.some((p) => 'oauth-' + p.id === selection)
+  const current = matches
+    ? selection
+    : visible[0]?.id || available[0]?.key || (hosted[0] && 'oauth-' + hosted[0].id)
   const connector = connectors.find((c) => c.id === current)
   const plugin = getPlugin(current)
+  const provider = hostedPlugin(current)
   const listOnly = small && (showList || !current)
   function choose(id: string) {
     select(id)
@@ -416,6 +482,12 @@ function Manage({
               <Directory query={query} current={listOnly ? undefined : current} onSelect={choose} />
             </div>
             <div className="dp-side-footer">
+              <button onClick={() => browse('oauth')}>
+                <span>
+                  <SignIn size={17} />
+                </span>
+                Connect with OAuth
+              </button>
               <button onClick={() => choose('mcp')}>
                 <span>
                   <Plus size={17} />
@@ -430,6 +502,8 @@ function Manage({
             <div className="dp-details" key={current}>
               {connector ? (
                 <Connection connector={connector} removed={clear} />
+              ) : provider ? (
+                <HostedSetup provider={provider} select={choose} />
               ) : plugin ? (
                 <Setup plugin={plugin} select={choose} />
               ) : reportMatches(query).length ? (
@@ -450,8 +524,10 @@ export function Plugins({ id }: { id?: string }) {
     open,
     data: { connectors },
   } = useApp()
-  const [manage, setManage] = useState(!!id)
+  const [filter, setFilter] = useState<Filter>(id === 'oauth' ? 'oauth' : 'all')
+  const [manage, setManage] = useState(!!id && id !== 'oauth')
   const [selection, select] = useState<string | undefined>(() => {
+    if (id === 'oauth') return
     const key = id === 'google' ? 'gmail' : getPlugin(id)?.key
     if (key && !repeatable(key)) return connectors.find((c) => pluginFor(c, key))?.id || key
     return id
@@ -477,13 +553,16 @@ export function Plugins({ id }: { id?: string }) {
         <Manage
           selection={selection}
           select={select}
-          browse={() => {
+          browse={(category) => {
+            if (category) setFilter(category)
             select(undefined)
             setManage(false)
           }}
         />
       ) : (
         <Browse
+          filter={filter}
+          setFilter={setFilter}
           onSelect={(key) => {
             select(key)
             setManage(true)

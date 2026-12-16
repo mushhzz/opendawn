@@ -175,7 +175,9 @@ export function accessLabel(connector: Connector) {
     return connector.google?.services.map((s) => catalog[s].title).join(', ') || 'Google'
   if (connector.kind === 'mcp') {
     const count = connector.tools?.length || 0
-    return count + (count === 1 ? ' tool' : ' tools') + ' · ' + connector.origin
+    return (
+      (connector.oauth ? 'OAuth · ' : '') + count + (count === 1 ? ' tool' : ' tools') + ' · ' + connector.origin
+    )
   }
   return connector.path || 'Local folder'
 }
