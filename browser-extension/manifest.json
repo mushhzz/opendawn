@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "OpenDawn · Share a selection",
+  "description": "Review selected text from one tab and copy or save it for OpenDawn.",
+  "version": "1.0.0",
+  "icons": { "192": "icon.png" },
+  "action": {
+    "default_title": "Share a selection with OpenDawn",
+    "default_popup": "popup.html",
+    "default_icon": "icon.png"
+  },
+  "permissions": ["activeTab", "scripting"],
+  "incognito": "not_allowed",
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+  }
+}

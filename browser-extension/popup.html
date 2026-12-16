@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Share a tab · OpenDawn</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <header><img src="icon.png" width="29" height="29" alt="" />OpenDawn</header>
+    <main>
+      <section id="start">
+        <h1>Share a selection</h1>
+        <p>
+          Select text on this page, then review it here with the page title and site name. Keep private details
+          out.
+        </p>
+        <label class="check"><input id="include" type="checkbox" /> Look for visible link labels</label>
+        <p class="small">Optional. You’ll choose which labels to keep. Link addresses stay on the page.</p>
+        <button id="inspect" type="button" class="primary">Review selection</button>
+        <p class="foot">No background access. Nothing is sent to OpenDawn or a model.</p>
+      </section>
+      <section id="review" hidden>
+        <h1 tabindex="-1" id="heading">Review selection</h1>
+        <bdi class="site" dir="ltr" id="site"></bdi>
+        <label class="field"
+          >Page title <input id="name" type="text" autocomplete="off" spellcheck="false" maxlength="100"
+        /></label>
+        <label class="field"
+          >Selected text
+          <textarea id="selection" rows="4" autocomplete="off" spellcheck="false" maxlength="2600"></textarea>
+        </label>
+        <fieldset id="links" hidden>
+          <legend>Optional link labels</legend>
+          <div id="choices"></div>
+        </fieldset>
+        <p class="small">
+          Copy or save only what you want to share. In OpenDawn, choose <strong>Share a tab</strong> to review it
+          before sending.
+        </p>
+        <div class="actions">
+          <button type="button" id="back">Back</button>
+          <button type="button" id="save">Save file</button>
+          <button type="button" id="copy" class="primary">Copy selection</button>
+        </div>
+      </section>
+      <p id="problem" role="alert" hidden></p>
+      <p id="status" role="status" hidden></p>
+    </main>
+  </body>
+</html>

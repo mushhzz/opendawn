@@ -1,0 +1,47 @@
+# OpenDawn features and limits
+
+OpenDawn keeps its workspace, task queue, model selection and records on a single host. The table distinguishes real-device checks from tests with simulated services and synthetic accounts.
+
+## What you can use today
+
+| Workflow | What you can do | Verification and limits |
+| --- | --- | --- |
+| One continuing conversation and channels | Everything, named channels, groups, pinned items, search, quotes, replies and local persistence | Two browser engines exercised long histories, navigation, attachments and recovery. Shared context covers ordinary channels. Private project sessions and task-only turns are scoped separately. |
+| Preferences, memory, rules and skills | Edit instructions and memories. Review or forget [suggested preferences](memory.md) from a source message. Pick specific saved guidance for a goal. [Time and day rules](rules.md) can block Gmail sends, calendar creation and supported moves. | Qwen recall, scoped context, stale note protection and server checks against new restrictions on an existing proposal. Other instructions are guidance. A rule cannot authorize action. |
+| Refer to previous chats | Optional [selected JSON import](past-chats.md), local text index, search, deliberate continuation and opt-in retrieval for ordinary local replies | Tested with synthetic Claude, ChatGPT and OpenDawn exports. No direct account synchronization. |
+| Shared tasks and follow-ups | Suggested, active, saved, scheduled, input, review and resolved work. Short requests can produce linked tasks. Use [Goals](goals.md) for an editable plan with chosen evidence, up to seven outputs, a separate check, a possible correction and follow-up. | Real local Qwen workshop comparison, deck, unsent draft and combined-source report. Fixtures cover pause, stale edits, restart, changed permissions and online handoff. A goal has a 24-hour run window and 20 model requests. See [the design research](openmausbot.md). |
+| Morning brief, timely checks and advance work | [Local routines](routines.md), quiet hours, calendars, reminders, priority messages, optional commitment and quiet-thread follow-ups, optional preparation of drafts, manual runs and weekly recaps | Synthetic clock and restart checks, live local model and fixture sources. The worker runs while the host and server are up. It cannot wake the Mac or work through a power outage. |
+| Meeting preparation | Identify a meeting by name, date or time. Ask the user to choose when ambiguous. Present the calendar details with relevant message and file references. | Tested with a matching invitation, message and file, ambiguity and missing sources. Times and locations come from the selected event. Claims in generated notes still need review. |
+| Make, edit, discuss and download files | [Documents, sheets, decks, data, web pages, designs, motion and boards](make.md), templates, editable imports, comments, revisions, restore, charts, local dashboards, speaker notes and [Office exports](files.md) | Real Qwen generations, offline Mac OCR and artifact tests cover representative inputs. Generated layouts and prose vary by model. Excel formulas use a bounded subset. Office round trips omit unsupported visual and document features. |
+| Voice messages, calls, dictation and screenshots | Locally stored voice messages with editable transcripts, English Whisper, a push-to-start [voice conversation](voice.md), system speech, explicit one-time screen capture and attachment review | Synthetic audio, model transcription, microphone and capture lifecycle checks. Real devices, available local voices and system permissions vary. No ambient meeting recorder. |
+| Use a browser | [Isolated browser](browser.md), take control, hand back, compare sites, suggest a next link, choose up to six excerpts and [share selected text from a Chrome tab](browser-extension.md). [Web search](web-search.md) supports Wikipedia, Crossref and a self-hosted SearXNG service. | Public-site comparisons and a live two-source report. The extension requires a deliberate selection. OpenDawn cannot read a whole signed-in profile or complete arbitrary multi-site transactions. |
+| Mail, calendars and work files | [Local folder and inbox](connectors.md), optional Gmail, Calendar, Drive and Mac EventKit services. An [Inbox review](inbox.md) can mark messages done locally or request a separate Gmail archive or restore. Preview shorter and more personal draft variants. A reviewed send has an optional one-time activity check. | Isolated source, approval, changed-revision and permission tests. No live mail or calendars used for validation. Real connections require consent and their own setup. |
+| Small-business tasks | [Invoice review](invoices.md) from local CSV, examples or an optional restricted Stripe read key. Review QuickBooks invoice and Docusign envelope CSV reports. Prepare each reminder as an unsent draft. | Currency, pagination and review tests use fixtures. No live Stripe account tested. No funds move through this integration. |
+| Other tools and plugins | [Scoped work connections](work-connections.md) for GitHub, Slack, Notion, Microsoft 365, HubSpot and Calendly. Connect a streamable HTTP MCP endpoint, inspect its tools and review calls. | Work connectors are read-only and tested against simulated services. Account access, record limits and permissions vary. The directory is much smaller than the hosted catalog. |
+| Work across projects and coding sessions | [Private scratch projects and local folders](projects.md), chosen source files, reviewed messages to an existing session, proposed changes with per-file diffs, approval and stale-file checks | Live local proposals and controlled filesystem tests. Handoffs check model, session and file selection on send, queue and retry. Sessions do not attach to a hosted Cowork or Claude Code task, run a shell, install packages or deploy code. |
+| Mac desktop and notifications | [Movable Mac app](mac.md), Finder attachments, browser handoff, menu, login and optional sleep controls. [TextEdit selection](mac-tools.md), opt-in Apple Calendar and Reminders. | Extracted and renamed bundle, authenticated workspace, port changes, isolated bridges and [real WKWebView](native-web-test.md). OS permission prompts and actions on personal accounts remain unverified. |
+| Continue on a phone | [Private browser companion](companion.md) with pairing, selected channels, briefs, tasks and optional local chat. A [Linux user service](linux.md) can keep a dedicated host available. | Synthetic paired sessions in Chromium and WebKit. Requires a reachable computer and a private HTTPS route you provide. No native iOS or Android client, offline replicas or push service. |
+| Model choice | [Local Ollama and OpenAI-compatible servers](models.md), optional installed subscription CLIs, [provider-specific model settings](t3code.md) and explicit connection tests | Qwen and Codex returned text and handled a synthetic image. The installed Claude CLI reported an authenticated account but its service returned HTTP 503 during generation. Each CLI still depends on its subscription and service availability. |
+
+## Boundaries
+
+- OpenDawn needs a running host for background work. The optional phone connection is narrower than the desktop workspace. It is off by default.
+- On macOS, OpenDawn supports selected text in TextEdit, reviewed file proposals, specific app connections and browser controls. It has no continuous screen access. Mac event and reminder moves and deletions are limited to eligible items created by OpenDawn during that app session, with separate review.
+- OpenDawn has no wallet, checkout, card provisioning, 1Password access, autonomous purchasing or automatic sign-in through a password vault.
+- Subscription CLIs supply model responses. They do not sync chat history, private project files, connectors or billing state. Usage measures activity in this workspace.
+- App storage is local. Explicitly using hosted models, connecting a service, searching the web or approving a visit can send data off the computer. Inspect the [connector and review policy](connectors.md) and [preview boundaries](preview.md) before using sensitive data.
+
+## Regression evidence
+
+These tests cover failures a user may encounter when moving between tasks, editing evidence or scheduling work.
+
+| Initial concern | Current coverage |
+| --- | --- |
+| Project history could enter unrelated context | [Context isolation](../tests/context.test.ts) · [Past chats](../tests/past.test.ts) |
+| A selected meeting did not include supporting mail and files | [Meeting selection and citations](../tests/meeting.test.ts) · [End-to-end pre-read](../e2e/meeting.spec.ts) |
+| Deferred decisions could disappear from follow-ups | [Reviews](../tests/review-state.test.ts) · [Schedules and restart](../tests/scheduling.test.ts) |
+| Interruptions could arrive in quiet hours or in active chat | [Briefs](../tests/brief.test.ts) · [Notifications and navigation](../e2e/navigation.spec.ts) · [Native checks](mac.md) |
+| A compound request could lose all but one deliverable | [Linked objectives](../tests/objectives.test.ts) · [Workspace flows](../e2e/workspace.spec.ts) |
+| Window capture was unavailable | [Explicit capture, cancellation and cleanup](../tests/voice-client-screenshot.test.ts) |
+
+See the [verification commands](../README.md#development-and-verification) to repeat the checks. Test data is disposable. Public example.com and Wikipedia browsing and local AI tests are separate opt-ins.

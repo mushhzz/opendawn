@@ -1,0 +1,173 @@
+.modal.dp-review {
+  width: min(540px, calc(100vw - 36px));
+  max-height: min(900px, calc(100dvh - 48px));
+  border-radius: 19px;
+}
+.dp-review .modal-head {
+  border-color: var(--soft-line);
+}
+.dp-review .modal-head h2 {
+  letter-spacing: -0.025em;
+  font-size: 18px;
+}
+.dp-review .modal-body {
+  padding-block: 17px;
+  overscroll-behavior: contain;
+}
+.dp-review fieldset {
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 14px;
+}
+.dp-review fieldset > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dp-review .field {
+  font-size: 13px;
+  gap: 5px;
+}
+.dp-review .field small {
+  line-height: 1.5;
+}
+.dp-review .field textarea {
+  line-height: 1.58;
+  max-height: 48dvh;
+}
+.dp-review .field input,
+.dp-review .field select {
+  text-overflow: ellipsis;
+}
+.dp-review .dp-mail-address,
+.dp-review .dp-all-day,
+.dp-review .dp-json-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dp-review .dp-mail-address label {
+  flex: 1;
+}
+.dp-review .dp-mail-address button {
+  align-self: flex-end;
+  height: 36px;
+}
+.dp-review .dp-all-day {
+  font-size: 13px;
+  font-weight: 500;
+}
+.dp-review .dp-time-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.dp-review .dp-time {
+  min-width: 0;
+}
+.dp-review .dp-time label + label,
+.dp-review .dp-destination .form-note {
+  margin-top: 6px;
+}
+.dp-review .dp-tool-schema {
+  font-size: 13px;
+}
+.dp-review .dp-tool-schema summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.dp-review .dp-tool-schema pre {
+  margin-top: 8px;
+  border-radius: 10px;
+  background: var(--field);
+  padding: 12px;
+  max-height: 230px;
+  overflow: auto;
+}
+.dp-review .field .dp-json {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  tab-size: 2;
+}
+.dp-review .dp-json-actions button {
+  white-space: nowrap;
+  flex: none;
+  font-size: 12px;
+}
+.dp-review .modal-footer {
+  display: block;
+  padding-top: 12px;
+  border-top: 1px solid var(--soft-line);
+}
+.dp-review .dp-review-buttons,
+.dp-review .dp-confirm-discard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dp-review .dp-confirm-discard p {
+  flex: 1;
+  min-width: 125px;
+}
+.dp-review .btn {
+  min-height: 32px;
+}
+.dp-review .dp-review-error {
+  display: flex;
+  gap: 6px;
+  color: var(--danger);
+  align-items: center;
+  font-size: 13px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .modal.dp-review {
+    width: 100%;
+    max-height: 94dvh;
+    border-radius: 24px 24px 0 0;
+  }
+  .dp-review .modal-body {
+    padding-inline: 16px;
+  }
+  .dp-review .field {
+    font-size: 14px;
+  }
+  .dp-review .field .dp-json {
+    font-size: 16px;
+  }
+  .dp-review .btn {
+    min-height: 36px;
+  }
+  .dp-review .field textarea {
+    max-height: 30dvh;
+  }
+  .dp-review .form-note {
+    font-size: 13px;
+  }
+}
+@media (max-width: 520px) {
+  .dp-review .dp-time-pair {
+    grid-template-columns: 1fr;
+  }
+  .dp-review .dp-confirm-discard p {
+    flex-basis: 100%;
+  }
+  .dp-review .dp-confirm-discard {
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 350px) {
+  .dp-review .modal-footer {
+    padding-inline: 12px;
+  }
+  .dp-review .btn {
+    font-size: 14px;
+    padding-inline: 9px;
+  }
+}

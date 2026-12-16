@@ -1,0 +1,48 @@
+# Tasks, schedules and daily briefs
+
+Open **Tasks** to see active requests, decisions, suggestions and resolved work. Use its plus menu to save an idea for later, schedule work or start from a connected source. Open a task to see its thread, linked work, activity and decision cards. A request such as “Create a three-slide deck on a garden workshop and draft an email to lee@example.com inviting them to it” can produce two linked tasks. Each has its own retry and review. Use **Add to chat → Start a goal** to put several outputs in one [reviewed plan](goals.md) with shared sources and a check. The ordinary task splitter recognizes small, explicit lists of deliverables. It deliberately avoids guessing how to split quoted text or conditional requests.
+
+## Try a routine
+
+| Message | What happens |
+| --- | --- |
+| “Remind me tomorrow at 9 am to call Sam.” | A single reminder appears in this conversation. |
+| “Remind me to renew my pass.” | OpenDawn asks when. Reply with a future time in the same conversation within ten minutes. |
+| “Every Friday at 3 pm, list what I committed to this week.” | A recap links explicit commitments in your own messages and shows tracked tasks separately. |
+| “Every Friday at 3 pm, list my open tasks and summarize what I finished this week.” | An activity review counts open work and tasks resolved this week. It links up to ten of each. |
+| “Pause all scheduled tasks.” | Pause scheduled work, including automatic drafts already in the queue. Foreground chat stays active. |
+| “Resume all scheduled tasks.” | Recalculate the next recurring runs. Overdue single reminders remain eligible. |
+
+Open **Tasks → Scheduled** to check the parsed time and channel, edit a schedule, inspect history, run it immediately, pause, delete or restore it. Deleted schedules are restorable for 14 days. A previous run can remain in chat after a schedule is deleted. For unusual phrasing, use the editor for exact times, multiple weekdays, fortnightly repeats, a monthly date or intervals. Times are in the workspace time zone. A monthly date beyond the length of a month falls on its last day. Recurrences use calendar dates so the wall clock time follows daylight saving.
+
+A reminder posts its saved text. An ordinary routine submits its prompt as a new job. Choosing **Run now** explicitly starts a run even if scheduled work is paused. A schedule that fails validation at execution time is paused and its error appears in the conversation. Correct the prompt and time before re-enabling it.
+
+## How the day starts
+
+The defaults are a morning brief at 7:30 am, quiet hours from 11 pm to 7:30 am, and checks at 8 am, 11 am, 2 pm, 5 pm and 8 pm. Choose **Settings → Notifications** to adjust those schedules, quiet hours, time zone, alerts and background behavior. Changing the end of quiet hours also moves the standard morning brief. Setting both quiet-hour times equal turns that quiet period off.
+
+- A scheduled brief can stay silent if it has nothing useful to show. An explicit “Give me my morning brief” returns an answer. Briefs show calendar times, bounded source excerpts, links and actual task status. Partial coverage is flagged when available.
+- Quiet hours defer briefs and check-ins. An ordinary reminder or an explicitly timed routine can still run. Check-ins also wait for five minutes after activity in chat. A check with no important change stays in schedule history.
+- Check-ins consider upcoming timed events, imminent reminders and priority wording in connected records. These are limited heuristics. Look at the source before relying on a summary.
+- **Later** postpones an approval. It can return in the next brief or an eligible check-in after 30 minutes. Other unattended decisions can return after 24 hours. Each unchanged decision is resurfaced once. Up to four outstanding items are shown per pass.
+- **Prepare drafts ahead of time** starts off. If enabled, a scheduled brief or check-in may prepare up to two replies or meeting agendas. Each outgoing action still requires review. Changing the selected model changes where future model requests run.
+
+## Follow up on a conversation
+
+For one message, open its menu and choose **Follow up in two days**. The message shows the due time. You can cancel before it appears. A due follow-up is offered in an eligible brief or check-in. The follow-up keeps a link to the original message. Choose **In a day** to revisit it or **Done** to close it.
+
+To surface promises such as “I’ll confirm the room”, turn on **Follow up on commitments** in **Settings → Notifications**. OpenDawn checks your own ordinary messages from two to seven days ago using local text rules. A direct reply to the original message suppresses the suggestion. Archived channels, private project sessions and task-only conversations are excluded. Turning off cross-chat history confines the check to the current channel. This option starts off.
+
+Gmail has a [separate check after sending](inbox.md#after-a-reviewed-send). Neither feature sends a follow-up message automatically. See the [follow-up tests](../tests/quiet.test.ts) and [browser walkthrough](../e2e/quiet.spec.ts).
+
+## Calendar and weekly evidence
+
+“What’s on my calendar tomorrow?” and “What’s my next meeting?” use calendar times directly. “Pull together a brief on this company before my 2 pm meeting” looks for the matching local start time. Name a day when you mean a different date. If multiple events match, choose one in chat. The app then looks for related correspondence and files using terms from the invitation. The editable brief starts with calendar-derived time and room details. Check the model-written body and citations before using it.
+
+The commitment recap looks for explicit first-person promises in active, non-project conversations. It skips quoted material, task-only messages, imports and examples. It can miss indirect commitments and may misinterpret a statement. It shows up to twelve matching statements with links to the original messages, followed by up to six tracked tasks. Task resolution dates survive renames. With shared history disabled, the recap and open-task review stay in the current conversation. Neither recap scans external mail.
+
+## Runtime limits
+
+The scheduler lives inside the Node process and checks for due work about every ten seconds. Keep the server running and the machine awake. Closing the Mac app window keeps the process alive. Quitting the app stops servers it started. Work due during sleep may run after wake or restart. Missed recurring slots collapse to one run. Queued model requests wait for a free slot. Local models run one at a time.
+
+After a restart the worker can resume interrupted local inference. Running hosted requests and browser sessions stop. An interrupted approved action is recorded as uncertain and never resubmitted automatically. Check the destination first, especially before preparing another external action. See [sources and approvals](connectors.md) and [inbox triage](inbox.md).

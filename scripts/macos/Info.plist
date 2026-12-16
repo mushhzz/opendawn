@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>OpenDawn</string>
+  <key>CFBundleDisplayName</key><string>OpenDawn</string>
+  <key>CFBundleExecutable</key><string>OpenDawn</string>
+  <key>CFBundleIdentifier</key><string>local.opendawn.launcher</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>OpenDawn.icns</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <!-- Accept explicit opens and Dock drops without competing to be the default app. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>OpenDawn attachment</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>None</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.plain-text</string>
+        <string>net.daringfireball.markdown</string>
+        <string>public.comma-separated-values-text</string>
+        <string>public.tab-separated-values-text</string>
+        <string>public.json</string>
+        <string>public.html</string>
+        <string>com.apple.mail.email</string>
+        <string>com.apple.ical.ics</string>
+        <string>com.adobe.pdf</string>
+        <string>org.openxmlformats.wordprocessingml.document</string>
+        <string>org.openxmlformats.spreadsheetml.sheet</string>
+        <string>org.openxmlformats.presentationml.presentation</string>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>org.webmproject.webp</string>
+      </array>
+    </dict>
+  </array>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>OpenDawn uses your microphone when you start dictation or a voice chat. Audio is transcribed on this Mac. Voice chat sends the text to your selected AI provider.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>OpenDawn reads events for searches and briefings. You can enable creation and separately confirm each new event or a one-time reschedule or deletion of a local event OpenDawn just created.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>OpenDawn reads events for searches and briefings. You can enable creation and separately confirm each new event or a one-time reschedule or deletion of a local event OpenDawn just created.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>OpenDawn reads incomplete reminders for searches and briefings. You can enable creation and separately confirm each new reminder or a one-time reschedule or deletion of a local reminder OpenDawn just created.</string>
+  <key>NSRemindersUsageDescription</key>
+  <string>OpenDawn reads incomplete reminders for searches and briefings. You can enable creation and separately confirm each new reminder or a one-time reschedule or deletion of a local reminder OpenDawn just created.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>127.0.0.1</key>
+      <dict>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+      </dict>
+    </dict>
+  </dict>
+</dict>
+</plist>

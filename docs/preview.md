@@ -1,0 +1,28 @@
+# Web page, design and motion previews
+
+Open the artifact to see its layout without running its JavaScript. Toggle the phone icon to check a narrow layout. Use **Replay animation** to restart a CSS animation.
+
+Web pages also have **Run**. Inspect the source, then choose **Run offline** to enable inline JavaScript for that revision. Use fictional sample data. A script can see every click and character you send. Hover, click, drag, type or scroll in the image. Press Escape to release keyboard focus. For touch input, tap a field, choose the keyboard icon and enter sample text.
+
+**Stop** closes the separate browser and restores the static view. Switching revisions, leaving the preview or hiding the tab ends the interactive session. State changes in the running page do not update the source.
+
+## Isolation
+
+| Mode        | Boundaries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Static      | [DOMPurify](https://github.com/cure53/DOMPurify) sanitizes the document. The app removes links, scripts, embedded frames, forms and resource attributes, then disables input fields. An [iframe with an empty sandbox](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox) gives the result an opaque origin. A content security policy allows inline CSS and embedded image and font data.                                                                                                                                     |
+| Interactive | The local server starts a fresh [sandboxed Chromium](https://playwright.dev/docs/api/class-browsertype#browser-type-launch) with no existing user profile, cookies or saved logins. It fulfills one virtual document from memory, on an invalid hostname. An [HTTP sandbox policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox) enables inline JavaScript without granting the application's origin, frames, popups or form submission. Only JPEG frames and a script error indicator return to the app. |
+| Network     | The page runs with [offline emulation](https://playwright.dev/docs/api/class-browser#browser-new-context), request interception, a proxy with no resolvable destination and DNS resolution disabled. The content policy blocks external resources and connections. Service workers, WebSockets, peer connections and downloads are restricted. This process is separate from the [public browsing tool](browser.md).                                                                                                                                             |
+| Controls    | The local service accepts JSON POSTs with the app's request header. A random session ID is required for frames, bounded input and closing. It accepts no external URL, arbitrary navigation, evaluation command or filesystem path. The agent has no preview control tool.                                                                                                                                                                                                                                                                                       |
+
+## Limits
+
+- Interactive mode requires a non-root account with Chromium sandbox support. Install the matching local shell with `npx playwright install --only-shell chromium`. Static previews work without the shell.
+- One active session is allowed per server. Each document is limited to 900,000 characters. A preview expires after 15 minutes or after 30 seconds without a successful frame refresh. A stalled renderer can end it sooner.
+- The live view uses compressed snapshots and bounded input batches. It cannot reproduce native frame rates, arbitrary gestures, audio or a full accessibility tree. External fonts, links, libraries and APIs do not work. Prefer self-contained HTML, inline styles, CSS keyframes and simple DOM events.
+- The preview uses browser-level isolation on the same computer. It has no dedicated virtual machine or OS network namespace. A complex page can still use significant CPU and memory. Pages can imitate real interfaces or make misleading claims. Avoid secrets and credentials. Keep Chromium updated.
+- Exported files contain the original source. Opening one directly in another browser can execute scripts with different network and security permissions.
+
+## Verification
+
+Run `node --test tests/preview.test.ts` as a normal user. The tests exercise static sanitization, an opaque origin, blocked local requests, explicit activation, mouse and keyboard input, phone sizing, motion replay and session expiry on revision changes. Probes target a synthetic loopback endpoint. Chromium integration tests skip under root.

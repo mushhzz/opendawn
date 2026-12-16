@@ -1,0 +1,456 @@
+/* The plan is a single live message, including in the narrow task panel. */
+.goal-card {
+  width: min(100%, 476px);
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 18px;
+  line-height: 1.46;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  container: goal / inline-size;
+}
+.goal-card > header,
+.goal-status,
+.goal-actions,
+.goal-file,
+.goal-references > *,
+.goal-edit-heading,
+.goal-switch,
+.goal-consent,
+.goal-app-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.goal-card > header {
+  justify-content: space-between;
+  background: var(--panel);
+  padding: 13px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  border-bottom: 1px solid var(--soft-line);
+}
+.goal-status {
+  color: var(--ink);
+  font-weight: 550;
+  font-size: 14px;
+}
+.goal-busy .goal-status svg {
+  color: var(--accent);
+}
+.goal-steps,
+.goal-work ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.goal-steps {
+  padding: 16px 16px 0;
+}
+.goal-steps > li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 11px;
+  position: relative;
+  padding-bottom: 15px;
+}
+.goal-steps > li:not(:last-child)::before {
+  position: absolute;
+  content: '';
+  width: 1px;
+  top: 24px;
+  bottom: 4px;
+  left: 9.5px;
+  background: var(--line);
+}
+.goal-number {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font-variant-numeric: tabular-nums;
+}
+[data-step='done'] > .goal-number {
+  color: var(--green);
+  border: 0;
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+[data-step='working'] > .goal-number {
+  color: var(--accent);
+  border: 0;
+}
+[data-step='failed'] > .goal-number {
+  color: var(--amber);
+  border: 0;
+}
+.goal-step > strong {
+  font-weight: 520;
+}
+.goal-muted,
+.goal-meta,
+.goal-count {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.goal-muted {
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+.goal-meta {
+  border-top: 1px solid var(--soft-line);
+  padding: 10px 16px;
+}
+.goal-meta > div,
+.goal-meta > p {
+  margin-top: 4px;
+}
+.goal-card summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+.goal-card summary:hover {
+  color: var(--ink);
+}
+.goal-step details {
+  margin-top: 5px;
+}
+.goal-result {
+  font-size: 13px;
+  max-width: 100%;
+  margin-top: 6px;
+  overflow: auto;
+}
+.goal-result .rich {
+  font-size: inherit;
+  line-height: 1.5;
+}
+.goal-result .rich h1,
+.goal-result .rich h2,
+.goal-result .rich h3 {
+  font: inherit;
+  font-weight: 600;
+}
+.goal-alert,
+.goal-summary {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.goal-alert {
+  color: var(--amber);
+}
+.goal-card > .goal-alert,
+.goal-summary {
+  padding: 0 16px 12px;
+}
+.goal-card > header + .goal-summary,
+.goal-card > header + .goal-alert {
+  padding-top: 14px;
+}
+.goal-alert ul {
+  padding-left: 18px;
+  margin: 4px 0 0;
+}
+.goal-actions {
+  padding: 0 16px 14px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.goal-card > header + .goal-actions {
+  padding-top: 14px;
+}
+.goal-actions .text-btn,
+.goal-work .text-btn {
+  font-size: 13px;
+}
+.goal-actions > .text-btn:last-child {
+  color: var(--muted);
+  margin-left: auto;
+}
+.goal-actions > .text-btn:last-child:hover {
+  color: var(--danger);
+}
+.goal-file,
+.goal-references > * {
+  text-align: left;
+  max-width: 100%;
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+.goal-file {
+  margin-top: 6px;
+  background: var(--field);
+}
+.goal-file:hover,
+.goal-references > *:hover {
+  background: var(--hover);
+}
+.goal-references > * {
+  width: 100%;
+  text-decoration: none;
+}
+.goal-file svg,
+.goal-references svg,
+.goal-switch svg {
+  flex: none;
+}
+.goal-file svg:last-child {
+  color: var(--muted);
+}
+.goal-editor {
+  width: min(536px, calc(100% - 24px));
+}
+.goal-editor .modal-footer {
+  border-top: 1px solid var(--soft-line);
+  padding: 12px 20px;
+}
+.goal-editor .modal-body {
+  padding: 0 20px;
+}
+.goal-editor .modal-body > section {
+  padding: 16px 0;
+}
+.goal-editor .modal-body > section + section {
+  border-top: 1px solid var(--soft-line);
+}
+.goal-objective h3 {
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.goal-objective p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  margin: 6px 0 0;
+  max-height: 110px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.goal-switch {
+  font-size: 14px;
+  font-weight: 500;
+  min-height: 26px;
+}
+.goal-switch > span {
+  flex: 1;
+}
+.goal-switch ~ .goal-switch {
+  margin-top: 10px;
+}
+.goal-inputs .form-note {
+  margin: 4px 0 0 25px;
+}
+.goal-connections {
+  display: grid;
+  gap: 10px;
+}
+.goal-app-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+}
+.goal-consent,
+.goal-app-list label {
+  align-items: flex-start;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.goal-consent input,
+.goal-app-list input {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex: none;
+}
+.goal-editor h4 {
+  font-size: 14px;
+  font-weight: 570;
+  margin: 0;
+}
+.goal-work ol {
+  display: grid;
+  gap: 9px;
+  margin: 6px 0 7px;
+}
+.goal-edit-heading {
+  gap: 5px;
+}
+.goal-edit-heading select {
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 3px 4px;
+  min-width: 0;
+  border-radius: 5px;
+  max-width: 60%;
+}
+.goal-edit-heading select:hover {
+  background: var(--field);
+}
+.goal-edit-heading .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+.goal-work textarea.input {
+  resize: vertical;
+  min-height: 48px;
+  display: block;
+  font-size: 13px;
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.goal-final,
+.goal-models,
+.goal-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.goal-final .form-note {
+  margin: 0;
+}
+.goal-model-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.goal-model-row .goal-picker {
+  flex: 1 1 178px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.goal-models select,
+.goal-editor .field,
+.goal-recovery .field,
+.goal-editor .field input:not([type='checkbox']),
+.goal-recovery .field textarea {
+  font-size: 13px;
+}
+.goal-recovery {
+  padding: 0 16px 12px;
+}
+.goal-recovery .btn {
+  align-self: flex-start;
+}
+@container goal (max-width:320px) {
+  .goal-card > header,
+  .goal-steps,
+  .goal-meta,
+  .goal-actions,
+  .goal-recovery,
+  .goal-card > .goal-alert,
+  .goal-summary {
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+  .goal-steps > li {
+    gap: 8px;
+  }
+  .goal-status {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .goal-actions {
+    gap: 7px;
+  }
+}
+@media (max-width: 760px) {
+  .modal.goal-editor {
+    width: 100%;
+    max-width: none;
+  }
+  .goal-editor .field input:not([type='checkbox']),
+  .goal-editor select,
+  .goal-editor .input,
+  .goal-recovery .field textarea,
+  .goal-recovery .field select {
+    font-size: 16px;
+  }
+  .goal-recovery .btn,
+  .goal-actions .btn {
+    min-height: 34px;
+  }
+  .goal-actions .text-btn {
+    min-height: 34px;
+  }
+  .goal-editor .goal-edit-heading select {
+    font-size: 15px;
+  }
+}
+@media (max-width: 520px) {
+  .goal-editor {
+    max-height: 94dvh;
+  }
+  .goal-editor .modal-body {
+    padding: 0 14px;
+  }
+  .goal-editor .modal-footer {
+    padding: 12px 14px;
+    flex-wrap: wrap;
+  }
+  .goal-editor .modal-footer .goal-count {
+    display: none;
+  }
+  .goal-edit-heading .icon-btn {
+    height: 34px;
+    width: 32px;
+  }
+  .goal-work textarea.input {
+    min-height: 65px;
+  }
+  .goal-references > * {
+    min-height: 36px;
+  }
+}
+
+.goal-notes {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.goal-notes summary {
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 32px;
+}
+.goal-notes .goal-app-list {
+  margin: 10px 0 2px;
+}
+.goal-notes .goal-app-list label {
+  align-items: flex-start;
+  white-space: pre-wrap;
+  line-height: 1.48;
+}
+.goal-notes .goal-app-list input {
+  margin-top: 3px;
+  flex: none;
+}
+.goal-notes .goal-app-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.goal-notes .form-note {
+  margin-left: 0;
+}

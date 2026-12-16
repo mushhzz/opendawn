@@ -1,0 +1,375 @@
+.project-panel {
+  --pj-gutter: 16px;
+  --pj-add: color-mix(in srgb, var(--green) 9%, var(--bg));
+  --pj-remove: color-mix(in srgb, var(--danger) 9%, var(--bg));
+  container-type: inline-size;
+  font-size: 14px;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.project-panel .pj-picker {
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-left: -5px;
+  padding: 5px;
+  border-radius: 7px;
+  gap: 7px;
+}
+.project-panel .pj-picker:is(:hover, [data-state='open']),
+.project-panel .pj-review:hover {
+  background: var(--hover);
+}
+.project-panel .pj-picker svg:last-child {
+  color: var(--muted);
+}
+.project-panel .pj-tabs {
+  display: flex;
+  flex: none;
+  padding: 14px var(--pj-gutter) 5px;
+}
+.project-panel .segments {
+  width: 100%;
+  background: var(--field);
+}
+.project-panel .segments button {
+  height: 28px;
+}
+.project-panel .pj-tools {
+  flex: none;
+  padding-inline: var(--pj-gutter);
+}
+.project-panel .pj-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 13px 16px;
+}
+.project-panel .pj-folder > div {
+  flex: 1;
+  min-width: 0;
+}
+.project-panel .pj-folder > div > * {
+  display: block;
+}
+.project-panel .pj-folder > svg {
+  color: var(--muted);
+}
+.project-panel .pj-folder > div > span {
+  font-size: 12px;
+  color: var(--muted);
+  direction: rtl;
+  text-align: left;
+}
+.project-panel .pj-folder > .icon-btn {
+  color: var(--muted);
+  margin-right: -4px;
+}
+.project-panel .pj-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 0;
+}
+.project-panel .pj-selection .text-btn {
+  padding: 4px 6px;
+}
+.project-panel .pj-selection .text-btn:first-child {
+  margin-left: -6px;
+}
+.project-panel .pj-selection .text-btn:last-child {
+  margin-right: -6px;
+}
+.project-panel .pj-selection .text-btn:disabled {
+  opacity: 1;
+  background: transparent;
+  color: var(--muted);
+}
+.project-panel [aria-pressed='true']:is(.text-btn, .icon-btn) {
+  background: var(--field);
+  color: var(--ink);
+}
+.project-panel .pj-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1;
+  padding: 0 calc(var(--pj-gutter) - 8px) var(--pj-gutter);
+}
+.project-panel .pj-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 1px;
+  padding: 7px 8px;
+  min-height: 36px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.project-panel input[type='checkbox'] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+.project-panel input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.project-panel .pj-selected {
+  background: color-mix(in srgb, var(--blue) 6%, var(--bg));
+}
+.project-panel .pj-file:not(:has(:disabled)):hover {
+  background: var(--hover);
+}
+.project-panel .pj-file:has(:disabled),
+.project-panel .pj-file:has(:disabled) input {
+  cursor: default;
+}
+.project-panel .pj-file:not(.pj-selected):has(:disabled) {
+  opacity: 0.6;
+}
+.project-panel .pj-file > svg,
+.project-panel .pj-path > span {
+  color: var(--muted);
+}
+.project-panel .pj-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.project-panel .pj-file small,
+.project-panel .pj-change small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.project-panel .pj-footer {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  border-top: 1px solid var(--line);
+  gap: 10px;
+  padding: 12px var(--pj-gutter) 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.project-panel .pj-note,
+.project-panel .pj-scroll > .pj-warning {
+  padding: 10px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.project-panel .pj-warning,
+.project-panel .pj-scroll > .pj-warning {
+  color: var(--amber);
+}
+.project-panel .pj-review {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  border-radius: 9px;
+  padding: 12px 9px;
+}
+.project-panel .pj-review > svg {
+  margin-top: 2px;
+  color: var(--muted);
+}
+.project-panel .pj-review > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.project-panel .pj-review small,
+.project-panel .pj-summary p {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.project-panel .pj-pending {
+  color: var(--blue);
+}
+.project-panel .pj-review-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px calc(var(--pj-gutter) - 5px) 0;
+  font-size: 13px;
+}
+.project-panel .pj-summary {
+  padding: 12px 8px 16px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.project-panel .pj-summary strong {
+  font-size: 15px;
+}
+.project-panel .pj-change {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 0 3px 12px;
+  overflow: hidden;
+}
+.project-panel .pj-change-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--panel);
+}
+.project-panel .pj-change-title button {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 0;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 13px;
+  gap: 8px;
+}
+.project-panel .pj-count {
+  flex: none;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.project-panel .pj-added {
+  color: var(--green);
+}
+.project-panel .pj-removed {
+  color: var(--danger);
+}
+.project-panel .pj-diff {
+  border-top: 1px solid var(--line);
+  overflow: auto;
+  padding-block: 4px;
+  tab-size: 2;
+  overscroll-behavior-inline: contain;
+  font-variant-ligatures: none;
+}
+.project-panel .pj-diff:focus-visible {
+  outline-offset: -2px;
+}
+.project-panel .pj-diff code {
+  display: block;
+  min-width: 100%;
+  font-size: 12px;
+  line-height: 19px;
+  width: max-content;
+}
+.project-panel .pj-line {
+  display: grid;
+  grid-template-columns: 4ch 4ch minmax(0, 1fr);
+  padding-right: 8px;
+}
+.project-panel .pj-line > span:not(:last-child) {
+  text-align: right;
+  padding-right: 6px;
+  color: var(--muted);
+  user-select: none;
+  -webkit-user-select: none;
+  font-size: 11px;
+}
+.project-panel .pj-line > span:last-child {
+  padding-left: 5px;
+}
+.project-panel .pj-wrap .pj-diff code {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.project-panel .pj-hunk {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 7%, var(--bg));
+}
+.project-panel .pj-add {
+  background: var(--pj-add);
+}
+.project-panel .pj-remove {
+  background: var(--pj-remove);
+}
+.project-panel .pj-add > span:last-child::first-letter {
+  color: var(--green);
+}
+.project-panel .pj-remove > span:last-child::first-letter {
+  color: var(--danger);
+}
+@container (max-width: 330px) {
+  .project-panel .pj-selection {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .project-panel .pj-change-title button {
+    gap: 5px;
+  }
+  .project-panel .pj-footer .btn {
+    font-size: 13px;
+  }
+}
+@media (max-width: 760px) {
+  .project-panel {
+    font-size: 15px;
+  }
+  .project-panel .pj-folder {
+    padding-block: 14px;
+  }
+  .project-panel .pj-tabs {
+    padding-top: 0;
+  }
+  .project-panel .segments button {
+    min-height: 35px;
+    font-size: 14px;
+  }
+  .project-panel .pj-picker {
+    font-size: 16px;
+    margin: 0;
+  }
+  .project-panel .pj-file,
+  .project-panel .pj-change-title button {
+    min-height: 44px;
+  }
+  .project-panel .pj-file input[type='checkbox'],
+  .project-panel .pj-change-title input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+  }
+  .project-panel .pj-footer {
+    font-size: 13px;
+  }
+  .project-panel .pj-footer .btn {
+    min-height: 40px;
+  }
+  .project-panel .pj-tools .filterbox input {
+    font-size: 16px;
+  }
+  .project-panel .pj-folder > .icon-btn {
+    margin-right: -7px;
+  }
+}
+@media (max-height: 520px) {
+  .project-panel .panel-head {
+    min-height: 42px;
+    padding-block: 3px;
+  }
+  .project-panel .pj-tabs {
+    padding-block: 4px;
+  }
+  .project-panel .pj-folder {
+    padding-block: 6px;
+  }
+  .project-panel .pj-footer {
+    padding-block: 6px;
+    max-height: 31%;
+    overflow: auto;
+  }
+}

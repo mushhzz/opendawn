@@ -1,0 +1,157 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#242421, #f6f5ef);
+  --muted: light-dark(#63625e, #bdbbb4);
+  --bg: light-dark(#faf9f5, #1e1e1c);
+  --control: light-dark(#eeede8, #2b2b28);
+  --line: light-dark(#d9d8d1, #45443f);
+}
+body {
+  width: 357px;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+header {
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+main {
+  padding: 17px 19px 18px;
+  overflow-wrap: anywhere;
+}
+h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 580;
+  letter-spacing: -0.4px;
+}
+p {
+  margin: 8px 0 14px;
+  color: var(--muted);
+}
+.small,
+.foot,
+.site {
+  font-size: 12px;
+  color: var(--muted);
+}
+.small {
+  margin-top: 5px;
+}
+.foot {
+  margin: 13px 0 0;
+}
+.site {
+  display: block;
+  margin-block: 4px 12px;
+}
+.field {
+  display: grid;
+  gap: 5px;
+  font-weight: 550;
+  margin-block: 9px;
+}
+input,
+textarea,
+button {
+  color: inherit;
+  font: inherit;
+}
+input[type='text'],
+textarea {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--control);
+  font-weight: 400;
+}
+textarea {
+  resize: vertical;
+  max-height: 180px;
+}
+input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  margin: 1px 0;
+  accent-color: var(--ink);
+}
+.check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding-block: 4px;
+  cursor: pointer;
+}
+fieldset {
+  margin: 12px 0 8px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+legend {
+  font-weight: 550;
+  padding: 0;
+  margin-bottom: 3px;
+}
+#choices {
+  max-height: 108px;
+  overflow: auto;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+button {
+  min-height: 37px;
+  padding-inline: 12px;
+  border-radius: 10px;
+  background: var(--control);
+  border: 0;
+  font-weight: 550;
+  cursor: pointer;
+  font-size: 13px;
+}
+button:hover {
+  opacity: 0.86;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.primary {
+  background: var(--ink);
+  color: var(--bg);
+  flex: 1;
+}
+#inspect {
+  width: 100%;
+  font-size: 14px;
+}
+:focus-visible {
+  outline: 2px solid light-dark(#96502e, #f29970);
+  outline-offset: 2px;
+}
+#status,
+#problem {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+#problem {
+  color: light-dark(#9d2d22, #ff9987);
+}

@@ -1,0 +1,158 @@
+.modal.vm-dialog {
+  width: min(454px, calc(100% - 32px));
+}
+.vm-dialog .modal-head {
+  border-bottom: 0;
+}
+.vm-dialog .modal-footer {
+  justify-content: space-between;
+  padding-top: 10px;
+}
+.vm-dialog .modal-footer .btn {
+  min-height: 36px;
+  padding-inline: 13px;
+}
+.vm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 20px 6px;
+}
+.vm-body > * {
+  flex: none;
+}
+.vm-live,
+.vm-player {
+  border-radius: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 15px;
+}
+.vm-live {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+.vm-live [role='status'] {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  font-weight: 500;
+}
+.vm-live .vm-on::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.vm-player {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.vm-play {
+  height: 36px;
+  width: 36px;
+  border-radius: 50%;
+  background: var(--foreground);
+  color: var(--inverse);
+}
+.vm-seek {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  gap: 1px;
+  min-width: 0;
+  border-radius: 4px;
+}
+.vm-seek i {
+  flex: 1;
+  border-radius: 4px;
+  background: var(--muted);
+}
+.vm-seek .played {
+  background: var(--accent);
+}
+.vm-seek input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.vm-seek:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.vm-line,
+.vm-line > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vm-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.vm-line label {
+  font-weight: 500;
+}
+.vm-body .text-btn {
+  font-size: 13px;
+  padding: 2px 5px;
+}
+.vm-body textarea {
+  margin-top: -5px;
+  min-height: 86px;
+  max-height: 35dvh;
+  resize: vertical;
+  line-height: 1.42;
+}
+.vm-note,
+.vm-error {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.vm-error {
+  color: var(--danger);
+}
+.vm-privacy {
+  margin-top: 3px;
+}
+.vm-body summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+@media (max-width: 760px) {
+  .modal.vm-dialog {
+    width: 100%;
+  }
+  .vm-body {
+    padding-inline: 16px;
+  }
+  .vm-body textarea {
+    font-size: 16px;
+  }
+  .vm-dialog .modal-footer {
+    padding-inline: 16px;
+    gap: 6px;
+  }
+  .vm-dialog .modal-footer .btn {
+    min-height: 42px;
+    padding-inline: 10px;
+  }
+  .vm-player {
+    gap: 8px;
+    padding: 12px;
+  }
+}

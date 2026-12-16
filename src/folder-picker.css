@@ -1,0 +1,32 @@
+.folder-path-field .folder-path-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 12px;
+}
+.folder-path-field .folder-path-head .btn.folder-picker-action {
+  min-height: 28px;
+  margin: 0;
+  gap: 5px;
+  padding-inline: 9px;
+  font-size: 13px;
+  font-weight: 450;
+}
+.folder-path-field .folder-path-review {
+  display: block;
+  max-height: 5.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.folder-path-field small {
+  line-height: 1.5;
+}
+@media (max-width: 600px) {
+  .folder-path-field .folder-path-head .btn.folder-picker-action {
+    min-height: 34px;
+  }
+}

@@ -1,0 +1,51 @@
+.sheet-view .sheet-formula .sheet-source {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+.sheet-view .sheet-function {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-inline: -5px;
+  border-radius: 5px;
+  color: var(--green);
+}
+.sheet-view .sheet-function:hover,
+.sheet-view .sheet-function[data-state='open'] {
+  background: var(--hover);
+}
+.sheet-view .sheet-result {
+  flex: none;
+  max-width: 32%;
+  border-left: 1px solid var(--line);
+  padding-inline-start: 9px;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+.sheet-view .sheet-error {
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--danger) 5%, var(--bg));
+  color: var(--danger);
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.sheet-view .sheet-error strong {
+  white-space: nowrap;
+  margin-right: 6px;
+}
+.sheet-view .cells .sheet-invalid {
+  color: var(--danger);
+}
+.sheet-view .cells .sheet-computed {
+  background-image: linear-gradient(225deg, var(--green) 4px, transparent 4.5px);
+}
+.sheet-view .cells .sheet-total td {
+  font-weight: 570;
+  background-color: color-mix(in srgb, var(--green) 5%, var(--bg));
+  border-top: 1px solid color-mix(in srgb, var(--green) 30%, var(--line));
+}

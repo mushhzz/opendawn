@@ -1,0 +1,328 @@
+.dv-dictate,
+.dv-wave,
+.dv-processing,
+.dv-call-info,
+.dv-mic,
+.dv-signal,
+.dv-controls,
+.dv-options {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dv-dictate {
+  flex: none;
+  gap: 5px;
+  color: var(--ink);
+}
+
+.dv-wave {
+  gap: 2px;
+  height: 38px;
+  color: var(--accent);
+}
+
+.dv-wave i {
+  width: 3px;
+  border-radius: 4px;
+  background-color: currentColor;
+  transition: height 60ms linear;
+}
+
+.dv-dictate .dv-wave {
+  gap: 1.5px;
+  height: 20px;
+}
+
+.dv-dictate .dv-wave i {
+  width: 2px;
+}
+
+.dv-clock {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dv-call-info {
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dv-mic {
+  gap: 4px;
+  font-weight: 500;
+}
+
+.dv-recording {
+  color: var(--accent);
+}
+
+.dv-processing {
+  color: var(--muted);
+  gap: 6px;
+  font-size: 12px;
+  padding-inline-end: 5px;
+}
+
+.dv-dialog.modal {
+  width: min(462px, calc(100vw - 32px));
+}
+
+.dv-dialog .modal-head {
+  border-bottom: 0;
+}
+
+.dv-dialog .modal-head h2 {
+  font-size: 15px;
+}
+
+.dv-body,
+.dv-stage,
+.dv-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.dv-body {
+  min-height: 0;
+  gap: 20px;
+  padding: 3px 24px 18px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.dv-stage {
+  width: 100%;
+  position: relative;
+  gap: 12px;
+  padding-block: 13px 3px;
+}
+
+.dv-face {
+  display: grid;
+  place-items: center;
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  background: #fbfaf9;
+  box-shadow:
+    0 0 0 1px #0000000d,
+    var(--shadow);
+  margin-bottom: 4px;
+}
+
+.dv-face img {
+  width: 68px;
+}
+
+.dv-face.dv-speaking {
+  animation: dv-playing 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes dv-playing {
+  to {
+    box-shadow:
+      0 0 0 12px color-mix(in srgb, var(--accent) 10%, transparent),
+      var(--shadow);
+  }
+}
+
+.dv-state {
+  font-size: 21px;
+  letter-spacing: -0.028em;
+  font-weight: 500;
+  line-height: 1.3;
+  max-width: 100%;
+}
+
+.dv-intro,
+.dv-error {
+  color: var(--muted);
+  font-size: 14px;
+  max-width: 345px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.dv-error {
+  color: var(--danger);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.dv-signal {
+  gap: 10px;
+  height: 38px;
+}
+
+.dv-signal .dv-clock {
+  min-width: 28px;
+}
+
+.dv-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: start;
+  width: 100%;
+  max-height: min(260px, 31dvh);
+  min-height: 0;
+  flex: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+  text-wrap: pretty;
+  line-height: 1.5;
+}
+
+.dv-transcript p {
+  flex-shrink: 0;
+  max-width: 88%;
+  padding: 9px 14px;
+  border-radius: 19px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dv-transcript .dv-user {
+  background: var(--mine);
+  align-self: flex-end;
+}
+
+.dv-transcript .dv-assistant {
+  background: var(--bubble);
+  align-self: flex-start;
+}
+
+.dv-footer {
+  width: 100%;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.dv-controls {
+  gap: 14px;
+}
+
+.dv-controls .dv-round {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--field);
+}
+
+.dv-controls .dv-round.dv-quiet {
+  color: var(--danger);
+}
+
+.dv-controls .dv-round.dv-hangup {
+  color: white;
+  background: #ce4147;
+}
+
+.dv-controls .dv-round.dv-hangup:hover {
+  background: #b62931;
+  color: white;
+}
+
+.dv-dialog .dv-start,
+.dv-controls .dv-action {
+  min-height: 44px;
+  line-height: 1.1;
+  padding: 10px 20px;
+  border-radius: 24px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.dv-controls .dv-action {
+  min-width: 126px;
+}
+
+.dv-options {
+  color: var(--muted);
+  gap: 8px;
+  font-size: 13px;
+  width: 100%;
+}
+
+.dv-options select {
+  border-radius: 6px;
+  padding: 3px;
+  max-width: min(200px, 58%);
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.dv-options select:hover:not(:disabled),
+.dv-options [aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--field);
+}
+
+@media (max-width: 760px) {
+  .dv-dialog.modal {
+    width: 100%;
+  }
+  .dv-body {
+    padding-inline: 18px;
+  }
+  .dv-face {
+    width: 94px;
+    height: 94px;
+  }
+  .dv-intro,
+  .dv-transcript {
+    font-size: 15px;
+  }
+  .dv-processing span {
+    display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .dv-dictate .dv-clock {
+    display: none;
+  }
+  .dv-controls {
+    gap: 9px;
+  }
+  .dv-controls .dv-action {
+    min-width: 105px;
+    padding-inline: 12px;
+  }
+}
+
+@media (max-height: 540px) {
+  .dv-stage {
+    padding: 0;
+    gap: 6px;
+  }
+  .dv-body {
+    gap: 10px;
+  }
+  .dv-face {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dv-face.dv-speaking {
+    animation: none;
+  }
+  .dv-wave i {
+    transition: none;
+  }
+}
+[data-motion='reduced'] .dv-face.dv-speaking {
+  animation: none;
+}
+[data-motion='reduced'] .dv-wave i {
+  transition: none;
+}

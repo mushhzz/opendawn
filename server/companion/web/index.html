@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fafaf8" media="(prefers-color-scheme:light)" />
+    <meta name="theme-color" content="#191919" media="(prefers-color-scheme:dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="OpenDawn" />
+    <meta name="format-detection" content="telephone=no,email=no,address=no" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/opendawn-192.png" />
+    <link rel="icon" href="/opendawn-192.png" />
+    <link rel="stylesheet" href="/phone.css" />
+    <title>OpenDawn</title>
+    <script type="module" src="/phone.js"></script>
+  </head>
+  <body>
+    <main>
+      <section class="welcome" id="start" aria-label="OpenDawn">
+        <div class="brand"><img src="/opendawn-face.png" alt="" width="48" height="39" /></div>
+        <h1>OpenDawn</h1>
+        <p class="hint" role="status" id="welcome-status">Checking this device…</p>
+        <noscript>Enable JavaScript in this browser to connect to your computer.</noscript>
+        <form id="pair" hidden>
+          <label for="name">Phone name</label>
+          <input id="name" required maxlength="45" autocomplete="off" value="My phone" />
+          <label for="code">Pairing code</label>
+          <input
+            id="code"
+            required
+            inputmode="numeric"
+            autocomplete="off"
+            pattern="[0-9 ]{8,9}"
+            placeholder="0000 0000"
+            maxlength="9"
+            spellcheck="false"
+          />
+          <p id="pair-error" class="issue" role="alert"></p>
+          <button type="submit" class="wide">Pair this phone</button>
+          <details>
+            <summary>Where’s my code?</summary>
+            <p>
+              On your computer, open OpenDawn, then Settings → General → Computers. Choose Pair a phone. Codes
+              last five minutes and work once.
+            </p>
+            <p>To add OpenDawn to your Home Screen, install it first and pair from the new icon.</p>
+          </details>
+        </form>
+        <div id="offline" hidden>
+          <button type="button" class="wide" id="retry">Try again</button>
+          <button type="button" class="quiet" id="forget">Forget this phone</button>
+        </div>
+      </section>
+
+      <section class="workspace" id="space" aria-label="Workspace" hidden>
+        <header>
+          <button id="pick" class="circle" aria-label="Choose channel" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h7" /></svg>
+          </button>
+          <button id="refresh" class="brand" aria-label="Refresh from computer">
+            <img src="/opendawn-face.png" alt="" width="48" height="39" />
+          </button>
+          <button id="profile" class="circle" aria-label="Phone settings" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="2" width="12" height="20" rx="3" />
+              <path d="M11 18h2" />
+            </svg>
+          </button>
+        </header>
+        <div class="title" id="channel-name"></div>
+        <p class="hint" role="status" id="storage"></p>
+        <div id="stream" tabindex="0" role="region" aria-label="Conversation"></div>
+        <p id="problem" role="alert" class="issue"></p>
+        <p id="action-status" role="status"></p>
+        <form id="write" hidden>
+          <textarea
+            id="draft"
+            rows="1"
+            enterkeyhint="enter"
+            maxlength="1600"
+            aria-label="Question"
+            placeholder="Ask OpenDawn"
+          ></textarea>
+          <button id="send" type="submit" aria-label="Ask OpenDawn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7" /></svg>
+          </button>
+          <button id="stop" type="button" aria-label="Stop reply" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" fill="currentColor" rx="2" />
+            </svg>
+          </button>
+        </form>
+        <nav aria-label="Companion">
+          <button id="chat" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 20 2 21l1.4-4A9.5 9.5 0 1 1 6 20Z" />
+              <path d="m7 13 3-3 3 3 3-3" /></svg
+            >Chat
+          </button>
+          <button id="tasks">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 2 2 4-5m3 3h9M3 17l2 2 4-5m3 3h9" /></svg
+            >Tasks
+          </button>
+          <button id="brief">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="4" y="4" width="16" height="17" rx="3" />
+              <path d="M8 2v4m8-4v4M4 10h16m-12 5h4" /></svg
+            >Brief
+          </button>
+          <button id="work" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7h6l2-3h5l2 3h3v12H3Zm0 4h18m-11 0v3h4v-3" /></svg
+            >Work
+          </button>
+        </nav>
+      </section>
+    </main>
+    <dialog id="channels" aria-labelledby="channels-title">
+      <form method="dialog">
+        <h2 id="channels-title">Channels</h2>
+        <button>Done</button>
+      </form>
+      <div id="channel-list"></div>
+      <p class="hint">Only channels shared from your computer appear here.</p>
+    </dialog>
+    <dialog id="about" aria-labelledby="about-title">
+      <form method="dialog">
+        <h2 id="about-title">Phone access</h2>
+        <button>Done</button>
+      </form>
+      <p id="device-name"></p>
+      <p class="hint" id="device-status"></p>
+      <p id="chat-mode"></p>
+      <p id="task-mode"></p>
+      <p id="work-mode"></p>
+      <p class="hint">For files, approvals and account changes, open OpenDawn on your computer.</p>
+      <button id="remove" class="wide dangerous" type="button">Disconnect this phone</button>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Disconnect this phone?</h2>
+      <p id="confirm-text"></p>
+      <p class="issue" id="confirm-error" role="alert"></p>
+      <button type="button" id="remove-now" class="wide dangerous">Disconnect</button>
+      <button type="button" id="cancel" class="quiet">Cancel</button>
+    </dialog>
+  </body>
+</html>

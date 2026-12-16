@@ -1,0 +1,621 @@
+/* A temporary tool inside Plugins, independent of connected accounts. */
+.dp-modal .dp-mark.dp-invoices {
+  color: #247457;
+  background: #ddf1e8;
+}
+.modal.dp-modal.di-modal {
+  width: min(920px, calc(100vw - 48px));
+  height: min(732px, calc(100dvh - 64px));
+  border-radius: 21px;
+  --di-border: color-mix(in srgb, var(--ink) 12%, transparent);
+  --di-side: 26px;
+}
+.modal.dp-modal.di-modal.di-start {
+  width: min(594px, calc(100vw - 48px));
+  height: auto;
+  max-height: min(860px, calc(100dvh - 48px));
+}
+.di-modal button.btn {
+  min-height: 34px;
+  padding: 6px 13px;
+  border-radius: 10px;
+  gap: 7px;
+}
+.di-modal button.btn > svg {
+  flex: none;
+}
+.di-modal :is(.di-header, .di-source, .di-examples, .di-tools, .di-actions, .di-privacy, .di-saved) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.di-modal .di-header {
+  padding: 13px 17px;
+  border-bottom: 1px solid var(--soft-line);
+  justify-content: space-between;
+  flex: none;
+}
+.di-modal .di-header h2 {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  font-weight: 550;
+}
+.di-modal .di-snapshot:not([hidden]) {
+  display: contents;
+}
+.di-modal .di-snapshot[hidden] {
+  display: none;
+}
+.di-modal .di-actions p.di-error {
+  margin: 0;
+}
+.di-modal .di-header .icon-btn {
+  color: var(--muted);
+}
+.di-modal :is(.di-choose, .di-records, .di-review) {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.di-modal :is(.di-choose, .di-records, .di-info, .di-actions, .di-review) {
+  overflow-wrap: anywhere;
+}
+.di-modal p,
+.di-modal .di-help,
+.di-modal small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.48;
+}
+.di-modal :is(.di-info, .di-records, .di-review, .di-actions) strong {
+  font-weight: 550;
+}
+.di-modal .di-choose {
+  padding: 26px 29px 23px;
+}
+.di-modal .di-welcome {
+  text-align: center;
+  max-width: 400px;
+  margin: 0 auto 25px;
+}
+.di-modal .di-welcome > span {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+  color: var(--green);
+  display: inline-grid;
+  place-content: center;
+  margin: 0 0 14px;
+}
+.di-modal .di-welcome h3 {
+  font-size: 23px;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+  font-weight: 550;
+  margin-bottom: 6px;
+}
+.di-modal .di-welcome p {
+  font-size: 14px;
+}
+.di-modal :is(.di-stripe, .di-csv) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+}
+.di-modal :is(.di-stripe, .di-csv) > svg {
+  color: var(--muted);
+}
+.di-modal :is(.di-stripe, .di-csv) h4 {
+  font-size: 15px;
+  font-weight: 550;
+  margin: 0 0 3px;
+  letter-spacing: -0.015em;
+}
+.di-modal .di-csv {
+  padding: 20px 17px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--field) 39%, transparent);
+}
+.di-modal .di-csv.di-drop {
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+  border-color: var(--green);
+}
+.di-modal .di-examples {
+  gap: 17px;
+  flex-wrap: wrap;
+  padding: 13px 0 11px;
+}
+.di-modal .di-examples button,
+.di-modal .di-help summary {
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--ink);
+}
+.di-modal .di-examples button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.di-modal .di-examples button:hover,
+.di-modal .di-help summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.di-modal .di-help p {
+  margin-top: 6px;
+  user-select: text;
+}
+.di-modal .di-help summary {
+  color: var(--muted);
+}
+.di-modal .di-stripe {
+  border-top: 1px solid var(--soft-line);
+  padding: 19px 1px 21px;
+  margin-top: 18px;
+}
+.di-modal .di-stripe .di-help {
+  margin-top: 5px;
+}
+.di-modal .di-stripe code {
+  font-size: 12px;
+  user-select: all;
+  color: var(--ink);
+}
+.di-modal .di-privacy {
+  border-top: 1px solid var(--soft-line);
+  padding-top: 17px;
+  align-items: flex-start;
+  font-size: 12px;
+}
+.di-modal .di-privacy svg {
+  flex: none;
+  margin-top: 1px;
+}
+.di-modal .di-error {
+  color: var(--danger);
+}
+.di-modal p.di-error {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-radius: 9px;
+  padding: 11px 13px;
+  margin: 0 0 15px;
+}
+.di-modal .di-info {
+  padding: 18px var(--di-side) 0;
+  display: grid;
+  gap: 7px;
+  max-height: 25%;
+  overflow: auto;
+  flex: none;
+}
+.di-modal .di-source {
+  gap: 12px;
+}
+.di-modal .di-source svg {
+  flex: none;
+  color: var(--green);
+}
+.di-modal .di-source strong {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.di-modal .di-source p {
+  font-size: 12px;
+}
+.di-modal .di-info .di-help summary {
+  color: var(--amber);
+}
+.di-modal .di-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 17px var(--di-side) 14px;
+}
+.di-modal .di-tools .filterbox {
+  width: min(270px, 44%);
+}
+.di-modal .di-tools .segments button {
+  flex: 1 1 auto;
+  padding: 5px 12px;
+}
+.di-modal .di-records {
+  flex: 1;
+  padding: 0 var(--di-side);
+  scrollbar-gutter: stable;
+}
+.di-modal .di-records .empty {
+  height: 100%;
+  display: flex;
+  justify-content: center;
+}
+.di-modal .di-row {
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1.5fr) minmax(0, 1fr) minmax(111px, 0.8fr) minmax(120px, auto);
+  gap: 15px;
+  align-items: center;
+  padding: 13px 10px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.di-modal .di-row > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  justify-items: start;
+}
+.di-modal .di-row :is(strong, bdi, small) {
+  min-width: 0;
+  max-width: 100%;
+}
+.di-modal .di-row .di-person small {
+  font-size: 12px;
+}
+.di-modal .di-row bdi {
+  font-variant-numeric: tabular-nums;
+}
+.di-modal .di-columns {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  color: var(--muted);
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--di-border);
+  padding-block: 8px;
+}
+.di-modal .di-columns span:last-child {
+  justify-self: end;
+}
+.di-modal .di-record {
+  border-bottom: 1px solid var(--soft-line);
+  cursor: pointer;
+}
+.di-modal .di-row input {
+  accent-color: var(--ink);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+.di-modal .di-row.di-disabled,
+.di-modal .di-row input:disabled {
+  cursor: default;
+}
+.di-modal .di-record:not(.di-disabled):hover {
+  background: var(--field);
+}
+.di-modal .di-record.di-picked {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.di-modal .di-money {
+  text-align: right;
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.di-modal .di-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--field);
+  display: inline-block;
+}
+.di-modal .di-stripe .di-badge {
+  margin-left: 4px;
+  vertical-align: 1px;
+}
+.di-modal .di-late {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.di-modal .di-saved {
+  color: var(--green);
+  gap: 3px;
+}
+.di-modal .di-actions {
+  justify-content: space-between;
+  padding: 16px var(--di-side) 19px;
+  gap: 20px;
+  flex: none;
+  border-top: 1px solid var(--line);
+}
+.di-modal .di-actions > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.di-modal .di-actions strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.di-modal .di-actions p {
+  font-size: 12px;
+}
+.di-modal .di-review {
+  padding: 20px var(--di-side);
+  flex: 1;
+}
+.di-modal .di-caption {
+  margin-bottom: 14px;
+}
+.di-modal .di-review article {
+  padding: 20px;
+  border-radius: 15px;
+  box-shadow: 0 0 0 1px var(--di-border);
+  margin: 0 1px 17px;
+  user-select: text;
+}
+.di-modal .di-review article p {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--soft-line);
+  margin-bottom: 12px;
+}
+.di-modal .di-review article strong {
+  color: var(--ink);
+  font-weight: 450;
+  margin-left: 6px;
+}
+.di-modal .di-review article h3 {
+  font-size: 16px;
+  margin-bottom: 16px;
+}
+.di-modal .di-review article div {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.54;
+}
+@media (max-width: 760px) {
+  .modal.dp-modal.di-modal,
+  .modal.dp-modal.di-modal.di-start {
+    --di-side: 17px;
+    width: 100%;
+    max-height: 94dvh;
+    height: 94dvh;
+    border-radius: 22px 22px 0 0;
+  }
+  .modal.dp-modal.di-modal.di-start {
+    height: auto;
+  }
+  .di-modal .di-choose {
+    padding: 20px;
+  }
+  .di-modal .di-header {
+    padding: 8px 11px;
+  }
+  .di-modal .di-welcome h3 {
+    font-size: 21px;
+  }
+  .di-modal :is(.di-stripe, .di-csv) {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+  }
+  .di-modal :is(.di-stripe, .di-csv) .btn {
+    grid-column: 1/-1;
+    min-height: 40px;
+  }
+  .di-modal .di-tools {
+    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    padding-block: 12px;
+  }
+  .di-modal .di-tools .filterbox {
+    width: 100%;
+  }
+  .di-modal .di-tools .segments button {
+    padding-inline: 6px;
+  }
+  .di-modal .di-actions {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+    padding-block: 12px 15px;
+  }
+  .di-modal .di-actions button {
+    min-height: 39px;
+  }
+  .di-modal .di-row {
+    grid-template-columns: 18px minmax(0, 1fr) minmax(76px, 38%);
+    gap: 6px 10px;
+    padding: 14px 1px;
+    align-items: start;
+  }
+  .di-modal .di-columns {
+    padding-block: 7px;
+    grid-template-columns: 18px 1fr auto;
+    align-items: center;
+  }
+  .di-modal .di-columns span:nth-child(3),
+  .di-modal .di-columns span:nth-child(4) {
+    display: none;
+  }
+  .di-modal .di-row input {
+    width: 17px;
+    height: 17px;
+    margin-top: 1px;
+  }
+  .di-modal .di-id {
+    grid-area: 2/2;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .di-modal .di-money {
+    grid-area: 1/3;
+    align-self: start;
+  }
+  .di-modal .di-row .di-state {
+    grid-area: 2/3;
+    justify-items: end;
+    text-align: right;
+  }
+  .di-modal .di-row .di-state small {
+    font-size: 12px;
+  }
+  .di-modal .di-row .di-person {
+    font-size: 14px;
+  }
+  .di-modal .di-review article {
+    padding: 15px;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .di-modal .di-info {
+    max-height: 16%;
+    padding-top: 5px;
+  }
+  .di-modal .di-tools {
+    flex-direction: row;
+    align-items: center;
+    padding-block: 6px;
+  }
+  .di-modal .di-tools .filterbox {
+    width: 42%;
+  }
+  .di-modal .di-actions {
+    flex-direction: row;
+    align-items: center;
+    padding-block: 8px;
+  }
+  .di-modal .di-actions p {
+    max-height: 3em;
+    overflow: auto;
+  }
+}
+
+.dp-modal .dp-mark.dp-quickbooks {
+  color: #198446;
+  background: #e6f5e6;
+}
+.dp-modal .dp-mark.dp-docusign {
+  color: #511d83;
+  background: #f2e8fb;
+}
+.di-modal .di-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.di-modal .di-fields,
+.di-modal .di-choose > .field {
+  margin: 0 0 16px;
+}
+.di-modal .field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.di-modal .field :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  background: var(--field);
+  border-radius: 9px;
+  padding: 9px 11px;
+  color: var(--ink);
+  font-size: 14px;
+  border: 1px solid var(--di-border);
+  min-height: 38px;
+}
+.di-modal .di-report-hint {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.di-modal .di-check-link {
+  color: var(--blue);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding-block: 3px;
+}
+.di-modal .di-check article {
+  max-width: 550px;
+  margin: 8px auto;
+}
+.di-modal .di-check article h3 {
+  margin-bottom: 10px;
+}
+.di-modal .di-confirm {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  margin: 18px 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.di-modal .di-confirm input {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--ink);
+  margin-top: 2px;
+}
+.di-modal .di-check footer {
+  display: flex;
+  gap: 10px;
+  justify-content: end;
+}
+.di-modal .di-envelopes article {
+  padding: 16px 17px 6px;
+  border: 1px solid var(--di-border);
+  border-radius: 14px;
+  margin: 10px 0 14px;
+}
+.di-modal .di-envelopes h3 {
+  font-size: 16px;
+  font-weight: 550;
+  line-height: 1.35;
+  margin: 0 0 4px;
+}
+.di-modal .di-envelopes :is(header, .di-recipient) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.di-modal .di-envelopes header > div,
+.di-modal .di-recipient > div {
+  min-width: 0;
+}
+.di-modal .di-envelopes article > small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.di-modal .di-recipient {
+  border-top: 1px solid var(--soft-line);
+  padding: 12px 0 8px;
+  margin-top: 10px;
+}
+.di-modal .di-recipient strong {
+  font-size: 14px;
+}
+.di-modal .di-recipient .di-badge {
+  margin: 0 0 3px 5px;
+}
+.di-modal .di-recipient .btn {
+  flex: none;
+}
+@media (max-width: 560px) {
+  .di-modal .di-envelopes article {
+    padding: 13px 13px 5px;
+  }
+  .di-modal .di-envelopes .di-recipient {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .di-modal .di-fields {
+    gap: 8px;
+  }
+  .di-modal .field :is(input, select) {
+    font-size: 14px;
+    padding-inline: 8px;
+  }
+}

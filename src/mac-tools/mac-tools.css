@@ -1,0 +1,73 @@
+.mac-tools {
+  border-top: 1px solid var(--soft-line);
+  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mac-tools > * {
+  min-width: 0;
+}
+.mac-tools p {
+  margin: 0;
+  color: var(--muted);
+}
+.mac-tools [role='alert'] {
+  color: var(--danger);
+}
+.mac-tools label,
+.mac-passage {
+  display: grid;
+  gap: 6px;
+}
+.mac-tools strong {
+  font-weight: 550;
+}
+.mac-tool-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.mac-tool-actions select {
+  background: var(--field);
+  padding: 6px 9px;
+}
+.mac-tools textarea,
+.mac-passage [role='region'] {
+  min-width: 0;
+  width: 100%;
+  max-height: 168px;
+  padding: 12px;
+  border-radius: 9px;
+  font: inherit;
+  line-height: 1.5;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  tab-size: 4;
+}
+.mac-tools textarea {
+  resize: vertical;
+}
+.mac-passage [role='region'] {
+  background: var(--field);
+  border: 1px solid var(--soft-line);
+}
+.mac-passage [aria-label='Suggestion'] {
+  background: transparent;
+  border-color: var(--line);
+}
+@container settings (max-width: 390px) {
+  .mac-tool-actions .spacer {
+    flex-basis: 35%;
+  }
+  .mac-tool-actions button {
+    min-height: 34px;
+  }
+}

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="515" height="113" viewBox="0 0 515 113" fill="none">
+  <title>Presentation, chart and poster</title>
+  <g transform="translate(17 36) rotate(-8 89 58)">
+    <rect x="-4" y="3" width="186" height="160" rx="14" fill="#2c4664" opacity=".07"/>
+    <rect width="178" height="160" rx="11" fill="#ffe2c9" stroke="#304e67" stroke-opacity=".14" stroke-width="2"/>
+    <rect x="14" y="15" width="150" height="95" rx="4" fill="#fffbef"/>
+    <path d="M14 86h150v24H14Z" fill="#ef784b"/>
+    <path d="M102 86a31 31 0 0 1 62 0" fill="#f6b64d"/>
+    <rect x="28" y="31" width="81" height="10" rx="3" fill="#31364d"/>
+    <rect x="28" y="47" width="55" height="10" rx="3" fill="#31364d"/>
+    <path d="M29 69h42" stroke="#eb8f6a" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(323 36) rotate(10 88 58)">
+    <rect x="-4" y="3" width="184" height="160" rx="14" fill="#2c4664" opacity=".07"/>
+    <rect width="176" height="160" rx="11" fill="#f5b79a" stroke="#304e67" stroke-opacity=".14" stroke-width="2"/>
+    <path d="M48 0h77v91H48Z" fill="#f6865f"/>
+    <path d="M124 0h40q12 0 12 12v32h-52Z" fill="#e65e40"/>
+    <circle cx="110" cy="50" r="31" fill="#ffeebd"/>
+    <path d="M49 92q0-54 57-54 0 54-57 54Z" fill="#28665f"/>
+    <path d="M113 103q0-58 63-58 0 58-63 58Z" fill="#e65e40"/>
+    <path d="M63 106q0-37 49-37 0 37-49 37Z" fill="#38455d"/>
+    <circle cx="155" cy="21" r="9" fill="#ffe1a6"/>
+  </g>
+  <g transform="translate(160 15) rotate(2 97.5 58)">
+    <rect x="-4" y="3" width="203" height="160" rx="14" fill="#2c4664" opacity=".07"/>
+    <rect width="195" height="160" rx="11" fill="#fbfbff" stroke="#304e67" stroke-opacity=".14" stroke-width="2"/>
+    <rect x="16" y="15" width="60" height="7" rx="3.5" fill="#534d79"/>
+    <circle cx="141" cy="18.5" r="4" fill="#ed815b"/><path d="M151 18.5h24" stroke="#bbb8d1" stroke-width="4" stroke-linecap="round"/>
+    <path d="M16 43h163M16 68h163M16 93h163" stroke="#e6e5f2" stroke-width="2"/>
+    <g fill="#a59ed8">
+      <rect x="20" y="87" width="18" height="50" rx="4"/>
+      <rect x="48" y="74" width="18" height="65" rx="4"/>
+      <rect x="76" y="80" width="18" height="50" rx="4"/>
+      <rect x="104" y="64" width="18" height="65" rx="4"/>
+      <rect x="132" y="53" width="18" height="85" rx="4"/>
+      <rect x="160" y="43" width="18" height="85" rx="4" fill="#7269aa"/>
+    </g>
+    <path d="m29 74 28-18 28 5 28-18 28 7 28-17" stroke="#ec7550" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="169" cy="33" r="5" fill="#ed7550"/>
+  </g>
+</svg>

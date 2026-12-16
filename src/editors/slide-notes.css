@@ -1,0 +1,64 @@
+.deck-view .slide-notes-toggle[aria-expanded='true'] {
+  background: var(--bubble);
+  color: var(--ink);
+}
+.deck-view .slide-notes {
+  flex: none;
+  min-width: 0;
+  padding: 10px 16px;
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+.slide-notes h3 {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.slide-notes :is(textarea, p) {
+  display: block;
+  width: 100%;
+  max-height: clamp(48px, 11dvh, 130px);
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-user-select: text;
+  user-select: text;
+  resize: none;
+}
+.slide-notes .empty-notes {
+  color: var(--muted);
+}
+.slide-notes textarea:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+@container file (max-width: 460px) {
+  .deck-view .slide-notes-toggle span {
+    display: none;
+  }
+  .deck-view .slide-notes {
+    padding: 7px 12px;
+  }
+}
+.deck-position {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+@container file (max-width: 358px) {
+  .deck-tools {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+  .deck-tools > :is(.icon-btn, .slide-notes-toggle) {
+    width: 30px;
+    min-width: 30px;
+    padding-inline: 5px;
+  }
+}

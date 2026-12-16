@@ -1,0 +1,127 @@
+.dp-preview {
+  color: var(--ink);
+  min-width: 0;
+  min-height: min(340px, 50dvh);
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.dp-controls,
+.dp-confirm,
+.dp-type,
+.dp-status,
+.dp-report {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dp-controls,
+.dp-report,
+.dp-type {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+  background: var(--bg);
+}
+.dp-controls .btn {
+  font-size: 13px;
+}
+.dp-controls .btn svg {
+  width: 13px;
+  height: 13px;
+}
+.dp-controls .icon-btn[aria-pressed='true'] {
+  background: var(--field);
+}
+.dp-status {
+  margin-right: auto;
+  white-space: nowrap;
+}
+.dp-confirm {
+  width: 100%;
+}
+.dp-confirm span {
+  margin-right: auto;
+  max-width: 56ch;
+  line-height: 1.4;
+}
+.dp-report {
+  justify-content: space-between;
+  color: var(--amber);
+}
+.dp-type input {
+  min-width: 0;
+  flex: 1;
+  font-size: 16px;
+}
+.dp-stage {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  background: var(--panel);
+}
+.dp-stage iframe {
+  display: block;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  color-scheme: light;
+}
+.dp-stage[data-phone='true'] iframe {
+  max-width: 390px;
+  max-height: 585px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.dp-stage .db-surface {
+  display: block;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  max-height: 100%;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  cursor: default;
+}
+.dp-stage .db-surface:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.dp-unavailable {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+}
+@container (max-width: 510px) {
+  .dp-confirm {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .dp-confirm span {
+    width: 100%;
+    margin-bottom: 2px;
+  }
+}
+@container (max-width: 335px) {
+  .dp-controls {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+  .dp-controls .btn {
+    padding-inline: 8px;
+  }
+  .dp-status {
+    font-size: 12px;
+  }
+}

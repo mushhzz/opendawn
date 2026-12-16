@@ -1,0 +1,564 @@
+.modal.opendawn-web-search {
+  width: min(582px, calc(100% - 32px));
+  --ws-side: 20px;
+}
+.ws-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ws-controls {
+  display: grid;
+  gap: 12px;
+  padding: 18px var(--ws-side);
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ws-row,
+.ws-input,
+.ws-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ws-row {
+  align-items: flex-start;
+}
+.ws-row > .btn {
+  min-height: 38px;
+  min-width: 78px;
+}
+.ws-input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 9px;
+  padding: 6px 6px 6px 10px;
+  color: var(--muted);
+  background: var(--field);
+}
+.ws-input:focus-within {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.ws-input textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  max-height: min(126px, 27dvh);
+  line-height: 20px;
+  padding-block: 3px;
+  resize: none;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ws-input .icon-btn {
+  width: 25px;
+  height: 25px;
+}
+.ws-controls .segments {
+  justify-self: start;
+}
+.ws-controls .segments button {
+  height: 30px;
+}
+.ws-notice,
+.ws-status,
+.ws-error,
+.ws-address,
+.ws-snippet {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ws-error {
+  color: var(--danger);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ws-status:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding: 12px var(--ws-side);
+  flex: none;
+  color: var(--ink);
+}
+.ws-results {
+  overflow-y: auto;
+  min-height: 0;
+  list-style: none;
+  padding: 0 calc(var(--ws-side) - 10px) 12px;
+  overscroll-behavior: contain;
+}
+.ws-results li + li {
+  border-top: 1px solid var(--soft-line);
+}
+.ws-results button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  border-radius: 9px;
+  padding: 11px 10px;
+  color: var(--muted);
+  outline-offset: -2px;
+}
+.ws-results button:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ws-result {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ws-address {
+  color: var(--blue);
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .modal.opendawn-web-search {
+    width: 100%;
+    --ws-side: 16px;
+  }
+  .ws-row > .btn {
+    min-height: 42px;
+    min-width: 70px;
+  }
+  .ws-input {
+    min-height: 42px;
+    gap: 5px;
+    padding-inline: 8px 4px;
+  }
+  .ws-input textarea {
+    font-size: 16px;
+  }
+  .ws-controls .segments {
+    width: 100%;
+  }
+  .ws-controls .segments button {
+    padding-inline: 5px;
+    height: 36px;
+  }
+}
+@media (max-height: 500px) {
+  .ws-results {
+    flex: none;
+    overflow: visible;
+  }
+}
+.ws-status .btn {
+  margin-left: auto;
+  min-height: 32px;
+}
+.ws-review {
+  padding: 14px var(--ws-side) 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ws-review h3 {
+  font-size: 15px;
+  font-weight: 550;
+  margin-bottom: 5px;
+  outline: none;
+}
+.ws-picks {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ws-picks li {
+  padding: 12px 2px;
+  border-top: 1px solid var(--line);
+}
+.ws-picks label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.ws-picks input[type='checkbox'] {
+  margin: 1px 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.ws-picks input:focus-visible {
+  outline: 2px solid var(--blue);
+}
+.ws-picks label:has(:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.ws-picks .ws-address,
+.ws-excerpt {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ws-picks .ws-result {
+  line-height: 1.4;
+}
+.ws-picks strong {
+  font-weight: 550;
+}
+.ws-excerpt {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  max-height: min(170px, 30dvh);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.ws-review .ws-error {
+  margin-top: 6px;
+}
+.ws-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 14px;
+  gap: 6px;
+  font-weight: 500;
+}
+.ws-question textarea {
+  min-height: 74px;
+  max-height: 32dvh;
+  resize: vertical;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.ws-format {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block: 8px 12px;
+  font-weight: 500;
+}
+.ws-format select {
+  font-weight: 400;
+  width: auto;
+  max-width: 64%;
+  min-height: 34px;
+  padding-inline: 9px;
+  cursor: pointer;
+}
+.ws-format select:focus-visible {
+  outline: 2px solid var(--blue);
+}
+.ws-footer {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  padding-inline: var(--ws-side);
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ws-footer .btn {
+  min-height: 36px;
+}
+@media (max-width: 760px) {
+  .ws-footer .btn,
+  .ws-status .btn {
+    min-height: 40px;
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+  .ws-format select,
+  .ws-question textarea {
+    font-size: 16px;
+  }
+  .ws-format select {
+    min-height: 40px;
+  }
+  .ws-format {
+    min-height: 40px;
+  }
+  .ws-picks input[type='checkbox'] {
+    width: 19px;
+    height: 19px;
+  }
+}
+.ws-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+.ws-options .ws-compare-button {
+  min-height: 34px;
+}
+.ws-results li {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.ws-results .ws-open-result {
+  min-width: 0;
+  flex: 1;
+}
+.ws-results .ws-add-site {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  margin-inline-end: 6px;
+}
+.ws-results button[aria-pressed='true'] {
+  color: var(--green);
+  background: var(--field);
+}
+.ws-sites {
+  padding-bottom: 16px;
+}
+.ws-sites .ws-urls {
+  min-height: 100px;
+  line-height: 1.6;
+}
+.ws-sites .ws-format {
+  gap: 8px;
+}
+.ws-scope {
+  margin-block: 14px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ws-scope strong {
+  font-weight: 550;
+  font-size: 14px;
+}
+.ws-scope p {
+  color: var(--muted);
+}
+.ws-scope > div {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ws-scope code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--field);
+  font-size: 12px;
+}
+.ws-progress {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ws-itinerary li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px 10px;
+}
+.ws-itinerary .ws-subpage {
+  padding-left: 20px;
+}
+.ws-itinerary li[aria-current='step'] .ws-marker {
+  color: var(--blue);
+}
+.ws-marker {
+  width: 18px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ws-marker[data-state='read'] {
+  color: var(--green);
+}
+.ws-marker[data-state='failed'] {
+  color: var(--danger);
+}
+.ws-step-controls {
+  display: flex;
+  gap: 6px;
+}
+.ws-itinerary .ws-error {
+  margin-top: 0;
+}
+.ws-quote,
+.ws-goal {
+  user-select: text;
+  -webkit-user-select: text;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.ws-goal {
+  margin-bottom: 10px;
+}
+.ws-evidence {
+  padding-left: 27px;
+  margin-top: 8px;
+  display: grid;
+  gap: 5px;
+}
+.ws-evidence summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+  padding-block: 4px;
+}
+.ws-evidence summary:hover {
+  color: var(--ink);
+}
+.ws-evidence details {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .ws-options .ws-compare-button {
+    min-height: 38px;
+    width: 100%;
+  }
+  .ws-results .ws-add-site {
+    width: 38px;
+    height: 38px;
+    margin-inline-end: 0;
+  }
+  .ws-step-controls {
+    grid-column: 2 / -1;
+  }
+  .ws-step-controls .btn {
+    min-height: 38px;
+    min-width: 62px;
+  }
+  .ws-itinerary .ws-result {
+    grid-column: 2 / -1;
+  }
+  .ws-evidence {
+    padding-left: 0;
+  }
+  .ws-evidence summary {
+    padding-block: 10px;
+  }
+}
+.ws-sites .ws-find {
+  min-height: 34px;
+  margin-top: 10px;
+}
+.ws-matches li {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.ws-matches label {
+  padding-block: 3px;
+}
+@media (max-width: 760px) {
+  .ws-sites .ws-find {
+    min-height: 40px;
+  }
+}
+
+.ws-tab {
+  padding-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.ws-tab .segments {
+  display: inline-flex;
+  max-width: 100%;
+  margin-block: 13px;
+}
+.ws-tab .segments button {
+  min-height: 32px;
+}
+.ws-tab .ws-question {
+  margin-bottom: 7px;
+}
+.ws-tab .btn {
+  min-height: 35px;
+  margin: 5px 0 9px;
+}
+.ws-extension {
+  padding: 12px 14px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.ws-extension p {
+  margin-top: 4px;
+}
+.ws-extension summary {
+  cursor: pointer;
+  margin-top: 5px;
+  padding-block: 6px;
+  font-weight: 500;
+  font-size: 13px;
+}
+.ws-extension ol {
+  margin: 6px 0 10px;
+  padding-left: 17px;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.ws-extension li + li {
+  margin-top: 5px;
+}
+.ws-tab-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin-block: 14px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ws-tab-source .ws-excerpt {
+  margin-top: 4px;
+}
+.ws-tab-checks {
+  border: 0;
+  min-width: 0;
+  font-size: 14px;
+}
+.ws-tab-checks legend {
+  padding: 0;
+  font-weight: 550;
+}
+.ws-tab-checks label {
+  padding-block: 6px;
+}
+.ws-tab input.input {
+  width: 100%;
+  font-weight: 400;
+}
+.ws-tab .ws-notice + .ws-notice {
+  margin-top: 5px;
+}
+@media (max-width: 760px) {
+  .ws-tab input.input {
+    font-size: 16px;
+  }
+  .ws-tab .btn,
+  .ws-tab .segments button {
+    min-height: 40px;
+  }
+  .ws-options .ws-compare-button {
+    flex: 1;
+    width: auto;
+    min-width: max-content;
+    padding-inline: 8px;
+  }
+  .ws-tab-checks label {
+    min-height: 40px;
+    align-items: center;
+  }
+}

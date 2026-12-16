@@ -1,0 +1,399 @@
+import type { ModelConfig } from './providers.ts'
+import type { Connector, ConnectorOptions, SourceItem, ConnectorAction, ActionResult } from './connectors.ts'
+import type { BrowserStatus } from './browser.ts'
+
+export type Theme = 'system' | 'light' | 'dark'
+export type Effort = 'auto' | 'quick' | 'thorough'
+export interface Preferences {
+  name: string
+  theme: Theme
+  width: 'narrow' | 'medium' | 'wide'
+  motion: 'system' | 'reduced'
+  timezone: string
+  model: ModelConfig
+  effort: Effort
+  background: boolean
+  quietStart: string
+  quietEnd: string
+  prepare: boolean
+  quietFollowUp?: boolean
+  notifications: boolean
+  sounds: boolean
+  history: boolean
+  referencePast?: boolean
+  memory: boolean
+  /** Review new local chat preferences before using them in their source channel. */
+  generateMemory?: boolean
+  voice: string
+  instructions: string
+}
+
+export interface Entity {
+  id: string
+  createdAt: number
+  updatedAt: number
+}
+export type ChannelIcon =
+  'hash' | 'work' | 'home' | 'mail' | 'travel' | 'code' | 'projects' | 'ideas' | 'book' | 'music' | 'star' | 'leaf'
+export type ChannelColor =
+  'orange' | 'pink' | 'green' | 'blue' | 'purple' | 'yellow' | 'gray' | 'teal' | 'rose' | 'peach'
+export interface Channel extends Entity {
+  title: string
+  kind: 'main' | 'group' | 'channel' | 'session'
+  icon: ChannelIcon
+  color: ChannelColor
+  parent?: string
+  instructions: string
+  pinned: boolean
+  archived: boolean
+  lastRead: number
+}
+export interface Note extends Entity {
+  kind: 'rule' | 'memory' | 'skill'
+  enforce?: boolean
+  title: string
+  body: string
+  enabled: boolean
+}
+export interface Attachment extends Entity {
+  name: string
+  type: string
+  size: number
+  image: boolean
+  preview: string
+  warning?: string
+}
+export type Citation = Pick<
+  SourceItem,
+  'id' | 'kind' | 'title' | 'url' | 'date' | 'source' | 'from' | 'connectorId' | 'snippet'
+>
+export interface BriefItem {
+  title: string
+  detail: string
+  /** One-based number in the message's immutable sources list. */
+  source?: number
+  message?: string
+  task?: string
+  status?: TaskStatus
+}
+export type ChatLink =
+  | import('./projects.ts').ProjectHandoffLink
+  | { type: 'web'; query: string; request: string }
+  | { type: 'invoices' }
+  | { type: 'quickbooks' }
+  | { type: 'docusign' }
+  | { type: 'inbox' }
+  | { type: 'tasks' }
+  | { type: 'session'; id: string }
+  | { type: 'newSession'; title?: string }
+  | { type: 'import' }
+  | { type: 'past' }
+  | { type: 'memory' }
+  | { type: 'plugins' }
+export type MessageStatus = 'queued' | 'writing' | 'done' | 'error' | 'stopped'
+export type FollowCheck = {
+  id: string
+  at: number
+  kind: 'message' | 'promise' | 'gmail'
+  status: 'waiting' | 'shown' | 'unavailable' | 'activity' | 'closed'
+}
+export interface Message extends Entity {
+  channel: string
+  task?: string
+  role: 'user' | 'assistant' | 'notice'
+  text: string
+  status: MessageStatus
+  activity?: string
+  error?: string
+  quote?: string
+  attachments?: string[]
+  /** Playback metadata for a local voice message. Audio is never part of a model request. */
+  voice?: { durationMs: number; peaks: number[] }
+  artifact?: string
+  approval?: string
+  link?: ChatLink
+  /** User requested an app navigation or project handoff in plain language. */
+  command?: boolean
+  suggestion?: string
+  routine?: string
+  browser?: string
+  browserTitle?: string
+  /** Research initiated from search results. It has no live browser session. */
+  searchReading?: boolean
+  browserSession?: string
+  plan?: string[]
+  goal?: import('./goals.ts').GoalCard
+  webSources?: { title: string; url: string }[]
+  sourceWarning?: string
+  projectReview?: string
+  sources?: Citation[]
+  past?: import('./past.ts').PastRef[]
+  brief?: { calendar: string; items: BriefItem[] }
+  choices?: string[]
+  chooseMeeting?: boolean
+  followUps?: { task?: string; approval?: string }[]
+  /** The check is kept on the original message. Only references enter a brief. */
+  followCheck?: FollowCheck
+  quietLinks?: { message: string; check: string }[]
+  reactions?: string[]
+  saved?: boolean
+  edited?: boolean
+  introduction?: boolean
+  onboarding?: boolean
+  compactText?: string
+  /** Memory commands and suggestion turns stay outside conversational recall. */
+  memoryControl?: boolean
+  reminderPrompt?: string
+  model?: ModelConfig
+  /** Task-internal discussion is only visible in the task thread. */
+  internal?: boolean
+}
+export function canFollowMessage(m: Message) {
+  return (
+    !m.approval &&
+    !m.task &&
+    !m.command &&
+    !m.goal &&
+    !m.browser &&
+    !m.routine &&
+    !m.artifact &&
+    !m.memoryControl &&
+    !m.introduction &&
+    !m.suggestion &&
+    !m.brief &&
+    !m.past &&
+    !m.link &&
+    !m.quietLinks &&
+    !m.followUps &&
+    !m.internal &&
+    m.status === 'done' &&
+    (m.role === 'user' || m.role === 'assistant') &&
+    !!m.text.trim()
+  )
+}
+export const artifactKinds = [
+  'document',
+  'page',
+  'sheet',
+  'slides',
+  'data',
+  'design',
+  'motion',
+  'whiteboard',
+] as const
+export type ArtifactKind = (typeof artifactKinds)[number]
+export const artifactLabels: Record<ArtifactKind, string> = {
+  document: 'Document',
+  page: 'Web page',
+  sheet: 'Sheet',
+  slides: 'Presentation',
+  data: 'Data',
+  design: 'Design',
+  motion: 'Motion',
+  whiteboard: 'Whiteboard',
+}
+export interface Artifact extends Entity {
+  channel: string
+  webReview?: { version: number; note: string }
+  webSources?: { title: string; url: string }[]
+  sources?: Citation[]
+  task?: string
+  kind: ArtifactKind
+  title: string
+  preview: string
+  thumbnail?: { cells: string[][] } | { heading: string; subtitle: string }
+  chart?: { style: 'Bar' | 'Line' | 'Donut'; series?: string }
+  version: number
+  pinned: boolean
+  openedAt?: number
+}
+export interface ArtifactRevision extends Entity {
+  artifact: string
+  version: number
+  body: string
+  by: 'you' | 'opendawn'
+}
+export interface Comment extends Entity {
+  artifact: string
+  text: string
+  resolved: boolean
+}
+
+export type TaskStatus =
+  'suggested' | 'later' | 'queued' | 'working' | 'input' | 'review' | 'done' | 'archived' | 'failed' | 'stopped'
+export const taskLabels: Record<TaskStatus, string> = {
+  suggested: 'Suggested',
+  later: 'Up next',
+  queued: 'Queued',
+  working: 'Working',
+  input: 'Needs input',
+  review: 'Ready for review',
+  done: 'Resolved',
+  archived: 'Archived',
+  failed: 'Failed',
+  stopped: 'Stopped',
+}
+export interface Task extends Entity {
+  channel: string
+  /** Original user message shared by the related parts of a single request. */
+  objective?: string
+  /** Stable chat card shared by this goal’s state transitions. */
+  goal?: string
+  title: string
+  prompt: string
+  status: TaskStatus
+  /** Recorded on the transition to Resolved. Renaming or moving a task keeps this date. */
+  resolvedAt?: number
+  priority: boolean
+  summary: string
+  artifact?: string
+  kind?: ArtifactKind
+  routine?: string
+  sourceId?: string
+  steps: { text: string; at: number }[]
+  attachments?: string[]
+}
+export type Schedule =
+  | { type: 'once'; at: number }
+  | { type: 'weekly'; days: number[]; time: string }
+  | { type: 'interval'; minutes: number }
+  | { type: 'monthly'; day: number | 'last'; time: string }
+  | { type: 'fortnightly'; date: string; time: string }
+  | { type: 'checkin'; times: string[] }
+export interface Routine extends Entity {
+  channel: string
+  title: string
+  prompt: string
+  kind: 'reminder' | 'routine' | 'brief' | 'checkin'
+  schedule: Schedule
+  enabled: boolean
+  next: number | null
+  last?: number
+  deletedAt?: number
+}
+export type ReviewAction =
+  | ConnectorAction
+  | { type: 'open_browser'; url: string }
+  | { type: 'draft_email'; to: string[]; subject: string; body: string; cc?: string[] }
+export interface Approval extends Entity {
+  channel: string
+  task?: string
+  title: string
+  action: ReviewAction
+  preview: string
+  state: 'pending' | 'later' | 'declined' | 'running' | 'approved' | 'failed'
+  result?: ActionResult
+  error?: string
+}
+export interface Usage {
+  requests: number
+  inputCharacters: number
+  outputCharacters: number
+  duration: number
+}
+export interface Workspace {
+  revision: number
+  settings: Preferences
+  pastCount?: number
+  channels: Channel[]
+  messages: Message[]
+  tasks: Task[]
+  routines: Routine[]
+  notes: Note[]
+  artifacts: Artifact[]
+  attachments: Attachment[]
+  approvals: Approval[]
+  connectors: Connector[]
+  options: ConnectorOptions
+  browser: BrowserStatus
+  voiceReady: boolean
+  usage: Record<string, Usage>
+}
+export interface Compose {
+  text: string
+  /** Set by the ordinary text editor only. Consumed by the desktop route. */
+  typed?: true
+  past?: string
+  channel: string
+  task?: string
+  attachments?: string[]
+  quote?: string
+  kind?: ArtifactKind
+  artifact?: string
+  skill?: string
+  sourceId?: string
+  browser?: boolean
+  browserSession?: string
+  /** One-use server-held excerpts, with the destination shown at review time. */
+  research?: string
+  researchModel?: ModelConfig
+  /** Model shown to the owner before sharing a finished goal in a reply. */
+  goalModel?: ModelConfig
+  researchOutput?: 'document' | 'slides' | 'chat'
+  /** Confirmation of a user-edited message to an existing local session. */
+  handoff?: { message: string; guard: string }
+  idempotencyKey?: string
+  intent?: 'chat' | 'task' | 'goal' | 'brief' | 'browser' | 'email' | 'event' | 'file'
+}
+
+export function isRunning(status: string) {
+  return status === 'queued' || status === 'writing' || status === 'working'
+}
+export const mainId = 'everything'
+export const accents: Record<ChannelColor, string> = {
+  pink: '#ee7fac',
+  rose: '#ebcccc',
+  peach: '#ebc9b7',
+  orange: '#f18a59',
+  yellow: '#e49c06',
+  green: '#53c556',
+  teal: '#2bc6a5',
+  gray: '#c5d3e0',
+  blue: '#6aabf1',
+  purple: '#a89af0',
+}
+export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export function scheduleText(schedule: Schedule, zone?: string): string {
+  const time = (str: string) => {
+    const [h, m] = str.split(':').map(Number)
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+  }
+  switch (schedule.type) {
+    case 'once':
+      return new Date(schedule.at).toLocaleString('en-US', {
+        timeZone: zone,
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    case 'monthly':
+      return (
+        (schedule.day === 'last' ? 'Last day of each month' : 'Monthly on day ' + schedule.day) +
+        ' at ' +
+        time(schedule.time)
+      )
+    case 'fortnightly':
+      return (
+        'Every other ' + weekdays[new Date(schedule.date + 'T00:00Z').getUTCDay()] + ' at ' + time(schedule.time)
+      )
+    case 'interval':
+      return schedule.minutes % 60
+        ? `Every ${schedule.minutes} minutes`
+        : schedule.minutes === 60
+          ? 'Hourly'
+          : `Every ${schedule.minutes / 60} hours`
+    case 'checkin':
+      return `${schedule.times.length} times a day`
+    case 'weekly':
+      return (
+        (schedule.days.length === 7
+          ? 'Daily'
+          : schedule.days.slice().sort().join() === '1,2,3,4,5'
+            ? 'Weekdays'
+            : schedule.days.length === 1
+              ? weekdays[schedule.days[0]] + 's'
+              : schedule.days.map((d) => weekdays[d].slice(0, 3)).join(', ')) +
+        ' at ' +
+        time(schedule.time)
+      )
+  }
+}

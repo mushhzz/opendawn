@@ -1,0 +1,111 @@
+.pref-page h3.privacy-profile {
+  margin: 16px 0 1px;
+}
+.pref-row.privacy-workspace,
+.pref-row.profile-display-name {
+  flex-direction: row;
+  align-items: center;
+  min-height: 46px;
+  padding: 6px 0;
+}
+.pref-page .profile-display-name + h3 {
+  margin: 36px 0 13px;
+}
+.pref-row.privacy-setting {
+  align-items: flex-start;
+}
+.privacy-setting .pref-control {
+  padding-top: 1px;
+}
+.privacy-name-field {
+  position: relative;
+  min-width: 0;
+}
+.privacy-name-field svg {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.privacy-name-field .input {
+  padding: 4px 23px 4px 6px;
+  background: transparent;
+  text-align: right;
+}
+.privacy-name-field .input:hover,
+.privacy-name-field .input:focus {
+  background: var(--field);
+}
+.memory-info,
+.memory-source {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.memory-info {
+  display: inline;
+  font: inherit;
+}
+.memory-more:not([hidden]) {
+  display: block;
+  max-width: 63ch;
+  margin-top: 8px;
+}
+.memory-info:hover,
+.memory-source:hover {
+  color: inherit;
+  text-decoration-thickness: 1.5px;
+}
+.memory-review {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--soft-line);
+}
+.memory-review-section {
+  scroll-margin-top: 20px;
+}
+.memory-review .pref-label {
+  font-weight: 500;
+}
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.memory-source {
+  display: inline-flex;
+  gap: 5px;
+  justify-content: flex-start;
+  align-items: center;
+  max-width: 100%;
+  font-size: 12px;
+  min-height: 27px;
+}
+.memory-source > time {
+  white-space: nowrap;
+}
+@container settings (width < 520px) {
+  .memory-review {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .memory-actions {
+    justify-content: flex-end;
+  }
+  .pref-row.profile-display-name .pref-control {
+    min-width: 0;
+    max-width: 61%;
+  }
+  .privacy-name-field .input {
+    font-size: 16px;
+  }
+  .pref-page .profile-display-name + h3 {
+    margin-top: 27px;
+  }
+}

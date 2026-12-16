@@ -1,0 +1,46 @@
+.opendawn-control {
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+
+/* A small busy avatar should fit inside its circular badge. */
+.working-pill .opendawn-face img {
+  width: 76%;
+}
+
+.opendawn-face img[src='/opendawn-face.png'] {
+  filter: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-theme='dark'] .brand-row .brand img {
+  filter: invert(1) hue-rotate(180deg);
+}
+:root[data-theme='dark'] .starting img[src='/mark.svg'] {
+  content: url('/mark-dark.svg');
+}
+:root[data-theme='dark'] .opendawn-face img[src='/opendawn-face.png'] {
+  content: url('/opendawn-face-dark.png');
+  filter: none;
+  mix-blend-mode: normal;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .brand-row .brand img {
+    filter: invert(1) hue-rotate(180deg);
+  }
+  :root:not([data-theme='light']) .starting img[src='/mark.svg'] {
+    content: url('/mark-dark.svg');
+  }
+  :root:not([data-theme='light']) .opendawn-face img[src='/opendawn-face.png'] {
+    content: url('/opendawn-face-dark.png');
+    filter: none;
+    mix-blend-mode: normal;
+  }
+}
+
+/* The gallery uses transparent paper artwork with its own outline. */
+.make-hero .make-art img {
+  mask-image: none;
+  clip-path: none;
+}
