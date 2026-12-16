@@ -28,6 +28,7 @@ import {
 import { PluginMark } from './Marks.tsx'
 import { workService } from '../../shared/connectors.ts'
 import { WorkAccess, WorkSetup } from './Work.tsx'
+import { McpSetup } from './Mcp.tsx'
 import { MicrosoftSetup } from './Microsoft.tsx'
 import { nativeApple } from './apple.ts'
 
@@ -124,84 +125,6 @@ function LocalSetup({ builtin, select }: { builtin?: Connector['builtin']; selec
       <Formats />
       <p className="form-note">
         Choose files you’re comfortable sharing with your selected model. Creating a new file requires approval.
-      </p>
-    </ConnectForm>
-  )
-}
-
-function McpSetup({ select }: { select: Select }) {
-  const {
-    data: { options },
-    mutate,
-    notice,
-  } = useApp()
-  const [name, setName] = useState('')
-  const [url, setUrl] = useState('')
-  const [token, setToken] = useState('')
-  async function connect() {
-    const result = await mutate<Connector>('/connectors/mcp', {
-      name: name.trim(),
-      url: url.trim(),
-      token: token.trim() || undefined,
-    })
-    if (result) {
-      setToken('')
-      select(result.id)
-      notice(result.name + ' connected')
-    }
-  }
-  return (
-    <ConnectForm label="Connect server" onSubmit={connect} disabled={!name.trim() || !url.trim()}>
-      <label className="field">
-        Name
-        <input
-          required
-          maxLength={80}
-          placeholder="Project tools"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </label>
-      <label className="field">
-        Server URL
-        <input
-          required
-          type="url"
-          inputMode="url"
-          spellCheck={false}
-          maxLength={2048}
-          placeholder="http://127.0.0.1:8000/mcp"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-        />
-        <small>
-          Use a local Streamable HTTP endpoint
-          {options.mcpOrigins.length ? ' or a trusted origin listed below.' : '.'}
-        </small>
-      </label>
-      <label className="field">
-        Bearer token (optional)
-        <input
-          type="password"
-          autoComplete="new-password"
-          spellCheck={false}
-          maxLength={8192}
-          placeholder="Paste token"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-        />
-      </label>
-      <details className="dp-formats">
-        <summary>Trusted remote servers</summary>
-        <p>
-          To allow a remote server, set <code>OPENDAWN_MCP_ORIGINS</code> to its HTTPS origin and restart OpenDawn.
-          Separate multiple origins with commas.
-        </p>
-        {!!options.mcpOrigins.length && <p className="selectable">{options.mcpOrigins.join(', ')}</p>}
-      </details>
-      <p className="form-note">
-        Only connect a server you trust. OpenDawn reads the list of tools when you connect. Each call needs your
-        approval.
       </p>
     </ConnectForm>
   )

@@ -1,0 +1,76 @@
+.dp-mcp-tabs {
+  display: flex;
+  justify-content: center;
+}
+.dp-mine .dp-mcp-tabs .segments {
+  border-radius: 22px;
+}
+.dp-mine .dp-mcp-tabs .segments button {
+  flex: 0 1 auto;
+  padding-inline: 15px;
+}
+.dp-mcp-head,
+.dp-mcp-trust,
+.dp-mcp-destination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dp-mcp-head {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dp-mcp-trust {
+  align-items: start;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.dp-mcp-trust input,
+.dp-mcp-item input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: none;
+}
+.dp-mcp-item {
+  display: grid;
+  justify-items: start;
+  padding: 14px 15px;
+  gap: 10px;
+}
+.dp-mcp-item .field,
+.dp-mcp-item .form-note {
+  width: 100%;
+  padding-left: 26px;
+}
+.dp-mcp-item .dp-mcp-success {
+  color: var(--green);
+}
+.dp-mcp-destination svg {
+  flex: none;
+}
+.dp-mine .dp-mcp-item .dp-row {
+  align-items: start;
+  padding: 0;
+}
+.dp-mine .dp-mcp-item .dp-row:has(:enabled),
+.dp-mcp-trust {
+  cursor: pointer;
+}
+.dp-mine .dp-mcp-item .dp-row:has(:disabled) {
+  color: var(--muted);
+}
+.dp-connect details .field {
+  margin-top: 10px;
+}
+.dp-mcp-config {
+  font-family: ui-monospace, monospace;
+}
+@media (max-width: 540px) {
+  .dp-mine .dp-mcp-tabs .segments button {
+    padding-inline: 9px;
+    font-size: 12px;
+    white-space: normal;
+  }
+}

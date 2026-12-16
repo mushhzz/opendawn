@@ -117,7 +117,7 @@ export const catalog: Record<PluginKey, Plugin> = {
   mcp: {
     key: 'mcp',
     title: 'MCP server',
-    summary: 'Connect tools from a trusted server.',
+    summary: 'Add a server or import tools from Claude Code and Codex.',
     sources: ['tool'],
   },
   examples: {
