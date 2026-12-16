@@ -47,7 +47,7 @@ export type Draft =
   | CalendarDraft
   | ReminderDraft
   | ToolDraft
-  | Extract<ReviewAction, { type: 'create_file' | 'open_browser' }>
+  | Extract<ReviewAction, { type: 'create_file' | 'open_browser' | 'send_slack_message' }>
 
 const localStamp = (time: Temporal.ZonedDateTime) =>
   time
@@ -86,6 +86,8 @@ export function initialDraft(props: ReviewProps, zone: string, existing?: Review
   const connectorId = existing ? ('connectorId' in existing ? existing.connectorId : '') : props.connector || ''
   const type = existing?.type || props.type || 'send_email'
   switch (type) {
+    case 'send_slack_message':
+      return { type, connectorId, body: existing?.type === type ? existing.body : '' }
     case 'create_file':
       return existing?.type === 'create_file' ? { ...existing } : { type, connectorId, filename: '', content: '' }
     case 'open_browser':
@@ -217,6 +219,11 @@ export function reviewAction(draft: Draft, connectors: Connector[], extensions: 
   if (connector.apple && (!connector.appleDestination || connector.appleStatus !== 'connected'))
     throw new Error('Enable creation in the Mac app first.')
   switch (draft.type) {
+    case 'send_slack_message':
+      if (connector.kind !== 'slack' || !connector.work?.slackPosting)
+        throw new Error('Choose a Slack channel with sending enabled.')
+      if (!draft.body.trim()) throw new Error('Write a Slack message first.')
+      return { type: draft.type, connectorId: connector.id, body: draft.body }
     case 'send_email': {
       const mail = mailFields(draft)
       if (!mail.to.length) throw new Error('Add a recipient to prepare this email for sending.')

@@ -21,6 +21,7 @@ const connectorId = z.string().min(1).max(200)
 export const reviewSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('draft_email'), ...mailFields }),
   z.object({ type: z.literal('send_email'), connectorId, ...mailFields }),
+  z.object({ type: z.literal('send_slack_message'), connectorId, body: z.string().min(1).max(4000) }).strict(),
   z.object({ type: z.literal('open_browser'), url: z.string().max(4096) }),
   z.object({
     type: z.literal('create_file'),

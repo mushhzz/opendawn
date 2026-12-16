@@ -87,7 +87,7 @@ export const catalog: Record<PluginKey, Plugin> = {
   slack: {
     key: 'slack',
     title: 'Slack',
-    summary: 'Search recent messages from a channel you choose.',
+    summary: 'Search a channel and optionally send messages with approval.',
     sources: ['chat'],
   },
   notion: {
@@ -159,7 +159,11 @@ export function pluginFor(connector: Connector, key: PluginKey) {
 }
 
 export function accessLabel(connector: Connector) {
-  if (connector.work) return 'Read only · ' + (connector.work.briefs ? 'Briefings on' : 'On request')
+  if (connector.work)
+    return (
+      (connector.work.slackPosting ? 'Send with approval · ' : 'Read only · ') +
+      (connector.work.briefs ? 'Briefings on' : 'On request')
+    )
   if (connector.apple) {
     if (connector.appleStatus === 'offline') return 'Open OpenDawn on your Mac'
     if (connector.appleStatus === 'denied') return 'Permission needed on this Mac'

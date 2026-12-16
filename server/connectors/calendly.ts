@@ -1,7 +1,17 @@
 import type { Connector, SearchResult, SourceItem, WorkInput } from '../../shared/connectors.ts'
 import { basicItem, check, readJson, record, request, singleLine, stringValue } from './common.ts'
 import { DAY, instant, type Search } from './time.ts'
-import { collect, empty, label, tokenFor, type WorkGrant, type WorkSecret } from './work-common.ts'
+import {
+  collect,
+  empty,
+  label,
+  tokenFor,
+  type WorkAuthorization,
+  type WorkGrant,
+  type WorkPage,
+  type WorkSecret,
+  type WorkSelection,
+} from './work-common.ts'
 
 type Calendly = WorkSecret<'calendly'>
 const origin = 'https://api.calendly.com'
@@ -18,7 +28,7 @@ async function get(token: string, path: string, signal?: AbortSignal) {
 }
 
 async function account(
-  { token, email, user }: Omit<Calendly, 'kind' | 'user'> & { user?: string },
+  { token, email, user }: Pick<Calendly, 'token'> & Partial<Pick<Calendly, 'user' | 'email'>>,
   signal?: AbortSignal,
 ) {
   const { resource } = await get(token, '/users/me', signal)
@@ -27,11 +37,17 @@ async function account(
       typeof resource.uri === 'string' &&
       userUri.test(resource.uri) &&
       (!user || user === resource.uri) &&
-      stringValue(resource.email).toLowerCase() === email,
+      (!email || stringValue(resource.email).toLowerCase() === email),
     'The signed-in Calendly account does not match. Check your account email and token.',
     'denied',
   )
-  return { user: resource.uri, name: label(resource.name, 90) }
+  return { user: resource.uri, name: label(resource.name, 90), email: stringValue(resource.email).toLowerCase() }
+}
+
+export async function calendlyChoices(session: WorkAuthorization, signal: AbortSignal): Promise<WorkPage> {
+  const profile = await account({ token: session.token, user: session.oauth.subject }, signal)
+  const email = accountEmail(profile.email)
+  return { choices: [{ id: email, label: email }] }
 }
 
 /** Always filter by the verified current user. Do not follow returned pagination or resource links. */
@@ -54,15 +70,26 @@ async function scheduled(secret: Calendly, from: number, until: number, count: n
   return { collection, more: !!(pagination.next_page || pagination.next_page_token) }
 }
 
-export async function calendlyGrant(input: WorkInput, signal: AbortSignal): Promise<WorkGrant<'calendly'>> {
-  const email = singleLine(input.target, 254, 'Calendly account email').toLowerCase()
+function accountEmail(value: string) {
+  const email = singleLine(value, 254, 'Calendly account email').toLowerCase()
   check(/^[^\s@/<>:]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email), 'Enter the email you use to sign in to Calendly.')
-  const token = tokenFor(
-    input.token,
-    /^(?!(?:github_pat_|gh[pousr]_|xox[a-z]-|ntn_|secret_|pat-[a-z]{2}\d{1,2}-|sk-))[A-Za-z0-9._~+/-]{24,}={0,2}$/,
-    'Calendly personal access token',
-  )
-  const { user, name } = await account({ token, email }, signal)
+  return email
+}
+
+export async function calendlyGrant(
+  input: WorkInput,
+  signal: AbortSignal,
+  selection?: WorkSelection,
+): Promise<WorkGrant<'calendly'>> {
+  const email = accountEmail(input.target)
+  const token =
+    selection?.token ??
+    tokenFor(
+      input.token,
+      /^(?!(?:github_pat_|gh[pousr]_|xox[a-z]-|ntn_|secret_|pat-[a-z]{2}\d{1,2}-|sk-))[A-Za-z0-9._~+/-]{24,}={0,2}$/,
+      'Calendly personal access token',
+    )
+  const { user, name } = await account({ token, email, user: selection?.oauth.subject }, signal)
   const secret: Calendly = { kind: 'calendly', user, email, token }
   // Probe the separate scheduled_events:read grant with a single, short window.
   const now = Date.now()

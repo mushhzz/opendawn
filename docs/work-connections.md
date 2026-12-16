@@ -1,6 +1,8 @@
-# Read-only work connections
+# Work connections
 
-In **Plugins**, choose GitHub, Slack, Notion, HubSpot, Calendly or Microsoft 365. Each connection is optional. These plugins read records and provide links back to the service. They cannot post messages, send mail, edit issues, write pages or change events. The app needs internet access for these providers even when your model runs locally.
+In **Plugins**, choose GitHub, Slack, Notion, HubSpot, Calendly or Microsoft 365. Each connection is optional and starts read-only. Slack can also post a message as you when you enable **Send as me** during sign-in and approve the exact message in chat. These services require internet access even with a local model.
+
+For browser sign-in, follow the [one-time OAuth setup](work-oauth.md), choose **Continue with** the provider, review its consent screen and return to OpenDawn to select a source. The steps below cover manual access as well. Use **Public repository or token** for GitHub or **Use manual setup** for the other providers when sign-in is configured.
 
 For offline reviews, open **Plugins → Small business** and choose [QuickBooks Online](invoices.md#quickbooks-online) or [Docusign](invoices.md#docusign). A local report import needs no account grant. Only drafts you choose to save enter chat. These reports stay out of scheduled checks and connected search.
 
@@ -28,11 +30,13 @@ A normal search examines up to 100 recently updated issues and pull requests, in
 
 Try “Search my Slack messages for Jacaranda” or “Summarize my latest Slack messages.”
 
+For [Slack sign-in](work-oauth.md#slack), choose public or private channels and optionally enable **Send as me**. For read-only manual access, follow these steps.
+
 1. Use an internal Slack app with a bot token. For public channels grant `channels:read` and `channels:history`. For private channels grant `groups:read` and `groups:history`. Install or reinstall the app in the workspace after changing permissions.
 2. Invite the bot to the selected channel. Copy its **Channel ID** from channel details and enter the ID and the bot token in **Plugins → Slack**.
 3. Choose **Connect Slack**. A bot in a standard `*.slack.com` workspace must be a member of the selected channel. Direct messages and group DMs are excluded.
 
-OpenDawn calls [`auth.test`](https://docs.slack.dev/reference/methods/auth.test/) by POST, then [`conversations.info`](https://docs.slack.dev/reference/methods/conversations.info/) and [`conversations.history`](https://docs.slack.dev/reference/methods/conversations.history/) by GET under `https://slack.com/api/`. The initial check requests a single history item. Searching reads up to 100 recent channel messages over at most two pages. Slack may impose smaller pages, retention limits or rate limits. A rate-limited detail read can leave only the search preview. OpenDawn uses the channel and exact timestamp for [original links](https://docs.slack.dev/reference/methods/chat.getPermalink/). It skips hidden or deleted messages, file contents and separate thread traversal. Mentions can appear as Slack IDs.
+OpenDawn calls [`auth.test`](https://docs.slack.dev/reference/methods/auth.test/) by POST, then [`conversations.info`](https://docs.slack.dev/reference/methods/conversations.info/) and [`conversations.history`](https://docs.slack.dev/reference/methods/conversations.history/) by GET under `https://slack.com/api/`. Manual setup checks access with a single history item. Searching reads up to 100 recent channel messages over at most two pages. Slack may impose smaller pages, retention limits or rate limits. A rate-limited detail read can leave only the search preview. OpenDawn uses the channel and exact timestamp for [original links](https://docs.slack.dev/reference/methods/chat.getPermalink/). It skips hidden or deleted messages, file contents and separate thread traversal. Mentions can appear as Slack IDs.
 
 ## Notion
 
@@ -51,7 +55,7 @@ Try “Find Jacaranda in my HubSpot companies” or “Show my HubSpot deal #471
 2. Open the company or deal in HubSpot. Copy the record link from the browser, such as `https://app.hubspot.com/contacts/2048/record/0-2/456`. Regional HubSpot app links are supported. In **Plugins → HubSpot**, enter the link and service key. Connect additional records individually.
 3. OpenDawn checks that HubSpot returns the same account, record type and ID. A missing or mismatched link, an archived record or a missing name stops the read. OpenDawn drops query parameters and fragments from the link. If the record moves, disconnect it before adding its current link.
 
-OpenDawn uses only GET requests to `https://api.hubapi.com/crm/objects/2026-09`. Each read requests one of the following resources, with `archived=false` and an explicit `properties` list. The service key travels in the authorization header. OpenDawn discards unrelated fields, associations and record history.
+OpenDawn uses only GET requests to `https://api.hubapi.com/crm/objects/2026-09`. The OAuth picker lists names for the chosen record type. Once connected, each read requests one of the following resources, with `archived=false` and an explicit `properties` list. The credential travels in the authorization header. OpenDawn discards unrelated fields, associations and record history.
 
 | Record                                                                                                | Endpoint          | Fields                                              |
 | ----------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------- |
@@ -68,7 +72,7 @@ Try “Show my Calendly bookings for tomorrow” or “Prepare me for my next Ca
 2. In **Plugins → Calendly**, enter your Calendly account email and token. OpenDawn verifies the email against [`GET /users/me`](https://developer.calendly.com/api-docs/calendly-api/users/get-current-user) before checking access to scheduled events with a one-minute, one-result request. The connection keeps the user URI and rechecks both it and the email on each read. Reconnect if the email changes.
 3. Use **Browse sources** to inspect active bookings. OpenDawn shows the booking name, start, end, duration and active invitee count when available. The API can return other fields. OpenDawn discards guest identities, host email addresses in events, meeting notes, join links and cancellation or rescheduling URLs. Names may themselves contain personal information.
 
-All requests go to `https://api.calendly.com` with a bearer token. [`GET /scheduled_events`](https://developer.calendly.com/api-docs/calendly-api/scheduled-events/list-scheduled-events) uses only the signed-in user's URI, active status and a bounded UTC start window. Only events listing that user as a host are accepted. Calendly may include bookings from past organizations for the same user. The connector never requests an organization or group listing. [`GET /scheduled_events/{uuid}`](https://developer.calendly.com/api-docs/calendly-api/scheduled-events/get-scheduled-event) verifies one cited booking again.
+All booking requests go to `https://api.calendly.com` with a bearer token. [`GET /scheduled_events`](https://developer.calendly.com/api-docs/calendly-api/scheduled-events/list-scheduled-events) uses only the signed-in user's URI, active status and a bounded UTC start window. Only events listing that user as a host are accepted. Calendly may include bookings from past organizations for the same user. The connector never requests an organization or group listing. [`GET /scheduled_events/{uuid}`](https://developer.calendly.com/api-docs/calendly-api/scheduled-events/get-scheduled-event) verifies one cited booking again.
 
 A recent read defaults to the next seven days. An undated keyword search in Sources covers the next 90 days. Explicit ranges are capped at 366 days. Results include up to the first 100 bookings by start time, with an incomplete-results notice for additional pages or a shortened range. A signed OpenDawn reference opens the individual booking. Calendly’s API returns authenticated resource URLs, so the provider link opens the [host’s Meetings page](https://calendly.com/app/scheduled_events/user/me). No bookings are created, moved or cancelled.
 

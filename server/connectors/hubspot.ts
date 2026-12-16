@@ -1,7 +1,19 @@
 import type { Connector, SearchResult, SourceItem, WorkInput } from '../../shared/connectors.ts'
 import { basicItem, check, clip, readJson, record, request, singleLine, snippet, stringValue } from './common.ts'
 import type { Search } from './time.ts'
-import { collect, empty, label, timestamp, tokenFor, type WorkGrant, type WorkSecret } from './work-common.ts'
+import {
+  collect,
+  empty,
+  label,
+  pageCursor,
+  timestamp,
+  tokenFor,
+  type WorkAuthorization,
+  type WorkGrant,
+  type WorkPage,
+  type WorkSecret,
+  type WorkSelection,
+} from './work-common.ts'
 
 type HubSpot = WorkSecret<'hubspot'>
 type Target = Pick<HubSpot, 'portal' | 'object' | 'id'>
@@ -9,6 +21,7 @@ const fields = {
   '0-2': ['name', 'domain', 'industry', 'city', 'country'],
   '0-3': ['dealname', 'dealstage', 'pipeline', 'closedate'],
 } as const
+const objects = 'https://api.hubapi.com/crm/objects/2026-09/'
 
 /** Use only the identity in a CRM link. API requests never use its host, query or fragment. */
 function parseLink(value: string): (Target & { url: string }) | undefined {
@@ -32,8 +45,7 @@ function reference(target: Target) {
 async function readRecord(secret: HubSpot, signal?: AbortSignal) {
   const company = secret.object === '0-2'
   const params = new URLSearchParams({ properties: fields[secret.object].join(','), archived: 'false' })
-  const endpoint =
-    'https://api.hubapi.com/crm/objects/2026-09/' + (company ? 'companies' : 'deals') + '/' + secret.id
+  const endpoint = objects + (company ? 'companies' : 'deals') + '/' + secret.id
   const data = await readJson(
     await request(
       endpoint + '?' + params,
@@ -49,7 +61,7 @@ async function readRecord(secret: HubSpot, signal?: AbortSignal) {
   // Record IDs alone are not unique across HubSpot accounts or CRM object types.
   check(
     target && reference(target) === reference(secret) && data.id === secret.id && data.archived === false,
-    'HubSpot could not verify the account and record. Check the link and service key.',
+    'HubSpot could not verify the account and record. Check the link and access.',
     'denied',
   )
   const p = data.properties
@@ -82,10 +94,62 @@ async function readRecord(secret: HubSpot, signal?: AbortSignal) {
   }
 }
 
-export async function hubspotGrant(input: WorkInput, signal: AbortSignal): Promise<WorkGrant<'hubspot'>> {
-  const target = parseLink(singleLine(input.target, 2048, 'HubSpot company or deal link'))
+/** The OAuth picker requests only names. The selected record is rechecked against the token's account. */
+export async function hubspotChoices(
+  session: WorkAuthorization,
+  signal: AbortSignal,
+  after = '',
+): Promise<WorkPage> {
+  const company = session.oauth.access === 'company'
+  const field = company ? 'name' : 'dealname'
+  const params = new URLSearchParams({
+    limit: '100',
+    archived: 'false',
+    properties: field,
+    ...(after && { after }),
+  })
+  const endpoint = objects + (company ? 'companies' : 'deals') + '?' + params
+  const data = await readJson(
+    await request(
+      endpoint,
+      {
+        headers: { Authorization: 'Bearer ' + session.token },
+        signal,
+      },
+      'HubSpot',
+    ),
+    2 * 1024 * 1024,
+  )
+  check(
+    Array.isArray(data.results) && data.results.length <= 100,
+    'HubSpot returned an invalid record list.',
+    'provider',
+  )
+  const choices = data.results.flatMap((row) => {
+    if (!record(row) || row.archived || !record(row.properties) || !/^[1-9]\d{0,19}$/.test(stringValue(row.id)))
+      return []
+    const name = label(row.properties[field])
+    return name ? [{ id: stringValue(row.id), label: name }] : []
+  })
+  const next = record(data.paging) && record(data.paging.next) ? pageCursor(data.paging.next.after) : ''
+  return { choices, next: next ? (s) => hubspotChoices(session, s, next) : undefined }
+}
+
+export async function hubspotGrant(
+  input: WorkInput,
+  signal: AbortSignal,
+  selection?: WorkSelection,
+): Promise<WorkGrant<'hubspot'>> {
+  const target: Target | undefined = selection
+    ? {
+        portal: selection.oauth.subject,
+        object: selection.oauth.access === 'company' ? '0-2' : '0-3',
+        id: selection.choice.id,
+      }
+    : parseLink(singleLine(input.target, 2048, 'HubSpot company or deal link'))
   check(target, 'Paste a HubSpot company or deal record link from your browser.')
-  const token = tokenFor(input.token, /^pat-[a-z]{2}\d{1,2}-[A-Za-z0-9-]{16,}$/, 'HubSpot service key')
+  const token =
+    selection?.token ?? tokenFor(input.token, /^pat-[a-z]{2}\d{1,2}-[A-Za-z0-9-]{16,}$/, 'HubSpot service key')
   const { portal, object, id } = target
   const secret: HubSpot = { kind: 'hubspot', portal, object, id, token }
   const { title } = await readRecord(secret, signal)
@@ -96,10 +160,14 @@ export async function hubspotGrant(input: WorkInput, signal: AbortSignal): Promi
   }
 }
 
+export function includesHubspot(secret: HubSpot, search: Search) {
+  if (search.hubspotType && search.hubspotType !== (secret.object === '0-2' ? 'company' : 'deal')) return false
+  return !/^#\d+$/.test(search.query) || search.query === '#' + secret.id
+}
+
 export async function hubspotSearch(connector: Connector, secret: HubSpot, search: Search): Promise<SearchResult> {
   const result = empty()
-  if (search.hubspotType && search.hubspotType !== (secret.object === '0-2' ? 'company' : 'deal')) return result
-  if (/^#\d+$/.test(search.query) && search.query !== '#' + secret.id) return result
+  if (!includesHubspot(secret, search)) return result
   const item = await hubspotDetail(connector, secret, reference(secret), search.signal)
   // Show a pinned record on explicit browse even when it has not changed during the recent window.
   const direct =

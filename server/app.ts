@@ -6,6 +6,7 @@ import express, { type ErrorRequestHandler, type Response } from 'express'
 import { ZodError } from 'zod'
 import { Store, AppError } from './store.ts'
 import { Connectors, ConnectorError } from './connectors/index.ts'
+import { workServices } from '../shared/connectors.ts'
 import { LocalPreview } from './preview.ts'
 import { LocalBrowser } from './browser/index.ts'
 import { Projects } from './projects/index.ts'
@@ -91,7 +92,10 @@ export async function application(options: ServerOptions = {}) {
     const port = req.socket.localPort
     const host = req.headers.host
     const allowed = ['localhost', '127.0.0.1', '[::1]'].map((name) => name + ':' + port)
-    const oauth = req.path === '/api/connectors/google/callback' && req.method === 'GET'
+    const oauth =
+      req.method === 'GET' &&
+      (req.path === '/api/connectors/google/callback' ||
+        workServices.some((service) => req.path === '/api/connectors/work/' + service + '/callback'))
     if (
       !host ||
       !allowed.includes(host) ||

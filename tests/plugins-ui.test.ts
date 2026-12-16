@@ -4,12 +4,15 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { application, listen } from '../server/app.ts'
 import { ConnectionStore } from '../server/connectors/storage.ts'
 import type { Workspace } from '../shared/app.ts'
+import { workCallback } from '../shared/connectors.ts'
 import { github, slack, notion, hubspot, calendly, workFixture } from './work-fixture.ts'
 import { microsoftFixture } from './microsoft-fixture.ts'
+import { appFixture } from './harness.ts'
+import { authorize, clearWorkRegistrations, hidden, workOAuthFixture } from './work-oauth-fixture.ts'
 
 async function bundle() {
   const { build } = await import('vite')
@@ -65,6 +68,7 @@ test(
   // Covers both narrow and desktop layouts and all six opt-in provider setup paths.
   { skip: process.getuid?.() === 0, timeout: 120_000 },
   async (t) => {
+    clearWorkRegistrations(t)
     const frame = await bundle()
     const dir = mkdtempSync(join(tmpdir(), 'opendawn-plugins-ui-'))
     const folder = mkdtempSync(join(tmpdir(), 'opendawn-plugins-notes-'))
@@ -741,5 +745,158 @@ test(
     assert.deepEqual(toolCalls, ['initialize', 'notifications/initialized', 'tools/list'])
     assert.deepEqual(errors, [])
     assert.deepEqual(unexpected, [])
+  },
+)
+
+test(
+  'work OAuth in Plugins uses real links, scoped pickers and the existing Slack review editor',
+  { skip: process.getuid?.() === 0, timeout: 90_000 },
+  async (t) => {
+    const frame = await bundle()
+    const browser =
+      process.env.OPENDAWN_BROWSER === 'webkit'
+        ? await webkit.launch({ headless: true })
+        : await chromium.launch({ headless: true, chromiumSandbox: true })
+    t.after(() => browser.close())
+    for (const [service, title, target] of [
+      ['slack', 'Slack', 'Channel'],
+      ['github', 'GitHub', 'Repository'],
+      ['notion', 'Notion', 'Page'],
+      ['hubspot', 'HubSpot', 'Record'],
+      ['calendly', 'Calendly', 'Account'],
+    ] as const) {
+      await t.test(title, async (inner) => {
+        const local = await appFixture(inner)
+        const origin = await listen(local.server)
+        const provider = workOAuthFixture(inner, service, origin)
+        const callback = workCallback(service, Number(new URL(origin).port))
+        const context = await browser.newContext({
+          viewport: { width: 1440, height: 900 },
+          reducedMotion: 'reduce',
+        })
+        inner.after(() => context.close())
+        const errors: string[] = []
+        const page = await context.newPage()
+        if (service === 'slack') await page.clock.install()
+        page.on('pageerror', (error) => errors.push(error.message))
+        page.setDefaultTimeout(5000)
+        await context.route('**/*', async (route) => {
+          const url = new URL(route.request().url())
+          if (url.origin + url.pathname === authorize[service]) {
+            provider.url = url
+            assert.equal(url.searchParams.get('redirect_uri'), callback)
+            const redirect = new URL(callback)
+            redirect.searchParams.set('state', url.searchParams.get('state')!)
+            redirect.searchParams.set('code', provider.code)
+            return route.fulfill({
+              contentType: 'text/html',
+              body: '<a href="' + redirect.href.replaceAll('&', '&amp;') + '">Simulated provider consent</a>',
+            })
+          }
+          if (url.origin + url.pathname === callback) return route.continue()
+          if (url.origin !== origin || url.pathname.endsWith('/decide')) {
+            errors.push('Unexpected request to ' + url.origin)
+            return route.abort()
+          }
+          if (url.pathname === '/')
+            return route.fulfill({
+              contentType: 'text/html',
+              body:
+                '<!doctype html><meta charset="utf-8"><style>' +
+                frame.css +
+                '</style><div id="root"></div><script type="module" src="/ui.js"></script>',
+            })
+          if (url.pathname === '/ui.js') return route.fulfill({ contentType: 'text/javascript', body: frame.js })
+          return route.continue()
+        })
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        const link = page.getByRole('link', { name: 'Continue with ' + title })
+        const toggle = page.getByRole('switch', { name: 'Use in briefings and routines' })
+        const send = page.getByRole('switch', { name: 'Send as me' })
+        async function openConsent() {
+          const [popup] = await Promise.all([context.waitForEvent('page', { timeout: 6000 }), link.click()])
+          await popup.waitForLoadState()
+          assert.equal(await popup.locator('body').textContent(), 'Simulated provider consent')
+          assert.doesNotMatch(provider.url.href, hidden)
+          return async () => {
+            await popup.getByRole('link', { name: 'Simulated provider consent' }).click()
+            await popup.waitForURL(callback, { timeout: 6000 })
+            assert.match((await popup.locator('body').textContent())!, /Return to OpenDawn/)
+            assert.doesNotMatch(popup.url(), hidden)
+            await popup.close()
+          }
+        }
+        await page.goto(origin)
+        await button('Show plugins').click()
+        await page.locator('.dp-grid').getByText(title, { exact: true }).first().click()
+        await link.waitFor()
+        assert.equal(await page.locator('input[type=password]').count(), 0)
+        assert.equal(provider.calls.length, 0)
+        if (service === 'slack') {
+          await button('Use manual setup').click()
+          await page.getByLabel('Slack bot token').waitFor()
+          await button('Back to Slack sign-in').click()
+          assert.equal(await send.getAttribute('aria-checked'), 'false')
+          const stale = await openConsent()
+          const cancelled = page.waitForResponse((r) => r.url().endsWith('/oauth/cancel'))
+          await button('Cancel').click()
+          assert.equal((await cancelled).status(), 204)
+          await stale()
+          assert.equal(provider.calls.length, 0)
+          await send.click()
+          await page.locator('a[href*="chat%3Awrite"]').waitFor()
+          await send.click()
+          assert.ok(!(await link.getAttribute('href'))?.includes('chat%3Awrite'))
+          const expiring = await openConsent()
+          await expiring()
+          await toggle.click()
+          await page.getByRole('combobox', { name: target }).selectOption({ index: 1 })
+          await page.clock.fastForward(601_000)
+          await page.getByText('This sign-in expired. Start again.').waitFor()
+          await page.clock.setSystemTime(new Date())
+          await button('Try again').click()
+          provider.access = 'private'
+          provider.send = true
+          await button('Private channels').click()
+          await send.click()
+          await page.locator('a[href*="chat%3Awrite"]').waitFor()
+          await page.setViewportSize({ width: 390, height: 844 })
+        }
+        if (service === 'hubspot') {
+          provider.access = 'deal'
+          await button('Deals').click()
+          await page.locator('a[href*="crm.objects.deals.read"]').waitFor()
+        }
+        const approve = await openConsent()
+        await approve()
+        await toggle.waitFor()
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+        assert.ok(!local.worker.kit.list().some((item) => item.work))
+        const confirm = button('Connect ' + title)
+        if (service !== 'calendly') {
+          assert.ok(await confirm.isDisabled())
+          await page.getByRole('combobox', { name: target }).selectOption({ index: 1 })
+        } else await page.getByText('alex@example.com').waitFor()
+        const fits = await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+        assert.ok(fits)
+        await confirm.click()
+        await button('Browse sources').waitFor()
+        const saved = local.worker.kit.list().find((c) => c.kind === service)!
+        assert.equal(saved.work?.briefs, false)
+        assert.doesNotMatch((await page.locator('body').textContent())!, hidden)
+        if (service === 'slack') {
+          await button('Draft Slack message').click()
+          await page.getByLabel('Slack message', { exact: true }).fill('An unsent fixture message')
+          await button('Review in chat').click()
+          await button('Edit send_slack_message').waitFor()
+          const draft = local.store.all('approvals')[0]
+          assert.equal(draft.state, 'pending')
+          assert.match(draft.preview, /#project/)
+          assert.match(draft.preview, /An unsent fixture message/)
+          assert.deepEqual(provider.messages, [])
+        }
+        assert.deepEqual(errors, [])
+      })
+    }
   },
 )

@@ -9,6 +9,7 @@ import {
   CalendarPlus,
   ListChecks,
   MagnifyingGlass,
+  ChatCircleText,
   Plus,
   TerminalWindow,
 } from '@phosphor-icons/react'
@@ -530,6 +531,7 @@ function AppleCreation({ connector }: { connector: Connector }) {
 }
 
 const draftActions = {
+  send_slack_message: { icon: ChatCircleText, label: 'Draft Slack message' },
   send_email: { icon: EnvelopeSimple, label: 'Draft email' },
   create_event: { icon: CalendarPlus, label: 'Create event' },
   create_reminder: { icon: ListChecks, label: 'Create reminder' },
@@ -605,7 +607,7 @@ export function Connection({ connector, removed }: { connector: Connector; remov
               {connector.kind === 'google'
                 ? 'OpenDawn will remove local access to every service for this account. You can revoke the Google grant separately in your Google Account.'
                 : connector.work
-                  ? 'OpenDawn will stop reading this source and remove its local credential. Revoke any provider access separately.'
+                  ? 'OpenDawn will stop using this source and remove its local credential. Revoke any provider access separately.'
                   : connector.kind === 'folder'
                     ? 'OpenDawn will stop reading this folder. Your files stay on this computer.'
                     : connector.apple

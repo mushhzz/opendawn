@@ -18,8 +18,11 @@ import {
   label,
   timestamp,
   tokenFor,
+  type WorkAuthorization,
   type WorkGrant,
+  type WorkPage,
   type WorkSecret,
+  type WorkSelection,
 } from './work-common.ts'
 
 type GitHub = WorkSecret<'github'>
@@ -50,13 +53,111 @@ async function repository(repo: string, token?: string, signal?: AbortSignal) {
   return { id, name }
 }
 
-export async function githubGrant(input: WorkInput, signal: AbortSignal): Promise<WorkGrant<'github'>> {
+async function userRequest(token: string, path: string, signal: AbortSignal) {
+  return readJson(
+    await request('https://api.github.com/user' + path, { headers: headers(token), signal }, 'GitHub'),
+    3 * 1024 * 1024,
+  )
+}
+
+export async function githubProfile(token: string, signal: AbortSignal) {
+  const profile = await userRequest(token, '', signal)
+  const login = label(profile.login, 80)
+  check(
+    typeof profile.id === 'number' && Number.isSafeInteger(profile.id) && profile.id > 0 && login,
+    'GitHub did not identify the signed-in account.',
+    'denied',
+  )
+  return { subject: String(profile.id), account: '@' + login }
+}
+
+/** List only installations of this GitHub App and the repositories shared with it. */
+export async function githubChoices(session: WorkAuthorization, signal: AbortSignal, page = 1): Promise<WorkPage> {
+  const result = await userRequest(session.token, '/installations?per_page=100&page=' + page, signal)
+  const { installations, total_count: count } = result
+  check(
+    Array.isArray(installations) && installations.length <= 100 && typeof count === 'number',
+    'GitHub returned an invalid installation list.',
+    'provider',
+  )
+  const ids: number[] = []
+  for (const row of installations) {
+    if (!record(row) || row.suspended_at) continue
+    const permissions = row.permissions
+    check(
+      record(permissions) &&
+        permissions.issues === 'read' &&
+        permissions.pull_requests === 'read' &&
+        Object.entries(permissions).every(
+          ([key, value]) => ['issues', 'pull_requests', 'metadata'].includes(key) && value === 'read',
+        ),
+      'Use a GitHub App with only read access to Issues, Pull requests and Metadata.',
+      'denied',
+    )
+    check(
+      typeof row.id === 'number' && Number.isSafeInteger(row.id) && row.id > 0,
+      'Invalid GitHub installation.',
+      'provider',
+    )
+    ids.push(row.id)
+  }
+  const nextPage = count > page * 100 ? (s: AbortSignal) => githubChoices(session, s, page + 1) : undefined
+  async function repositories(s: AbortSignal, index: number, number: number): Promise<WorkPage> {
+    const data = await userRequest(
+      session.token,
+      '/installations/' + ids[index] + '/repositories?per_page=100&page=' + number,
+      s,
+    )
+    const { repositories: repos, total_count: total } = data
+    check(
+      Array.isArray(repos) && repos.length <= 100 && typeof total === 'number',
+      'GitHub returned an invalid repository list.',
+      'provider',
+    )
+    const choices = repos.flatMap((row) => {
+      if (
+        !record(row) ||
+        row.disabled ||
+        typeof row.full_name !== 'string' ||
+        row.full_name.match(repoPattern)?.[1] !== row.full_name ||
+        /\/\.\.?$/.test(row.full_name) ||
+        typeof row.id !== 'number' ||
+        !Number.isSafeInteger(row.id) ||
+        row.id < 1
+      )
+        return []
+      return [{ id: String(row.id), label: row.full_name }]
+    })
+    const more = total > number * 100
+    return {
+      choices,
+      next:
+        more || index + 1 < ids.length
+          ? (next) => repositories(next, more ? index : index + 1, more ? number + 1 : 1)
+          : nextPage,
+    }
+  }
+  return ids.length ? repositories(signal, 0, 1) : { choices: [], next: nextPage }
+}
+
+export async function githubGrant(
+  input: WorkInput,
+  signal: AbortSignal,
+  selection?: WorkSelection,
+): Promise<WorkGrant<'github'>> {
   const repo = singleLine(input.target, 220, 'GitHub repository').match(repoPattern)?.[1]
   check(repo && !/\/\.\.?$/.test(repo), 'Enter a repository in owner/repository format or paste its GitHub URL.')
-  const token = input.token
-    ? tokenFor(input.token, /^github_pat_[A-Za-z0-9_]{16,}$/, 'fine-grained GitHub token')
-    : undefined
+  const token =
+    selection?.token ??
+    (input.token
+      ? tokenFor(input.token, /^github_pat_[A-Za-z0-9_]{16,}$/, 'fine-grained GitHub token')
+      : undefined)
   const { id, name } = await repository(repo, token, signal)
+  check(
+    !selection || String(id) === selection.choice.id,
+    'The selected repository changed. Choose it again.',
+    'denied',
+  )
   // Reading metadata alone does not imply permission to see issues.
   const response = await request(
     origin + name + '/issues?state=all&per_page=1',

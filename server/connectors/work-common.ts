@@ -1,5 +1,5 @@
-import type { SearchResult, SourceItem, WorkService } from '../../shared/connectors.ts'
-import type { Secret } from './storage.ts'
+import type { SearchResult, SlackPosting, SourceItem, WorkChoice, WorkService } from '../../shared/connectors.ts'
+import type { Secret, WorkOAuthSecret } from './storage.ts'
 import { check, compact, clip, matches, singleLine, stringValue } from './common.ts'
 import { inRange, type Search } from './time.ts'
 
@@ -8,6 +8,31 @@ export interface WorkGrant<K extends WorkService> {
   name: string
   target: string
   secret: WorkSecret<K>
+  slackPosting?: SlackPosting
+}
+
+/** Issued and consumed only on the server, never accepted in manual connection requests. */
+export interface WorkAuthorization {
+  token: string
+  oauth: WorkOAuthSecret
+  account: string
+}
+export interface WorkPage {
+  choices: WorkChoice[]
+  next?: (signal: AbortSignal) => Promise<WorkPage>
+}
+export interface WorkSelection extends WorkAuthorization {
+  choice: WorkChoice
+}
+
+export function pageCursor(value: unknown): string {
+  if (value === null || value === undefined || value === '') return ''
+  check(
+    typeof value === 'string' && value.length <= 1024 && !/[\p{Cc}\p{Bidi_Control}]/u.test(value),
+    'The service returned an invalid page cursor.',
+    'provider',
+  )
+  return value
 }
 
 export function tokenFor(value: unknown, pattern: RegExp, label: string): string {

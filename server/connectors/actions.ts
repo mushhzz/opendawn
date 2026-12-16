@@ -129,6 +129,32 @@ export function propose(connector: Connector, input: ConnectorAction): Omit<Conn
   switch (type) {
     case 'create_reminder':
       throw new ConnectorError('Reminders require an Apple Reminders connection.', 'denied')
+    case 'send_slack_message': {
+      const posting = connector.work?.slackPosting
+      check(connector.kind === 'slack' && posting, 'Enable Slack sending and reconnect this channel.', 'denied')
+      const body = bodyText(input.body).replace(/\r\n?/g, '\n')
+      check(
+        body.length <= 4000 && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(body),
+        'Use a plain-text Slack message of up to 4,000 characters.',
+      )
+      check(
+        !/(?:^|\s)@(?:everyone|here|channel)\b|<!(?:everyone|here|channel|subteam)\b/i.test(body),
+        'Remove broadcast mentions before posting to Slack.',
+      )
+      const preview = [
+        'From: ' + posting.sender,
+        'Channel: ' + posting.channel + ' (' + connector.work!.target + ')',
+        posting.visibility + ' channel' + (posting.shared ? ' · Shared with other teams or organizations' : ''),
+        '',
+        body,
+      ].join('\n')
+      return {
+        ...base,
+        title: 'Send Slack message to ' + posting.channel,
+        preview,
+        action: { type, connectorId, body },
+      }
+    }
     case 'create_file': {
       const filename = safeFilename(input.filename)
       const content = bodyText(input.content, true)

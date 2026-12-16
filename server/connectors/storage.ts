@@ -8,6 +8,7 @@ import type {
   GmailInboxProposal,
   SourceItem,
   SourceKind,
+  WorkAccess,
 } from '../../shared/connectors.ts'
 import { check, ConnectorError } from './common.ts'
 
@@ -17,12 +18,26 @@ interface Row {
   protected: string
 }
 
-export type Secret =
+/** OAuth metadata lives in the same authenticated envelope as the work access token. */
+export interface WorkOAuthSecret {
+  clientId: string
+  subject: string
+  access?: WorkAccess
+  send?: boolean
+  refreshToken?: string
+  expires?: number
+  refreshExpires?: number
+}
+
+type WorkCredential =
   | { kind: 'github'; token?: string; repo: string; repoId: number }
-  | { kind: 'slack'; token: string; channel: string; origin: string }
+  | { kind: 'slack'; token: string; channel: string; origin: string; sharedTeams?: string }
   | { kind: 'notion'; token: string; page: string }
   | { kind: 'hubspot'; token: string; portal: string; object: '0-2' | '0-3'; id: string }
   | { kind: 'calendly'; token: string; user: string; email: string }
+
+export type Secret =
+  | (WorkCredential & { oauth?: WorkOAuthSecret })
   | {
       kind: 'microsoft'
       clientId: string

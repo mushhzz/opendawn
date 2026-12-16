@@ -4,6 +4,7 @@ import { workService, type Connector, type WorkService } from '../../shared/conn
 import { Switch } from '../ui.tsx'
 import { request, useApp } from '../workspace.tsx'
 import { catalog } from './registry.ts'
+import { WorkOAuth, WorkRegistration } from './WorkOAuth.tsx'
 
 const services = {
   github: {
@@ -34,7 +35,7 @@ const services = {
     hint: 'Open Development → Keys → Service keys in HubSpot. Create a key with only crm.objects.companies.read or crm.objects.deals.read for the record type you need. Copy the company or deal URL from your browser.',
     docs: 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/account-service-keys',
     coverage:
-      'Connect one record. See company details or deal stage, pipeline and close date. The key can read other records of this type, but OpenDawn only requests this one.',
+      'See company details or deal stage, pipeline and close date. After setup, OpenDawn reads only this record.',
   },
   calendly: {
     target: 'Calendly account email',
@@ -81,6 +82,43 @@ export function BriefSwitch({
 }
 
 export function WorkSetup({ service, select }: { service: WorkService; select: (id: string) => void }) {
+  const {
+    data: { options },
+  } = useApp()
+  const configured = options.workOAuth?.includes(service)
+  const [manual, setManual] = useState(false)
+  const [briefs, setBriefs] = useState(false)
+  if (configured && !manual) {
+    return (
+      <WorkOAuth
+        service={service}
+        select={select}
+        briefs={briefs}
+        resetBriefs={() => setBriefs(false)}
+        manual={() => {
+          setBriefs(false)
+          setManual(true)
+        }}
+      >
+        <BriefSwitch value={briefs} onChange={setBriefs} />
+      </WorkOAuth>
+    )
+  }
+  return (
+    <>
+      {configured ? (
+        <button type="button" className="btn" onClick={() => setManual(false)}>
+          Back to {catalog[service].title} sign-in
+        </button>
+      ) : (
+        <WorkRegistration service={service} />
+      )}
+      <ManualWorkSetup service={service} select={select} />
+    </>
+  )
+}
+
+function ManualWorkSetup({ service, select }: { service: WorkService; select: (id: string) => void }) {
   const { notice, refresh } = useApp()
   const details = services[service]
   const title = catalog[service].title
@@ -172,8 +210,8 @@ export function WorkSetup({ service, select }: { service: WorkService; select: (
           <BriefSwitch value={briefs} onChange={setBriefs} />
         </div>
         <p className="form-note">
-          OpenDawn stores tokens encrypted on this computer. Your selected model may receive excerpts. Choose a local
-          model to keep them on this computer.
+          OpenDawn stores tokens encrypted on this computer. Your selected model may receive excerpts. Choose a
+          local model to keep them on this computer.
         </p>
       </fieldset>
       {error && (
@@ -217,11 +255,17 @@ export function WorkAccess({ connector }: { connector: Connector }) {
   }
   return (
     <section>
-      <h3>Read-only access</h3>
+      <h3>{access.slackPosting ? 'Read and send with approval' : 'Read-only access'}</h3>
       <div className="dp-group">
         <div className="dp-row">
           <div className="dp-fill">
             <span className="selectable">{access.target}</span>
+            {access.slackPosting && (
+              <small>
+                Send as {access.slackPosting.sender}. Every post needs approval. Disconnect and sign in again to
+                change access.
+              </small>
+            )}
             {details && <small>{details.coverage}</small>}
             {connector.kind === 'microsoft' && (
               <small>

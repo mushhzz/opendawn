@@ -15,6 +15,30 @@ export function workService(kind: string): kind is WorkService {
   return workServices.some((service) => service === kind)
 }
 
+export type WorkAccess = 'public' | 'private' | 'company' | 'deal'
+export interface WorkSignIn {
+  handle: string
+  url: string
+  expiresAt: number
+}
+export interface WorkChoice {
+  id: string
+  label: string
+}
+export interface SlackPosting {
+  sender: string
+  channel: string
+  visibility: 'Public' | 'Private'
+  shared: boolean
+}
+export type WorkSignInStatus =
+  | { status: 'waiting' }
+  | { status: 'ready'; account: string; choices: WorkChoice[]; more: boolean; truncated: boolean }
+
+export function workCallback(service: WorkService, port: number) {
+  return 'http://localhost:' + port + '/api/connectors/work/' + service + '/callback'
+}
+
 export type MicrosoftAccess = { services: ('mail' | 'event')[]; briefs: boolean }
 export interface MicrosoftSignIn {
   handle: string
@@ -94,7 +118,7 @@ export interface Connector {
   transport?: 'http' | 'stdio'
   google?: GoogleAccess
   /** Public target identifier and a separate grant for automatic check-ins. */
-  work?: { target: string; briefs: boolean }
+  work?: { target: string; briefs: boolean; slackPosting?: SlackPosting }
   /** Each service requires a separate, explicit opt-in in the native app. */
   apple?: AppleService
   /** Live status only, never stored as an authorization. */
@@ -117,6 +141,8 @@ export interface ConnectorOptions {
   googleConfigured: boolean
   /** A validated Microsoft Entra public-client registration is configured by the operator. */
   microsoftConfigured?: boolean
+  /** Only service names are public. The operator's OAuth credentials stay on the server. */
+  workOAuth?: WorkService[]
   /** An operator allowlist limits which remote MCP origins users can trust. */
   mcpOrigins: string[]
   mcpRestricted?: boolean
@@ -219,6 +245,7 @@ export type ConnectorAction =
     }
   | { type: 'create_file'; connectorId: string; filename: string; content: string }
   | { type: 'send_email'; connectorId: string; to: string[]; subject: string; body: string; cc?: string[] }
+  | { type: 'send_slack_message'; connectorId: string; body: string }
   | {
       type: 'create_event'
       connectorId: string

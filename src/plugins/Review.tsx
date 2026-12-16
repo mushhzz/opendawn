@@ -20,6 +20,7 @@ import {
 import './review.css'
 
 const labels = {
+  send_slack_message: 'Draft Slack message',
   send_email: 'Draft email',
   create_file: 'Create file',
   create_event: 'Calendar event',
@@ -36,6 +37,7 @@ function DestinationPicker({ draft, change }: { draft: Destination; change: Chan
     data: { connectors },
   } = useApp()
   const labels = {
+    send_slack_message: 'Slack channel',
     send_email: 'From',
     create_file: 'Folder',
     create_event: 'Calendar',
@@ -81,12 +83,19 @@ function DestinationPicker({ draft, change }: { draft: Destination; change: Chan
           Connect{' '}
           {draft.type === 'create_file'
             ? 'a folder'
-            : draft.type === 'create_event'
-              ? 'a calendar with event creation enabled'
-              : draft.type === 'create_reminder'
-                ? 'Apple Reminders with creation enabled'
-                : 'a tool server'}{' '}
+            : draft.type === 'send_slack_message'
+              ? 'a Slack channel with sending enabled'
+              : draft.type === 'create_event'
+                ? 'a calendar with event creation enabled'
+                : draft.type === 'create_reminder'
+                  ? 'Apple Reminders with creation enabled'
+                  : 'a tool server'}{' '}
           in Plugins to continue.
+        </p>
+      ) : draft.type === 'send_slack_message' && current?.work?.slackPosting ? (
+        <p className="form-note">
+          Sending as {current.work.slackPosting.sender}. {current.work.slackPosting.visibility} channel
+          {current.work.slackPosting.shared ? ' shared with other teams or organizations.' : '.'}
         </p>
       ) : current?.appleDestination ? (
         <p className="form-note">
@@ -481,6 +490,25 @@ function Fields({ draft, change }: { draft: Draft; change: Change }) {
     data: { connectors, options },
   } = useApp()
   switch (draft.type) {
+    case 'send_slack_message':
+      return (
+        <>
+          <label className="field">
+            Slack message
+            <textarea
+              data-autofocus
+              rows={7}
+              maxLength={4000}
+              value={draft.body}
+              onChange={(e) => change({ ...draft, body: e.target.value })}
+            />
+          </label>
+          <p className="form-note">
+            Review the sender, channel and text in chat. OpenDawn posts once after approval, with formatting,
+            automatic mentions and link previews off.
+          </p>
+        </>
+      )
     case 'send_email':
       return <EmailFields draft={draft} change={change} />
     case 'create_event':

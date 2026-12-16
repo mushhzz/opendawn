@@ -6,13 +6,18 @@ import {
   collect,
   empty,
   label,
+  pageCursor,
   timestamp,
   tokenFor,
+  type WorkAuthorization,
   type WorkGrant,
+  type WorkPage,
   type WorkSecret,
+  type WorkSelection,
 } from './work-common.ts'
 
 type Notion = WorkSecret<'notion'>
+export const notionVersion = '2026-12-01'
 const pagePattern = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[a-f0-9]{32})$/i
 const plainTypes = new Set([
   'paragraph',
@@ -53,7 +58,7 @@ async function notion(secret: Notion, resource: 'page' | 'blocks', signal?: Abor
   const response = await request(
     'https://api.notion.com/v1/' + path,
     {
-      headers: { Authorization: 'Bearer ' + secret.token, 'Notion-Version': '2026-12-01' },
+      headers: { Authorization: 'Bearer ' + secret.token, 'Notion-Version': notionVersion },
       signal,
     },
     'Notion',
@@ -65,6 +70,60 @@ function text(values: unknown) {
   return Array.isArray(values) ? values.map((v) => (record(v) ? stringValue(v.plain_text) : '')).join('') : ''
 }
 
+function pageTitle(data: Record<string, unknown>) {
+  const properties = record(data.properties) ? Object.values(data.properties) : []
+  const title = properties.find((p) => record(p) && p.type === 'title')
+  if (record(title) && Array.isArray(title.title)) return label(text(title.title)) || 'Untitled page'
+}
+
+/** Notion grants access in its own picker. Pin one visible page locally, without fetching its blocks. */
+export async function notionChoices(
+  session: WorkAuthorization,
+  signal: AbortSignal,
+  cursor = '',
+): Promise<WorkPage> {
+  const data = await readJson(
+    await request(
+      'https://api.notion.com/v1/search',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + session.token,
+          'Notion-Version': notionVersion,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          filter: { property: 'object', value: 'page' },
+          page_size: 50,
+          ...(cursor && { start_cursor: cursor }),
+        }),
+        signal,
+      },
+      'Notion',
+    ),
+    5 * 1024 * 1024,
+  )
+  check(
+    data.object === 'list' && Array.isArray(data.results) && data.results.length <= 50,
+    'Notion returned an invalid list of pages.',
+    'provider',
+  )
+  const choices = data.results.flatMap((row) => {
+    if (
+      !record(row) ||
+      row.object !== 'page' ||
+      row.archived ||
+      row.in_trash ||
+      !pagePattern.test(stringValue(row.id))
+    )
+      return []
+    const title = pageTitle(row)
+    return title ? [{ id: normalize(row.id), label: title }] : []
+  })
+  const next = data.has_more ? pageCursor(data.next_cursor) : ''
+  return { choices, next: next ? (s) => notionChoices(session, s, next) : undefined }
+}
+
 async function metadata(secret: Notion, signal?: AbortSignal) {
   const data = await notion(secret, 'page', signal)
   check(
@@ -72,19 +131,19 @@ async function metadata(secret: Notion, signal?: AbortSignal) {
     'This Notion page is no longer available. Check the page ID and connection.',
     'missing',
   )
-  const properties = record(data.properties) ? Object.values(data.properties) : []
-  const title = properties.find((p) => record(p) && p.type === 'title')
-  check(
-    record(title) && Array.isArray(title.title),
-    'Notion did not return the page title. Check content permissions.',
-    'denied',
-  )
-  return { title: label(text(title.title)) || 'Untitled page', date: timestamp(data.last_edited_time, 'Notion') }
+  const title = pageTitle(data)
+  check(title, 'Notion did not return the page title. Check content permissions.', 'denied')
+  return { title, date: timestamp(data.last_edited_time, 'Notion') }
 }
 
-export async function notionGrant(input: WorkInput, signal: AbortSignal): Promise<WorkGrant<'notion'>> {
+export async function notionGrant(
+  input: WorkInput,
+  signal: AbortSignal,
+  selection?: WorkSelection,
+): Promise<WorkGrant<'notion'>> {
   const page = pageFrom(input.target)
-  const token = tokenFor(input.token, /^(?:ntn_|secret_)[A-Za-z0-9_-]{12,}$/, 'Notion integration token')
+  const token =
+    selection?.token ?? tokenFor(input.token, /^(?:ntn_|secret_)[A-Za-z0-9_-]{12,}$/, 'Notion integration token')
   const secret: Notion = { kind: 'notion', token, page }
   const { title } = await metadata(secret, signal)
   return { name: 'Notion · ' + clip(title, 95), target: page, secret }

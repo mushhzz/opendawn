@@ -16,8 +16,12 @@ import type {
   SearchResult,
   SourceItem,
   SourceKind,
+  WorkAccess,
   WorkInput,
+  WorkService,
 } from '../../shared/connectors.ts'
+import { workService } from '../../shared/connectors.ts'
+import { configuredWorkOAuth } from './work-oauth.ts'
 import { WorkConnections } from './work.ts'
 import { FOLDER_EXTENSIONS, propose } from './actions.ts'
 import { Apple } from './apple.ts'
@@ -127,6 +131,7 @@ export class Connectors {
       examplesPath: this.examplesPath,
       googleConfigured: this.#google.auth.configured(),
       microsoftConfigured: this.#microsoft.auth.configured(),
+      workOAuth: configuredWorkOAuth(),
       mcpOrigins: mcpOrigins(),
       mcpRestricted: Boolean(process.env.OPENDAWN_MCP_ORIGINS?.trim()),
       folderExtensions: [...FOLDER_EXTENSIONS, ...BINARY_EXTENSIONS],
@@ -188,6 +193,7 @@ export class Connectors {
 
   closeWork() {
     this.#workSession.abort(new ConnectorError('The workspace is closing.', 'cancelled'))
+    this.#work.auth.reset()
     this.#microsoft.auth.reset()
     for (const item of this.#store.list()) if (item.work) this.#stop(item.id)
   }
@@ -198,6 +204,23 @@ export class Connectors {
 
   connectWork(input: WorkInput, signal?: AbortSignal): Promise<Connector> {
     return this.#work.connect(input, this.#setup(signal))
+  }
+
+  beginWorkOAuth(service: WorkService, access: WorkAccess | undefined, send: boolean, port: number) {
+    this.#setup().throwIfAborted()
+    return this.#work.auth.begin(service, access, send, port)
+  }
+  finishWorkOAuth(service: WorkService, state: string, code: unknown, denied: boolean, signal?: AbortSignal) {
+    return this.#work.auth.callback(service, state, code, denied, this.#setup(signal))
+  }
+  pollWorkOAuth(handle: string, load?: 'more' | 'reload', signal?: AbortSignal) {
+    return this.#work.auth.poll(handle, load, this.#setup(signal))
+  }
+  confirmWorkOAuth(handle: string, choice: string, briefs: boolean, signal?: AbortSignal) {
+    return this.#work.confirm(handle, choice, briefs, this.#setup(signal))
+  }
+  cancelWorkOAuth(handle: string) {
+    this.#work.auth.cancel(handle)
   }
 
   beginMicrosoft(input: MicrosoftAccess, signal?: AbortSignal) {
@@ -251,6 +274,7 @@ export class Connectors {
     this.#workspace = new AbortController()
     this.#google.auth.reset()
     this.#microsoft.auth.reset()
+    this.#work.auth.reset()
     this.#apple.reset()
     for (const id of this.#lifetimes.keys()) this.#stop(id)
   }
@@ -261,6 +285,7 @@ export class Connectors {
     this.#stop(id)
     if (connector.kind === 'google') this.#google.auth.invalidate(connector.name)
     if (connector.kind === 'microsoft') this.#microsoft.auth.cancelPending()
+    if (workService(connector.kind)) this.#work.auth.disconnect(id, connector.kind)
     if (connector.apple) this.#apple.forget(connector.apple)
   }
 
@@ -421,6 +446,8 @@ export class Connectors {
       if (connector.apple) result = await this.#apple.execute(connector, proposal, active)
       else if (action.type === 'create_file') result = await this.#folders.create(connector, action)
       else if (action.type === 'call_tool') result = await this.#mcp.execute(connector, action, active)
+      else if (action.type === 'send_slack_message')
+        result = await this.#work.sendSlack(connector, action.body, active)
       else {
         check(action.type !== 'create_reminder', 'A reminder requires Apple Reminders.', 'denied')
         result = await this.#google.execute(connector, action, active)

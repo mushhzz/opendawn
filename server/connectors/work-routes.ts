@@ -24,6 +24,62 @@ function cancelOnClose(res: Response): AbortSignal {
 
 /** No credential-bearing payload may pass through chat, model tools or the action queue. */
 export function registerWorkConnections(api: Router, kit: Connectors, changed: () => void) {
+  api.post('/connectors/work/oauth/start', (req, res) => {
+    const { service, access, send } = z
+      .object({
+        service: z.enum(workServices),
+        access: z.enum(['public', 'private', 'company', 'deal']).optional(),
+        send: z.boolean().default(false),
+      })
+      .strict()
+      .parse(req.body)
+    res.json(kit.beginWorkOAuth(service, access, send, req.socket.localPort!))
+  })
+  for (const service of workServices) {
+    const path = '/connectors/work/' + service + '/callback'
+    api.get(path, async (req, res) => {
+      // Scrub the code from the browser location. Never reflect provider data or load the workspace here.
+      if (!Object.keys(req.query).length) {
+        res.type('text').send('Return to OpenDawn to finish connecting. You can close this tab.')
+        return
+      }
+      try {
+        const state = z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{43}$/)
+          .parse(req.query.state)
+        await kit.finishWorkOAuth(
+          service,
+          state,
+          req.query.code,
+          req.query.error !== undefined,
+          cancelOnClose(res),
+        )
+      } catch {
+        // Only the initiating window can see the result with its separate local handle.
+      }
+      res.redirect(303, '/api' + path)
+    })
+  }
+  api.post('/connectors/work/oauth/poll', async (req, res) => {
+    const { handle, load } = attempt.extend({ load: z.enum(['more', 'reload']).optional() }).parse(req.body)
+    res.json(await kit.pollWorkOAuth(handle, load, cancelOnClose(res)))
+  })
+  api.post('/connectors/work/oauth/cancel', (req, res) => {
+    kit.cancelWorkOAuth(attempt.parse(req.body).handle)
+    res.status(204).end()
+  })
+  api.post('/connectors/work/oauth/confirm', async (req, res) => {
+    const { handle, choice, briefs } = attempt
+      .extend({
+        choice: z.string().min(1).max(254),
+        briefs: z.boolean().default(false),
+      })
+      .parse(req.body)
+    const result = await kit.confirmWorkOAuth(handle, choice, briefs, cancelOnClose(res))
+    changed()
+    res.json(result)
+  })
   api.post('/connectors/microsoft/start', async (req, res) => {
     const input = z
       .object({
