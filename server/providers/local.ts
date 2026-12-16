@@ -28,7 +28,12 @@ function endpoint(provider: LocalId) {
   return url.href.replace(/\/+$/, '')
 }
 
-async function request(provider: LocalId, path: string, signal: AbortSignal, body?: unknown) {
+async function request(
+  provider: LocalId,
+  path: string,
+  signal: AbortSignal,
+  body?: unknown,
+): Promise<ReadableStream<Uint8Array>> {
   const url = endpoint(provider) + path
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (provider === 'openai' && process.env.OPENDAWN_OPENAI_API_KEY) {
@@ -47,7 +52,25 @@ async function request(provider: LocalId, path: string, signal: AbortSignal, bod
     throw new ModelError(offline[provider])
   }
   if (!response.ok || !response.body) {
-    await response.body?.cancel()
+    // Some local Ollama backends reject format before generation. Only retry
+    // that specific refusal on the same loopback server. streamModel still
+    // requires valid JSON and the caller still validates its schema.
+    if (
+      provider === 'ollama' &&
+      path === '/api/chat' &&
+      response.status === 501 &&
+      response.body &&
+      object(body).format
+    ) {
+      for await (const line of lines(response.body)) {
+        if (packet(line).error === 'structured output is unavailable') {
+          signal.throwIfAborted()
+          const { format, ...plain } = object(body)
+          return request(provider, path, signal, plain)
+        }
+        break
+      }
+    } else await response.body?.cancel()
     if ([401, 403].includes(response.status))
       throw new ModelError('The local model server denied access. Check its authentication settings.')
     if (response.status === 404)

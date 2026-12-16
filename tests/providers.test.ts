@@ -228,6 +228,27 @@ test('Ollama accepts an explicit response schema and optional hidden reasoning',
   assert.equal(JSON.parse(calls[5].body).format, undefined)
 })
 
+test('Ollama falls back once on unavailable structured output and still validates the response', async (t) => {
+  let answer = '{"actions":[]}'
+  let error = 'structured output is unavailable'
+  const calls = await server(t, (res, call) => {
+    if (call.path === '/api/tags') res.end(JSON.stringify({ models: [{ name: 'chat:4b' }] }))
+    else if (call.path === '/api/show') res.end(JSON.stringify({ capabilities: ['vision'] }))
+    else if (JSON.parse(call.body).format) res.writeHead(501).end(JSON.stringify({ error }))
+    else res.end(JSON.stringify({ message: { content: answer }, done: true }))
+  })
+  const data = { ...base, responseFormat: 'json' as const, jsonSchema: { type: 'object' } }
+  assert.deepEqual(await collect(data), [answer])
+  const posts = calls.filter((c) => c.path === '/api/chat').map((c) => JSON.parse(c.body))
+  assert.equal(posts.length, 2)
+  assert.deepEqual({ ...posts[1], format: data.jsonSchema }, posts[0])
+  answer = 'success without json'
+  await assert.rejects(collect(data), /valid JSON/)
+  error = 'different refusal'
+  await assert.rejects(collect(data), /501/)
+  assert.equal(calls.filter((c) => c.path === '/api/chat').length, 5)
+})
+
 test('OpenAI-compatible SSE handles split UTF-8, keepalives, image URLs and reasoning deltas', async (t) => {
   const calls = await server(t, (res) => {
     res.setHeader('content-type', 'text/event-stream')
