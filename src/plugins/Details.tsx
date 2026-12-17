@@ -27,7 +27,7 @@ import {
   type Plugin,
 } from './registry.ts'
 import { PluginMark } from './Marks.tsx'
-import { workService } from '../../shared/connectors.ts'
+import { applePrivacyPath, workService } from '../../shared/connectors.ts'
 import { WorkAccess, WorkSetup } from './Work.tsx'
 import { McpSetup } from './Mcp.tsx'
 import { MicrosoftSetup } from './Microsoft.tsx'
@@ -178,8 +178,8 @@ function GoogleSetup({
           <ol>
             <li>Enable the APIs you need in Google Cloud. Create an OAuth client for a desktop app.</li>
             <li>
-              Add <code>OPENDAWN_GOOGLE_CLIENT_ID</code> and <code>OPENDAWN_GOOGLE_CLIENT_SECRET</code> to the server’s{' '}
-              <code>.env</code> file.
+              Add <code>OPENDAWN_GOOGLE_CLIENT_ID</code> and <code>OPENDAWN_GOOGLE_CLIENT_SECRET</code> to the
+              server’s <code>.env</code> file.
             </li>
             <li>Restart OpenDawn, choose your services and sign in.</li>
           </ol>
@@ -247,8 +247,8 @@ function GoogleSetup({
       {access.modifyInbox && (
         <p className="form-note">
           Google’s permission to change the Inbox label also allows composing, sending and moving mail to Trash.
-          OpenDawn uses this switch only to archive or restore one message you review in Inbox. Sending requires the
-          separate email switch and your approval.
+          OpenDawn uses this switch only to archive or restore one message you review in Inbox. Sending requires
+          the separate email switch and your approval.
         </p>
       )}
       <p className="form-note">
@@ -289,10 +289,7 @@ function AppleSetup({
   const name = service === 'calendar' ? 'Calendar' : 'Reminders'
   const offline =
     'Reload the Mac app with Command-R. If it still can’t attach, quit OpenDawn, stop the standalone server and reopen the app from this project.'
-  const denied =
-    'Allow OpenDawn in System Settings → Privacy & Security → ' +
-    (service === 'calendar' ? 'Calendars' : 'Reminders') +
-    ', then try again.'
+  const denied = 'Allow OpenDawn in ' + applePrivacyPath(service) + ', then try again.'
   if (!bridge)
     return (
       <p className="dp-instructions">

@@ -1,6 +1,6 @@
 import type { Message } from '../shared/app.ts'
 import { z } from 'zod'
-import type { Connector, SourceKind } from '../shared/connectors.ts'
+import { applePrivacyPath, type Connector, type SourceKind } from '../shared/connectors.ts'
 import type { ModelRequest } from '../shared/providers.ts'
 import { isRemote } from '../shared/goals.ts'
 import type { Connectors } from './connectors/index.ts'
@@ -261,11 +261,13 @@ export async function connectionTurn(
   const c = connections[0]
   if (c.apple && (!c.appleStatus || c.appleStatus === 'offline'))
     return answer(title + ' is configured, but the Mac app is offline. Reopen OpenDawn on your Mac and try again.')
-  if (c.appleStatus === 'denied')
+  if (c.apple && c.appleStatus === 'denied')
     return answer(
-      'OpenDawn doesn’t currently have permission to read ' +
-        title +
-        '. Reconnect on this Mac, then check System Settings → Privacy & Security if access is still denied.',
+      title +
+        ' is saved, but OpenDawn needs Full Access to read it. Choose Reconnect in the Mac app. ' +
+        'If no prompt appears or access is still denied, enable OpenDawn in ' +
+        applePrivacyPath(c.apple) +
+        ' and reconnect. Creation stays off.',
     )
   const noun = c.apple === 'reminders' ? 'reminder' : 'event'
   const access = c.apple

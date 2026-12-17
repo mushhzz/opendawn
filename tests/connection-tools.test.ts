@@ -112,7 +112,12 @@ test('Apple access is verified without a model response and no write access is i
   assert.match(enabled.text, /for your approval/)
   assert.doesNotMatch(enabled.text, /Private list|read-only/)
   set({ ...apple, appleStatus: 'denied' })
-  assert.match((await send('Test Apple Reminders')).text, /denied/)
+  assert.match(
+    (await send('Test Apple Reminders')).text,
+    /Full Access.*Reconnect.*denied.*Privacy & Security → Reminders/,
+  )
+  set({ ...apple, apple: 'calendar', appleStatus: 'denied', sources: ['event'] })
+  assert.match((await send('Test Apple Calendar')).text, /Full Access.*Reconnect.*Privacy & Security → Calendars/)
   set({ ...apple, appleStatus: 'offline' })
   assert.match((await send('Test Apple Reminders')).text, /offline/)
   set(apple)

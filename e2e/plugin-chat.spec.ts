@@ -6,6 +6,7 @@ for (const width of [1280, 375])
     const { worker, store } = opendawn.instance
     const requests: unknown[] = []
     let apple: Connector | undefined
+    let denied = false
     let reads = 0
     worker.kit.list = () => (apple ? [apple] : [])
     worker.kit.recent = async (options) => {
@@ -19,6 +20,7 @@ for (const width of [1280, 375])
     await page.exposeFunction('fakeApple', (req: { action: string; service: string; connectorId?: string }) => {
       requests.push(req)
       if (req.action === 'connect') {
+        if (denied) return { status: 'denied' }
         apple = {
           kind: 'apple',
           apple: 'reminders',
@@ -65,6 +67,23 @@ for (const width of [1280, 375])
     expect(reads).toBe(2)
     expect(requests[1]).toEqual({ action: 'allowCreation', service: 'reminders', connectorId: 'reminders-test' })
     expect(requests).toHaveLength(2)
+    // A saved plugin can lose permission after a native build or a Settings change.
+    apple = { ...apple!, appleStatus: 'denied', actions: [], appleDestination: undefined }
+    denied = true
+    await sendMessage(page, 'Test my Apple Reminders connection')
+    await expect(page.locator('.chat')).toContainText('Privacy & Security → Reminders')
+    const reconnect = button(page, 'Reconnect Apple Reminders').last()
+    await expect(reconnect).toBeVisible()
+    await expect(button(page, 'Allow reminder creation')).toHaveCount(0)
+    expect(requests).toHaveLength(2)
+    await reconnect.click()
+    await expect(page.getByText('Allow OpenDawn in System Settings', { exact: false })).toBeVisible()
+    denied = false
+    await reconnect.click()
+    await expect(button(page, 'Test connection').last()).toBeVisible()
+    await expect(button(page, 'Allow reminder creation').last()).toBeVisible()
+    expect(reads).toBe(2)
+    expect(requests.slice(2)).toEqual(Array(2).fill({ action: 'connect', service: 'reminders' }))
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(store.all('approvals')).toHaveLength(0)
     expect(store.all('routines')).toEqual(before)

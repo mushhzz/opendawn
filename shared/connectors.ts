@@ -50,6 +50,10 @@ export interface MicrosoftSignIn {
 export type MicrosoftStatus = { status: 'waiting'; wait: number } | { status: 'ready'; account: string }
 
 export type AppleService = 'calendar' | 'reminders'
+export function applePrivacyPath(service: AppleService) {
+  return 'System Settings → Privacy & Security → ' + (service === 'calendar' ? 'Calendars' : 'Reminders')
+}
+
 /** Only returned by an eligible source detail in a live, confirmed Mac session. */
 export interface AppleChangeOptions {
   revision: string

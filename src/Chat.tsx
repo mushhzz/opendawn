@@ -83,6 +83,7 @@ import { VoicePlayback } from './VoicePlayback.tsx'
 import { AccountMenu } from './Navigation.tsx'
 import { downloadDraft } from './plugins/mailDraft.ts'
 import { nativeApple } from './plugins/apple.ts'
+import { applePrivacyPath } from '../shared/connectors.ts'
 import { BrowserCard, Sources as SearchSources } from './browser/BrowserCard.tsx'
 
 const Handoff = lazy(() => import('./projects/Handoff.tsx').then((m) => ({ default: m.ProjectHandoff })))
@@ -684,7 +685,8 @@ function AppleAccess({ service }: { service: 'calendar' | 'reminders' }) {
             ? 'Creation enabled for this Mac session. Each item still needs approval.'
             : name + ' connected.',
         )
-      else if (result.status === 'denied') notice('Check OpenDawn access in System Settings → Privacy & Security.')
+      else if (result.status === 'denied')
+        notice('Allow OpenDawn in ' + applePrivacyPath(service) + ' and reconnect.')
       else if (result.status === 'unavailable')
         notice('Choose a writable default calendar or reminder list first.')
       else if (result.status !== 'cancelled') notice('Reload the Mac app to connect ' + name + '.')
@@ -698,7 +700,7 @@ function AppleAccess({ service }: { service: 'calendar' | 'reminders' }) {
     <div className="quick-replies">
       {bridge && (!connected || !apple.appleDestination) && (
         <button type="button" disabled={pending} onClick={grant}>
-          {connected ? 'Allow ' + noun + ' creation' : 'Connect ' + name}
+          {connected ? 'Allow ' + noun + ' creation' : (apple ? 'Reconnect ' : 'Connect ') + name}
         </button>
       )}
       {connected && (
