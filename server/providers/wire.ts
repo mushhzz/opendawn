@@ -6,6 +6,13 @@ export class ModelError extends Error {
 /** The backend completed a response, but it was not a JSON object. */
 export class InvalidModelJson extends ModelError {}
 
+/** A model tried to use a function outside the one-call contract. No call was published. */
+export class InvalidToolCall extends ModelError {
+  constructor() {
+    super('Unexpected tool call. Nothing was changed.')
+  }
+}
+
 /** The provider stopped at the token budget. Partial tool arguments are unusable. */
 export class ModelOutputLimit extends ModelError {}
 

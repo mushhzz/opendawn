@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto'
 import { DEFAULT_MODEL, type ModelInfo, type ModelRequest, type ProviderStatus } from '../../shared/providers.ts'
-import { events, lines, ModelError, ModelOutputLimit, object, packet, parseImage, validName } from './wire.ts'
+import {
+  events,
+  InvalidToolCall,
+  lines,
+  ModelError,
+  ModelOutputLimit,
+  object,
+  packet,
+  parseImage,
+  validName,
+} from './wire.ts'
 
 type LocalId = 'ollama' | 'openai'
 type Pin = ModelRequest['localEndpoint']
@@ -371,11 +381,19 @@ async function* ollama(requestData: ModelRequest, model: string, signal: AbortSi
     const chunk = packet(line)
     if (chunk.error) throw new ModelError('Ollama stopped generation. Check the model and available memory.')
     const { content: text, tool_calls: calls } = object(chunk.message)
+    if (calls != null && !Array.isArray(calls)) throw new InvalidToolCall()
     if (Array.isArray(calls) && calls.length) {
       const fn = object(object(calls[0]).function)
       selected = tools?.find((t) => t.definition.name === fn.name)
-      if (!selected || calls.length !== 1 || call !== undefined || !fn.arguments)
-        throw new ModelError('Unexpected tool call. Nothing was changed.')
+      if (
+        !selected ||
+        calls.length !== 1 ||
+        call !== undefined ||
+        !fn.arguments ||
+        typeof fn.arguments !== 'object' ||
+        Array.isArray(fn.arguments)
+      )
+        throw new InvalidToolCall()
       call = fn.arguments
     }
     if (typeof text === 'string' && text) yield text
@@ -393,6 +411,7 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
   const tools = requestData.tools
   let name = '',
     args = ''
+  let pending = false
   const body = {
     ...(requestData.thinking === false &&
       /(?:^|[/:._-])qwen/i.test(model) && { chat_template_kwargs: { enable_thinking: false } }),
@@ -424,26 +443,42 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
   }
   const stream = await request('openai', '/chat/completions', signal, body, requestData.localEndpoint)
   for await (const payload of events(stream)) {
-    if (payload.trim() === '[DONE]') return
+    if (payload.trim() === '[DONE]') {
+      if (pending) throw new InvalidToolCall()
+      return
+    }
     const chunk = packet(payload)
     if (chunk.error) throw new ModelError('The local server stopped generation. Check the selected model.')
     const choice = object(Array.isArray(chunk.choices) ? chunk.choices[0] : undefined)
     const delta = object(choice.delta)
     if (typeof delta.content === 'string' && delta.content) yield delta.content
+    if (delta.tool_calls != null && !Array.isArray(delta.tool_calls)) throw new InvalidToolCall()
     if (Array.isArray(delta.tool_calls)) {
+      if (delta.tool_calls.length > 1) throw new InvalidToolCall()
       for (const part of delta.tool_calls) {
         const call = object(part)
         const fn = object(call.function)
-        if (!tools || call.index !== 0 || name.length + args.length > 4096)
-          throw new ModelError('Unexpected tool call. Nothing was changed.')
+        if (
+          !tools ||
+          call.index !== 0 ||
+          (fn.name != null && typeof fn.name !== 'string') ||
+          (fn.arguments != null && typeof fn.arguments !== 'string')
+        )
+          throw new InvalidToolCall()
+        pending = true
         if (typeof fn.name === 'string') name += fn.name
         if (typeof fn.arguments === 'string') args += fn.arguments
+        if (name.length > 128 || args.length > 4096) throw new InvalidToolCall()
       }
     }
-    if (choice.finish_reason === 'tool_calls' || (choice.finish_reason === 'stop' && name)) {
+    if (choice.finish_reason === 'tool_calls' || (choice.finish_reason === 'stop' && pending)) {
       const tool = tools?.find((t) => t.definition.name === name)
-      if (!tool || args.length > 4096) throw new ModelError('Unexpected tool call. Nothing was changed.')
-      tool.call = packet(args)
+      if (!tool) throw new InvalidToolCall()
+      try {
+        tool.call = packet(args)
+      } catch {
+        throw new InvalidToolCall()
+      }
       return
     }
     if (choice.finish_reason === 'stop') return

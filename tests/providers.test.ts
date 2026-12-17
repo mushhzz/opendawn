@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test'
 import type { ModelRequest } from '../shared/providers.ts'
 import { discoverProviders, streamModel } from '../server/providers/index.ts'
 import { localStatus } from '../server/providers/local.ts'
+import { InvalidToolCall } from '../server/providers/wire.ts'
 
 const base: ModelRequest = {
   config: { provider: 'ollama', model: 'chat:4b' },
@@ -515,6 +516,45 @@ test('local tools capture only a complete single function call, including split 
   }
   index = 1
   await assert.rejects(collect({ ...compatible, tools: [{ definition }] }), /Unexpected tool call/)
+})
+
+test('malformed and parallel tool packets are identifiable and never publish even the first change', async (t) => {
+  const definition = { name: 'save_tasks', description: 'Save', parameters: { type: 'object' } }
+  const valid = { index: 0, function: { name: definition.name, arguments: '{"ids":["1"]}' } }
+  let reply = ''
+  await server(t, (res, call) => {
+    if (call.path === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'chat:4b' }] }))
+    if (call.path === '/api/show')
+      return res.end(JSON.stringify({ capabilities: ['tools', 'vision', 'completion'] }))
+    res.end(reply)
+  })
+  const attempt = async (config: ModelRequest) => {
+    const tool: NonNullable<ModelRequest['tools']>[number] = { definition }
+    await assert.rejects(
+      collect({ ...config, tools: [tool] }),
+      (e) => e instanceof InvalidToolCall && !e.message.includes('private'),
+    )
+    assert.equal(tool.call, undefined)
+  }
+  for (const tool_calls of [
+    [valid, valid],
+    [valid, { ...valid, index: 1 }],
+    [{ index: 0, function: { name: 'private', arguments: '{}' } }],
+    [{ index: 0, function: { name: definition.name, arguments: '{private' } }],
+    [{ index: 0, function: { name: definition.name, arguments: '[]' } }],
+    [{ index: 0, function: { name: definition.name, arguments: { ids: ['1'] } } }],
+    [{ index: 0, function: { name: definition.name, arguments: ' '.repeat(5000) } }],
+  ]) {
+    reply =
+      'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\n'
+    await attempt(compatible)
+  }
+  reply = 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [valid] } }] }) + '\n\ndata: [DONE]\n\n'
+  await attempt(compatible)
+  for (const tool_calls of [[valid], [valid, valid], [{ function: { name: definition.name, arguments: [] } }]]) {
+    reply = JSON.stringify({ message: { tool_calls }, done: true }) + '\n'
+    await attempt(base)
+  }
 })
 
 test('local Qwen receives the actual output contract and the task thinking preference', async (t) => {
