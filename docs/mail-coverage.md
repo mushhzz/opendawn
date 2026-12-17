@@ -5,12 +5,18 @@ Local [briefs, check-ins and Inbox watches](routines.md) read recent mail in bat
 ## What a check can read
 
 - The default window is the last 14 days. Mail can age out before a long backlog finishes. Checks require the workspace to be running and follow the existing schedule.
-- Each pass visits up to four mailboxes. Larger sets rotate across runs. Inbox-only watches and checks with sent mail enabled each have their own rotation.
-- Mail uses at most 20 of the 24 records available to local triage. The reader shares 16 places among selected accounts and reserves up to four extra places for new arrivals during catch-up. An empty local inbox can give all its places to Gmail. When only some sources have a backlog, they can use capacity left by the others. Up to two of the original 16 can refresh the evidence for a pending suggestion.
+- Each check visits up to four mailboxes. Larger sets rotate across runs. Inbox-only watches and checks with sent mail enabled each have their own rotation.
+- Each batch uses at most 20 of the 24 records available to local triage for mail. The reader shares 16 places among selected accounts and reserves up to four extra places for new arrivals during catch-up. An empty local inbox can give all its places to Gmail. When only some sources have a backlog, they can use capacity left by the others. Up to two of the original 16 can refresh the evidence for a pending suggestion.
 - Gmail uses Inbox metadata and snippets. Only a local brief or check-in with the sent-mail preference enabled can also include Sent. An Inbox watch does not use that preference. Gmail drafts, spam and trash are excluded. Outlook requires background access and stays in the Inbox.
 - A scheduled brief or check-in with automatic preparation enabled can recheck the original incoming message for a suggestion found on a previous page. It verifies the signed source, access and revision. Gmail labels and date are checked before requesting the snippet. A watch cannot initiate this preparation. Sending still requires separate approval.
 - Daily briefs can link up to three earlier mail suggestions from this chat when the current page misses some or all of their sources. These appear separately, with the saved title and deadline. They remain subject to the 14-day window, connection permissions, Inbox Done, quiet topics and the sent-mail preference. These links do not trigger a mailbox read, a draft or another check-in alert. Type “Show my suggested tasks” to see the full list in this chat.
 - Local folders order files by filesystem change time so newly imported mail can be found even if its Date header is older. The mail date still determines window eligibility. The connector parses selected email files locally and returns only summaries. [Folder scan limits](connectors.md#review-privacy-and-limits) still apply. Oversized files can keep the result incomplete.
+
+## Catching up while idle
+
+A scheduled local check can read up to three additional batches of 16 older messages in the same run. The extra batches follow only the unfinished pages from the original accounts. They cannot poll for new arrivals, add a source or request a full email. A four-batch run can cover up to 64 older records plus four new arrivals. There is still one chat update and the same limit on preparation for the entire run.
+
+Extra work stops after one minute from the start of reading, during quiet hours, outside the schedule window, after recent chat activity or when another request is waiting. A new foreground job interrupts the extra read or inference. Only fully assessed pages are kept. A manual check uses one batch. A warning in schedule history indicates unfinished coverage and can show how many summaries reached assessment.
 
 ## How progress is recorded
 

@@ -6,7 +6,7 @@ import { mainId } from '../shared/app.ts'
 import type { SourceItem } from '../shared/connectors.ts'
 import { Connectors } from '../server/connectors/index.ts'
 import { DAY } from '../server/connectors/time.ts'
-import { createRoutine } from '../server/intent.ts'
+import { createRoutine, enqueue } from '../server/intent.ts'
 import { mailCoverage, type MailCoverage } from '../server/proactive/coverage.ts'
 import { candidates, reconcile } from '../server/proactive/state.ts'
 import { Store, type Job } from '../server/store.ts'
@@ -381,4 +381,102 @@ test('a read-only watch followed by a different page prepares the original local
   await run('checkin')
   assert.equal(s.all('approvals').length, 1)
   assert.deepEqual(refreshes, [task.sourceId])
+})
+
+async function scheduledInbox(t: Parameters<typeof workspace>[0], total: number) {
+  const batches: string[][] = []
+  const hooks: { onBatch?: (n: number) => string | undefined } = {}
+  const { store: s, worker: w } = await appFixture(t, async function* (request) {
+    if (!request.system.includes('Triage recent records')) {
+      yield 'A foreground reply.'
+      return
+    }
+    const { records } = JSON.parse(request.messages[0].content)
+    batches.push(records.map((r: SourceItem) => r.title))
+    yield hooks.onBatch?.(batches.length) ?? '{"actions":[]}'
+  })
+  s.meta('preferences', {
+    ...s.settings,
+    prepare: false,
+    background: true,
+    quietStart: '00:00',
+    quietEnd: '00:00',
+  })
+  s.patch('routines', 'brief', { enabled: false, next: null })
+  s.meta('firstConnectedCheck', 'checked')
+  for (let n = 1; n <= total; n++) addMail(w.kit.inboxPath, n, Date.now() - n * 60_000)
+  const run = async () => {
+    s.patch('routines', 'checkin', { next: Date.now() - 1 })
+    w.tick()
+    await idle(s)
+    const message = s.all('messages').findLast((m) => m.routine === 'checkin')!
+    assert.equal(message?.status, 'done', message?.error)
+    return message
+  }
+  return { s, w, run, batches, hooks }
+}
+
+test('one idle scheduled check covers up to four pages and publishes once with no repeated model work', async (t) => {
+  const { s, run, batches } = await scheduledInbox(t, 93)
+  const first = await run()
+  assert.equal(first.internal, true)
+  assert.match(first.sourceWarning!, /mail is still unchecked/)
+  assert.equal(s.all('messages').filter((m) => m.routine === 'checkin').length, 1)
+  assert.deepEqual(
+    batches.map((b) => b.length),
+    [16, 16, 16, 16],
+  )
+  const second = await run()
+  assert.equal(second.sourceWarning, undefined)
+  assert.equal(batches.length, 6)
+  assert.equal(new Set(batches.flat()).size, 93)
+  assert.equal(Object.keys(s.getMeta('observations', {})).length, 93)
+  const quiet = await run()
+  assert.equal(quiet.sourceWarning, undefined)
+  assert.equal(batches.length, 6)
+  assert.equal(s.all('approvals').length, 0)
+})
+
+test('failed later assessment keeps earlier pages, retries precisely and never clears a partial warning prematurely', async (t) => {
+  const { s, run, batches, hooks } = await scheduledInbox(t, 58)
+  hooks.onBatch = (n) => (n === 3 ? 'not usable' : undefined)
+  assert.match((await run()).sourceWarning!, /mail is still unchecked/)
+  assert.equal(Object.keys(s.getMeta('observations', {})).length, 32)
+  assert.equal((await run()).sourceWarning, undefined)
+  assert.equal(new Set(batches.flat()).size, 58)
+  assert.ok(batches[2].every((title) => batches[3].includes(title)))
+  assert.equal(Object.keys(s.getMeta('observations', {})).length, 58)
+})
+
+test('a foreground request preempts catch-up while allowing the first page to publish', async (t) => {
+  const { s, w, run, batches, hooks } = await scheduledInbox(t, 54)
+  hooks.onBatch = (n) => {
+    if (n === 2) {
+      enqueue(s, { channel: mainId, text: 'Can you tell me a joke?' })
+      w.kick()
+    }
+    return undefined
+  }
+  assert.match((await run()).sourceWarning!, /mail is still unchecked/)
+  assert.equal(batches.length, 2)
+  assert.equal(Object.keys(s.getMeta('observations', {})).length, 16)
+  assert.equal(s.all('messages').at(-1)?.text, 'A foreground reply.')
+  s.meta('lastInteraction', Date.now() - 6 * 60_000)
+  assert.equal((await run()).sourceWarning, undefined)
+  assert.equal(Object.keys(s.getMeta('observations', {})).length, 54)
+})
+
+test('the scheduled inbox path can advance through an empty page without checking new sources', async (t) => {
+  const { s, w, run, batches } = await scheduledInbox(t, 48)
+  const recent = w.kit.recent.bind(w.kit)
+  let pages = 0
+  w.kit.recent = async (opts) => {
+    const result = await recent(opts)
+    if (opts?.mailPage && !pages++) return { ...result, items: [] }
+    return result
+  }
+  assert.equal((await run()).sourceWarning, undefined)
+  assert.equal(pages, 3)
+  assert.equal(batches.length, 2)
+  assert.equal(Object.keys(s.getMeta('observations', {})).length, 32)
 })

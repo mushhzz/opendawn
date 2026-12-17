@@ -4,6 +4,7 @@ import { taskListTurn } from './task-list.ts'
 import { taskReferenceTurn } from './task-reference.ts'
 import { currentTaskRequest, taskIntent, taskSelection } from './task-selection.ts'
 import { connectionTurn } from './connection-tools.ts'
+import { activeChannel } from './memory/scope.ts'
 import { workMemoryTurn, workAttention, workBriefPolicy } from './memory/work.ts'
 import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
@@ -49,7 +50,7 @@ import { generatedTitle, version, writeArtifact } from './files.ts'
 import { prepare, planAction, actionPrompt } from './reviews.ts'
 import { agenda, structuredFormat, generateStructured, structuredGuide } from './structured.ts'
 import { routineDue, recordCheck, pendingFollowUps, markFollowUps } from './attention.ts'
-import { intervalOpen, nextDue, zoned } from './time.ts'
+import { intervalOpen, nextDue, quietUntil, zoned } from './time.ts'
 
 import { formats } from './output-formats.ts'
 
@@ -79,6 +80,9 @@ const fileWithSources = (j: Job, result: SearchResult) =>
 const digest = (source: SourceItem) =>
   createHash('sha256').update([source.title, source.date, source.snippet].join('|')).digest('hex')
 
+const partialMail = 'Some mail is still unchecked. I’ll continue at the next check.'
+const sourceError = 'Some connected sources could not be read. This result may be incomplete.'
+const partialSources = 'Only a selection of matching results was used.'
 const scheduledWork = (j: Job) =>
   j.routine || j.scheduledBy || j.scheduled || j.mode === 'checkin' || j.mode === 'brief'
 const usesBrowser = (j: Job) => j.mode === 'browser' || (j.mode === 'readBrowser' && !j.research)
@@ -94,6 +98,7 @@ export class Worker {
   active = new Map<string, AbortController>()
   private lastExpiry = 0
   private stopped = false
+  private catchingUp?: AbortController
   private interval?: ReturnType<typeof setInterval>
   private processing = new Set<Promise<void>>()
   // A stopped job can still own a model request until its async work settles.
@@ -246,6 +251,8 @@ export class Worker {
   kick() {
     if (this.stopped) return
     const jobs = this.store.liveJobs()
+    // Give foreground work the model as soon as the current page permits.
+    if (this.catchingUp && jobs.some((job) => !scheduledWork(job))) this.catchingUp.abort()
     const channels = new Set([...this.running].map((j) => j.compose.channel))
     const localLimit = this.store.settings.parallelLocal ? 2 : 1
     for (const job of jobs) {
@@ -624,11 +631,7 @@ export class Worker {
         return
       }
       if (sources.errors.length || sources.truncated) {
-        const message = sources.errors.length
-          ? 'Some connected sources could not be read. This result may be incomplete.'
-          : mail?.truncated
-            ? 'Some mail is still unchecked. I’ll continue at the next check.'
-            : 'Only a selection of matching results was used.'
+        const message = sources.errors.length ? sourceError : mail?.truncated ? partialMail : partialSources
         s.patch('messages', j.output, { sourceWarning: message })
       }
       if (sources.meeting === 'choose' || sources.meeting === 'none') {
@@ -662,8 +665,8 @@ export class Worker {
           ),
         }
       observeWatches(s, sources.items)
-      if (mail && sources.items.length) {
-        await this.localUpdate(j, sources, checks, readStartedAt, signal, mail)
+      if (mail && (sources.items.length || (mail.more && this.mayContinueMail(j)))) {
+        await this.localUpdate(j, sources, checks, readStartedAt, signal, mail, !!rest?.truncated)
         return
       }
       if (mail && sameModel(s.settings.model, j.model)) s.atomic(() => this.commitMail(j, mail, []))
@@ -1127,12 +1130,40 @@ export class Worker {
       })
     }
   }
-  private commitMail(j: Job, mail: MailCoverage, rows: SourceItem[]) {
+  private mayContinueMail(j: Job) {
+    if (!j.scheduled || !j.routine || this.stopped) return false
     const s = this.store
-    if (!mail.commit(rows) && !s.need('messages', j.output).sourceWarning)
-      s.patch('messages', j.output, {
-        sourceWarning: 'Some mail is still unchecked. I’ll continue at the next check.',
-      })
+    const now = Date.now()
+    const prefs = s.settings
+    const routine = s.get('routines', j.routine)
+    return !!(
+      routine?.last &&
+      routine.enabled &&
+      !routine.deletedAt &&
+      routine.channel === j.compose.channel &&
+      routine.prompt === j.compose.text &&
+      prefs.background &&
+      sameModel(j.model, prefs.model) &&
+      activeChannel(s, routine.channel) &&
+      intervalOpen(routine.schedule, prefs.timezone, now) &&
+      !quietUntil(prefs, now) &&
+      now - s.getMeta('lastInteraction', 0) >= 5 * 60_000 &&
+      s.liveJobs().every((job) => job.id === j.id)
+    )
+  }
+  private commitMail(j: Job, mail: MailCoverage, rows: SourceItem[], extra: MailCoverage[] = [], partial = false) {
+    const s = this.store
+    let complete = true
+    for (const [n, page] of [mail, ...extra].entries()) {
+      if (!page.commit(rows, n < extra.length)) complete = false
+    }
+    const current = s.need('messages', j.output).sourceWarning
+    if (!complete && (!current || current === partialMail)) {
+      const count = new Set(rows.filter((r) => r.kind === 'mail').map((r) => r.id)).size
+      const progress = count ? ' I assessed ' + count + (count === 1 ? ' mail summary.' : ' mail summaries.') : ''
+      s.patch('messages', j.output, { sourceWarning: partialMail + progress })
+    } else if (complete && current === partialMail)
+      s.patch('messages', j.output, { sourceWarning: partial ? partialSources : undefined })
   }
   private async localUpdate(
     j: Job,
@@ -1141,22 +1172,76 @@ export class Worker {
     readStartedAt: number,
     signal: AbortSignal,
     mail: MailCoverage,
+    otherTruncated: boolean,
   ) {
     const s = this.store
     const rows = candidates(s, j, result.items, Date.now())
     if (rows.length) this.activity(j, 'Looking for decisions and commitments')
-    const actions = await assess(
-      s,
-      j,
-      rows,
-      Date.now(),
-      signal,
-      this.stream,
-      () =>
-        sameModel(j.model, s.settings.model) &&
-        this.backgroundItems(result.items, readStartedAt).length === result.items.length &&
-        (s.settings.sentMailBriefs || !result.items.some((i) => i.sentByMe && !i.inInbox)),
-    )
+    const fresh = (items: SourceItem[]) =>
+      sameModel(j.model, s.settings.model) &&
+      this.backgroundItems(items, readStartedAt).length === items.length &&
+      (s.settings.sentMailBriefs || !items.some((i) => i.sentByMe && !i.inInbox))
+    const actions = await assess(s, j, rows, Date.now(), signal, this.stream, () => fresh(result.items))
+    signal.throwIfAborted()
+    // One scheduled run, one publication. Each additional inference gets a
+    // bounded independent batch. Keep only fully assessed pages if interrupted.
+    const extra: MailCoverage[] = []
+    let page = mail
+    const deadline = readStartedAt + 60_000
+    while (
+      actions &&
+      page.more &&
+      extra.length < 3 &&
+      Date.now() < deadline &&
+      this.mayContinueMail(j) &&
+      fresh(result.items)
+    ) {
+      const controller = new AbortController()
+      const stop = AbortSignal.any([signal, controller.signal])
+      const timer = setTimeout(() => controller.abort(), deadline - Date.now())
+      this.catchingUp = controller
+      try {
+        const next = await page.more(stop)
+        stop.throwIfAborted()
+        if (next.errors.length) {
+          s.patch('messages', j.output, { sourceWarning: sourceError })
+          break
+        }
+        const combined = [...result.items, ...next.items]
+        if (!this.mayContinueMail(j) || !fresh(combined)) break
+        const known = new Set(result.items.map((r) => r.id))
+        const batch = candidates(
+          s,
+          j,
+          next.items.filter((r) => !known.has(r.id)),
+          Date.now(),
+        )
+        const more = await assess(
+          s,
+          j,
+          batch,
+          Date.now(),
+          stop,
+          this.stream,
+          () => fresh(combined) && this.mayContinueMail(j),
+        )
+        stop.throwIfAborted()
+        if (!more || !this.mayContinueMail(j) || !fresh(combined)) break
+        observeWatches(s, next.items)
+        actions.push(...more)
+        rows.push(...batch)
+        result.items.push(...next.items.filter((r) => !known.has(r.id)))
+        extra.push(next)
+        page = next
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!controller.signal.aborted) throw error
+        break
+      } finally {
+        clearTimeout(timer)
+        this.catchingUp = undefined
+      }
+    }
     signal.throwIfAborted()
     const sent = s.settings.sentMailBriefs
     const current = this.backgroundItems(result.items, readStartedAt).filter(
@@ -1165,6 +1250,8 @@ export class Worker {
     if (!actions || current.length !== result.items.length || !sameModel(j.model, s.settings.model)) {
       // A changed grant invalidates every model inference, including grouping.
       // Keep literal evidence only, with no second call or automatic draft.
+      if (!s.need('messages', j.output).sourceWarning)
+        s.patch('messages', j.output, { sourceWarning: 'I could only verify source excerpts on this pass.' })
       const tasks = s.all('tasks').filter((t) => t.channel === j.compose.channel)
       const reviews = s.atomic(() => flagNewReplies(s, tasks, current, [], Date.now()))
       if (reviews.size) {
@@ -1217,7 +1304,7 @@ export class Worker {
     s.atomic(() => {
       const now = Date.now()
       const changes = reconcile(s, j, current, rows, actions, now, outlook)
-      this.commitMail(j, mail, rows)
+      this.commitMail(j, mail, rows, extra, otherTruncated)
       const update = withEarlierSuggestions(
         s,
         this.kit,
