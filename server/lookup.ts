@@ -159,6 +159,14 @@ export function needsSources(j: Job) {
   const subject = requestText(text)
   if (
     !c.sourceId &&
+    j.mode === 'answer' &&
+    /^(?:(?:can|could|would|will) you |please )*(?:(?:show|tell|teach) (?:me|us) how\b|how (?:do|can|should|would) (?:i|we)\b|how to\b)/i.test(
+      subject,
+    )
+  )
+    return false
+  if (
+    !c.sourceId &&
     /\b(?:github|notion|slack|hubspot|calendly|gmail|outlook|microsoft 365|google calendar|apple calendar)\b/i.test(
       subject,
     ) &&

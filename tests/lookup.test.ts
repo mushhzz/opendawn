@@ -69,6 +69,21 @@ function connectors(failure = false) {
   }
 }
 
+test('how-to questions do not read a personal account merely because it is the topic', (t) => {
+  const s = workspace(t)
+  for (const text of [
+    'Can you show me how to fix my email?',
+    'Could you please tell me how to share my calendar?',
+    'How do I search my files?',
+    'How can we connect our inbox?',
+    'Please teach me how to organise my notes.',
+  ])
+    assert.equal(needsSources(job(s, text)), false, text)
+  for (const text of ['Show me my email', 'Can you show me my calendar?', 'What is in my inbox?'])
+    assert.equal(needsSources(job(s, text)), true, text)
+  assert.equal(needsSources(job(s, 'Show me how to answer this email.', 'answer', { sourceId: 'letter' })), true)
+})
+
 test('meeting pre-read uses a selected event and matching correspondence and documents, excluding unrelated items', async (t) => {
   const s = workspace(t)
   const j = job(
