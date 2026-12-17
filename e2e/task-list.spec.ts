@@ -1,7 +1,38 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { test, expect, button, sendMessage } from './fixture.ts'
 import { mailAccount, suggestedTask } from '../tests/task-list-fixture.ts'
-import { addChannel } from '../tests/harness.ts'
+import { addChannel, idle } from '../tests/harness.ts'
+
+test('earlier suggestions are linked separately without stale quotes or a start button', async ({
+  page,
+  opendawn,
+}) => {
+  const { store: s, worker: w } = opendawn.instance
+  await page.setViewportSize({ width: 375, height: 840 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const { task } = suggestedTask(s, 1)
+  w.kit.list = () => [mailAccount]
+  w.kit.recent = async () => ({ items: [], errors: [], truncated: false })
+  const message = w.runRoutine(s.need('routines', 'brief'), false)!
+  w.kick()
+  await idle(s)
+  expect(s.need('messages', message.id).brief?.earlier).toHaveLength(1)
+  const group = page.getByRole('group', { name: 'Earlier suggestions' })
+  await expect(group).toContainText('Approve the Oriole artwork')
+  await expect(group).toContainText('Important')
+  await expect(group).toContainText('recheck')
+  await expect(group).not.toContainText(task.summary)
+  await expect(button(group, 'Start')).toHaveCount(0)
+  expect(await group.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  const audit = await new AxeBuilder({ page })
+    .include('.brief-earlier')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze()
+  expect(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+  s.patch('tasks', task.id, { channel: addChannel(s).id, title: 'Moved private title' })
+  await expect(group).toContainText('changed since this brief')
+  await expect(group).not.toContainText('Moved private title')
+})
 
 for (const width of [1280, 375]) {
   test('numbered task links, changes and paging stay in chat at ' + width, async ({ page, opendawn }) => {

@@ -1658,6 +1658,19 @@
 .brief-related .text-btn {
   max-width: 100%;
 }
+.brief-earlier {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.brief-earlier > .muted {
+  font-size: 13px;
+}
+.brief-earlier .list-task {
+  flex: none;
+}
 .brief-related + .rich,
 .with-priorities + .rich {
   margin-top: 16px;

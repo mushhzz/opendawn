@@ -50,6 +50,7 @@ import {
 import {
   type Approval,
   type Message,
+  type Workspace,
   type Task,
   type Artifact,
   type Citation,
@@ -567,12 +568,34 @@ function FollowUps({ m, compact = false }: { m: Message; compact?: boolean }) {
     </>
   )
 }
+function taskVisible(data: Workspace, task: Task) {
+  const f = task.finding
+  return (
+    !f ||
+    f.sources.every(
+      (ref, n) =>
+        (!f.evidence?.[n]?.outgoing || data.settings.sentMailBriefs) &&
+        data.connectors.some(
+          (c) =>
+            c.id === ref.connectorId &&
+            c.sources.includes(ref.kind) &&
+            (!c.work || c.work.briefs) &&
+            (!c.apple || c.appleStatus === 'connected'),
+        ),
+    )
+  )
+}
 function BriefBody({ m }: { m: Message }) {
   const { data, go, open, mutate } = useApp()
   if (!m.brief) return null
   const more = (m.brief.more || [])
     .map((id) => data.tasks.find((t) => t.id === id && t.status !== 'archived' && t.status !== 'done'))
     .filter((t): t is Task => !!t)
+  const earlier = (m.brief.earlier || []).flatMap(({ id, updatedAt }) => {
+    const t = data.tasks.find((t) => t.id === id && t.channel === m.channel && t.updatedAt === updatedAt)
+    if (!t?.finding || t.status !== 'suggested' || t.finding.needsCheck) return []
+    return taskVisible(data, t) ? [t] : []
+  })
   const start = async (task: Task) => {
     if (await mutate('/tasks/' + task.id + '/start')) go({ view: 'task', channel: task.channel, id: task.id })
   }
@@ -659,6 +682,41 @@ function BriefBody({ m }: { m: Message }) {
         </div>
       )}
       {m.brief.intro && m.brief.calendar && <RichText text={m.brief.calendar} sources={m.sources} />}
+      {!!m.brief.earlier?.length && (
+        <div className="brief-earlier" role="group" aria-label="Earlier suggestions">
+          {earlier.length ? (
+            <>
+              {(m.brief.items.length > 0 || m.brief.calendar) && <strong>Earlier suggestions</strong>}
+              <span className="muted">
+                I didn’t recheck every source for {earlier.length === 1 ? 'this task' : 'these tasks'}.
+              </span>
+              {earlier.map((t) => (
+                <button
+                  key={t.id}
+                  className="list-task"
+                  type="button"
+                  onClick={() => go({ view: 'task', channel: m.channel, id: t.id })}
+                >
+                  <TaskMark size={16} status={t.status} />
+                  <span className="card-copy">
+                    <strong>{t.title}</strong>
+                    {(t.priority || t.due) && (
+                      <small>
+                        {[t.priority && 'Important', t.due && 'Due ' + taskDeadline(t.due, data.settings.timezone)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                    )}
+                  </span>
+                  <CaretRight size={13} />
+                </button>
+              ))}
+            </>
+          ) : (
+            <span className="muted">These suggestions have changed since this brief.</span>
+          )}
+        </div>
+      )}
       {m.brief.intro && <Preparation message={m} />}
     </>
   )
@@ -827,7 +885,7 @@ function TaskListCard({ m }: { m: Message }) {
         {list.rows.map(({ id, updatedAt }, index) => {
           const t = data.tasks.find((t) => t.id === id && t.channel === m.channel && t.status !== 'archived')
           const number = <span className="list-position">{index + 1}</span>
-          if (!t)
+          if (!t || !taskVisible(data, t))
             return (
               <li key={id}>
                 {number}

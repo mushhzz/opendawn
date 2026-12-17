@@ -183,7 +183,14 @@ export interface Message extends Entity, ToolLinks {
   projectReview?: string
   sources?: Citation[]
   past?: import('./past.ts').PastRef[]
-  brief?: { calendar: string; items: BriefItem[]; intro?: string; more?: string[] }
+  brief?: {
+    calendar: string
+    items: BriefItem[]
+    intro?: string
+    more?: string[]
+    /** Previously observed tasks. Never treat their citations as fresh evidence. */
+    earlier?: TaskList['rows']
+  }
   choices?: string[]
   chooseMeeting?: boolean
   followUps?: { task?: string; approval?: string }[]

@@ -12,6 +12,7 @@ import { eligible, hash, revision } from './assess.ts'
 // The assessor takes 24 records across all sources. Keep room for other kinds,
 // and reserve a fresh poll even when every selected account has a backlog.
 const batch = 16
+export const mailWindow = 14 * DAY
 const poll = 4
 const storage = 'mailCoverage'
 const digest = /^[a-f0-9]{64}$/
@@ -120,10 +121,10 @@ export async function mailCoverage(
   signal: AbortSignal,
   includeSent = false,
   now = Date.now(),
-  windowMs = 14 * DAY,
+  windowMs = mailWindow,
 ): Promise<MailCoverage> {
   signal.throwIfAborted()
-  check(Number.isSafeInteger(windowMs) && windowMs > 0 && windowMs <= 14 * DAY, 'Invalid recent mail window.')
+  check(Number.isSafeInteger(windowMs) && windowMs > 0 && windowMs <= mailWindow, 'Invalid recent mail window.')
   const daily = j.mode === 'brief' || j.mode === 'checkin'
   check(!isRemote(j.model) && (daily || (j.mode === 'answer' && j.routine)), 'Choose a local mail check.')
   const settings = s.settings

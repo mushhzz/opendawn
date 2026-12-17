@@ -14,7 +14,7 @@ import { inboxScheduleTurn } from './proactive/schedule.ts'
 import { mailCoverage, type MailCoverage } from './proactive/coverage.ts'
 import { checkWatches, hasDueWatches, observeWatches, watchTurn } from './watches/index.ts'
 import { candidates, flagNewReplies, pendingPreparation, reconcile } from './proactive/state.ts'
-import { renderUpdate, historySummary } from './proactive/brief.ts'
+import { renderUpdate, historySummary, withEarlierSuggestions } from './proactive/brief.ts'
 import { runGoal } from './goals/execute.ts'
 import { isRemote, sameModel } from '../shared/goals.ts'
 import type { ModelConfig } from '../shared/providers.ts'
@@ -667,6 +667,14 @@ export class Worker {
         return
       }
       if (mail && sameModel(s.settings.model, j.model)) s.atomic(() => this.commitMail(j, mail, []))
+      if (mail && j.mode === 'brief') {
+        const open = openBriefTasks(s, j).length ? localBrief(s, j, []) : undefined
+        const saved = withEarlierSuggestions(s, this.kit, j, [], open)
+        if (saved?.brief?.earlier?.length) {
+          this.finish(j, saved, 'done', checks)
+          return
+        }
+      }
       if (watch) {
         if (sources.errors.length) throw new AppError('I couldn’t read the connected mailbox. Check Plugins.')
         this.finish(j, {}, 'done', [], true)
@@ -1169,14 +1177,18 @@ export class Worker {
         )
         this.finish(
           j,
-          { ...update, sourceWarning: 'I could only verify source excerpts on this pass.' },
+          {
+            ...withEarlierSuggestions(s, this.kit, j, current, update),
+            sourceWarning: 'I could only verify source excerpts on this pass.',
+          },
           'done',
           checks,
         )
         return
       }
       if (!current.length && (j.mode !== 'brief' || !openBriefTasks(s, j).length)) {
-        this.finish(j, {}, 'done', checks, true)
+        const saved = withEarlierSuggestions(s, this.kit, j, current)
+        this.finish(j, saved ?? {}, 'done', checks, !saved)
         return
       }
       const fallback =
@@ -1187,7 +1199,10 @@ export class Worker {
       s.meta('seen', Object.fromEntries(Object.entries(seen).slice(-400)))
       this.finish(
         j,
-        { ...localBrief(s, j, fallback), sourceWarning: 'I could only verify source excerpts on this pass.' },
+        {
+          ...withEarlierSuggestions(s, this.kit, j, fallback, localBrief(s, j, fallback)),
+          sourceWarning: 'I could only verify source excerpts on this pass.',
+        },
         'done',
         checks,
       )
@@ -1203,7 +1218,14 @@ export class Worker {
       const now = Date.now()
       const changes = reconcile(s, j, current, rows, actions, now, outlook)
       this.commitMail(j, mail, rows)
-      const update = renderUpdate(s, j, current, changes, now)
+      const update = withEarlierSuggestions(
+        s,
+        this.kit,
+        j,
+        current,
+        renderUpdate(s, j, current, changes, now),
+        now,
+      )
       this.finish(j, update || { text: historySummary(changes) }, 'done', checks, !update)
       for (const { task: t, item: i } of pendingPreparation(s, j, current, outlook)) {
         enqueue(

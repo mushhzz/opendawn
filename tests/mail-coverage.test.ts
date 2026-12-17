@@ -255,6 +255,67 @@ test('silent worker runs warn on partial coverage, reach off-page mail, then sta
   assert.equal(new Set(batches.flat()).size, 45)
 })
 
+test('a brief on another page links earlier mail without replaying triage or starting drafts', async (t) => {
+  const batches: string[][] = []
+  const { store: s, worker: w } = await appFixture(t, async function* (r) {
+    const { records } = JSON.parse(r.messages[0].content)
+    batches.push(records.map((v: SourceItem) => v.title))
+    const record = records[8]
+    yield JSON.stringify({
+      actions:
+        batches.length === 1
+          ? [
+              {
+                refs: [record.id],
+                kind: 'decision',
+                title: 'Confirm the shipping address',
+                quote: record.text,
+                due: '',
+                priority: 'now',
+              },
+            ]
+          : [],
+    })
+  })
+  s.meta('preferences', { ...s.settings, prepare: false })
+  const run = async (id: string) => {
+    const message = w.runRoutine(s.need('routines', id), false)!
+    w.kick()
+    await idle(s)
+    const result = s.need('messages', message.id)
+    assert.equal(result.status, 'done', result.error)
+    return result
+  }
+  const reads: string[] = []
+  w.kit.detail = async (id) => {
+    reads.push(id)
+    throw new Error('Unexpected full read')
+  }
+  const recent = w.kit.recent.bind(w.kit)
+  w.kit.recent = async (opts) => {
+    if (opts?.mailPage?.recheck) reads.push(opts.mailPage.recheck)
+    return recent(opts)
+  }
+  for (let n = 1; n <= 52; n++) addMail(w.kit.inboxPath, n, Date.now() - n * 60_000)
+  const first = await run('checkin')
+  const task = s.all('tasks').find((t) => t.finding)!
+  assert.ok(first.sourceWarning)
+  assert.equal(first.brief?.items[0].task, task.id)
+  const other = await run('brief')
+  assert.ok(other.sourceWarning)
+  assert.deepEqual(other.brief?.earlier, [{ id: task.id, updatedAt: task.updatedAt }])
+  assert.deepEqual(other.brief?.items, [])
+  assert.doesNotMatch(JSON.stringify(other), /shipping|Nightjar|Shannon|Receipt/)
+  assert.ok(!batches[1].includes(task.finding!.sources[0].title))
+  assert.ok((await run('checkin')).internal)
+  assert.ok((await run('checkin')).internal)
+  assert.equal(new Set(batches.flat()).size, 52)
+  assert.ok(batches.every((rows) => rows.length <= 20))
+  assert.deepEqual(reads, [])
+  assert.deepEqual(s.need('tasks', task.id), task)
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test('a read-only watch followed by a different page prepares the original local reply exactly once', async (t) => {
   let picked = ''
   const { store: s, worker: w } = await appFixture(t, async function* (request) {

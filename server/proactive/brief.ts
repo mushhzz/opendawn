@@ -1,12 +1,17 @@
 import { taskDeadline, type BriefItem, type Message, type Task } from '../../shared/app.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
+import { isRemote, sameModel } from '../../shared/goals.ts'
+import type { Connectors } from '../connectors/index.ts'
+import { activeChannel } from '../memory/scope.ts'
+import { availableFindings } from './evidence.ts'
+import { mailWindow } from './coverage.ts'
 import { localBrief } from '../brief.ts'
 import { citation } from '../context.ts'
 import { workBriefPolicy } from '../memory/work.ts'
 import { agenda } from '../structured.ts'
 import { zoned } from '../time.ts'
 import type { Job, Store } from '../store.ts'
-import { dueTime, hash, revision } from './assess.ts'
+import { changedSince, dueTime, hash, revision } from './assess.ts'
 import type { Changes } from './state.ts'
 
 function sortByPriority(a: Task, b: Task, zone: string) {
@@ -15,6 +20,65 @@ function sortByPriority(a: Task, b: Task, zone: string) {
     (dueTime(a.due, zone) ?? Infinity) - (dueTime(b.due, zone) ?? Infinity) ||
     b.updatedAt - a.updatedAt
   )
+}
+
+/** A daily mail read may cover just one page of a backlog. Show saved
+ * suggestions separately from fresh excerpts, including when only part of
+ * a group was read. These links never count as an observation or a reason
+ * to prepare work, and ordinary check-ins stay quiet. */
+export function withEarlierSuggestions(
+  s: Store,
+  kit: Pick<Connectors, 'list'>,
+  j: Job,
+  rows: SourceItem[],
+  update?: Partial<Message>,
+  now = Date.now(),
+) {
+  const { channel } = j.compose
+  if (
+    j.mode !== 'brief' ||
+    isRemote(j.model) ||
+    !sameModel(s.settings.model, j.model) ||
+    !activeChannel(s, channel)
+  )
+    return update
+  const ids = new Set(rows.map((r) => r.id))
+  const pending = s.all('tasks').filter((t) => {
+    const f = t.finding
+    return (
+      t.channel === channel &&
+      t.status === 'suggested' &&
+      !t.routine &&
+      f &&
+      !f.needsCheck &&
+      f.sources[0]?.kind === 'mail' &&
+      f.sources[0].id === t.sourceId &&
+      f.observedAt >= now - mailWindow &&
+      f.observedAt <= now &&
+      f.sources.some((ref) => !ids.has(ref.id)) &&
+      !rows.some((r) => changedSince(t, r))
+    )
+  })
+  if (!pending.length) return update
+  const allowed = availableFindings(s, kit, pending, now)
+  const zone = s.settings.timezone
+  const earlier = workBriefPolicy(s, channel, j.model)
+    .rank(
+      pending.filter((t) => allowed.has(t.id)).sort((a, b) => sortByPriority(a, b, zone)),
+      (t) => t.finding!.sources,
+    )
+    .slice(0, 3)
+    .map(({ id, updatedAt }) => ({ id, updatedAt }))
+  if (!earlier.length) return update
+  const label =
+    earlier.length === 1
+      ? 'One earlier suggestion is still open.'
+      : earlier.length + ' earlier suggestions are still open.'
+  return {
+    ...update,
+    text: [update?.text, label].filter(Boolean).join('\n\n'),
+    brief: { ...(update?.brief ?? { intro: label, calendar: '', items: [] }), earlier },
+  }
 }
 
 function nextStep(task: Task) {

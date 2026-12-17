@@ -528,6 +528,15 @@ test('a scheduled check-in promotes a new client decision once and keeps receipt
   assert.equal(calls.length, 1)
   assert.doesNotMatch(JSON.stringify(calls), /PRIVATE-WORK-CONTEXT|private-fixture|Keep an eye|Stop flagging/)
   assert.equal(s.all('approvals').length, 0)
+  const recent = w.kit.recent
+  w.kit.recent = async () => ({ items: [], errors: [], truncated: false })
+  const saved = await run('brief')
+  assert.deepEqual(
+    saved.brief?.earlier?.map(({ id }) => s.need('tasks', id).title),
+    ['Northstar finish', 'Seating plan'],
+  )
+  assert.ok((await run('checkin')).internal)
+  w.kit.recent = recent
   access(s, 'briefs', false)
   const normal = await run('brief')
   assert.equal(normal.brief?.items[0].title, 'Your receipt')

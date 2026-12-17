@@ -101,6 +101,85 @@ async function fixture(t: TestContext, initial: SourceItem[], first: unknown[]) 
   }
 }
 
+test('a daily brief keeps previously suggested work visible across empty, partial and unrelated pages', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const {
+    run,
+    set,
+    worker: w,
+    store: s,
+    calls,
+    findings,
+  } = await fixture(t, [finish, second, budget], [decision, commitment])
+  await run()
+  const [choice, promise] = findings()
+  const earlier = [choice, promise].map(({ id, updatedAt }) => ({ id, updatedAt }))
+  let fullReads = 0
+  w.kit.detail = async () => {
+    fullReads++
+    throw new Error('Unexpected full mail read')
+  }
+  set([], [])
+  const quiet = await run()
+  assert.ok(quiet.internal)
+  assert.equal(quiet.brief, undefined)
+  const empty = await run('brief')
+  assert.equal(empty.internal, false)
+  assert.deepEqual(empty.brief?.earlier, earlier)
+  assert.deepEqual(empty.brief?.items, [])
+  assert.doesNotMatch(empty.text, /no open tasks|no new priority|connect a calendar/i)
+  assert.doesNotMatch(JSON.stringify(empty), /Cedar|finish|ana@example|Jo wrote|Sam/)
+  assert.equal(calls.length, 1)
+  set([finish], [])
+  const partial = await run('brief', true)
+  assert.deepEqual(partial.brief?.earlier, earlier)
+  assert.equal(partial.sources?.length || 0, 0)
+  set([booking], [])
+  const other = await run('brief', true)
+  assert.deepEqual(other.brief?.earlier, earlier)
+  assert.doesNotMatch(JSON.stringify(calls.slice(1).map((c) => c.messages)), /Cedar|finish|ana-id/)
+  set([finish, second, budget], [])
+  const checked = await run('brief')
+  assert.equal(checked.brief?.earlier, undefined)
+  assert.deepEqual(
+    checked.brief?.items.map((i) => i.task),
+    [choice.id, promise.id],
+  )
+  assert.equal(fullReads, 0)
+  assert.equal(s.all('approvals').length, 0)
+  assert.deepEqual(findings(), [choice, promise])
+})
+
+test('earlier suggestions respect live grants, sent preferences, settlement and held evidence', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const {
+    run,
+    set,
+    worker: w,
+    store: s,
+    findings,
+  } = await fixture(t, [finish, second, budget], [decision, commitment])
+  await run()
+  const [choice, promise] = findings()
+  set([], [])
+  s.meta('preferences', { ...s.settings, sentMailBriefs: false })
+  assert.deepEqual(
+    (await run('brief')).brief?.earlier?.map((r) => r.id),
+    [choice.id],
+  )
+  w.kit.list = () => []
+  assert.ok((await run('brief')).internal)
+  w.kit.list = () => [account]
+  s.patch('tasks', choice.id, { finding: { ...choice.finding!, needsCheck: { thread: 'ana', source: finish } } })
+  assert.ok((await run('brief')).internal)
+  s.patch('tasks', choice.id, { status: 'done' })
+  s.patch('tasks', promise.id, { status: 'archived' })
+  s.meta('preferences', { ...s.settings, sentMailBriefs: true })
+  const result = await run('brief', true)
+  assert.equal(result.brief?.earlier, undefined)
+  assert.doesNotMatch(JSON.stringify(result), /Cedar|finish|Sam/)
+})
+
 test('Cedar groups two people, keeps the promise separate, and only interrupts for the decision', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now })
   const {
