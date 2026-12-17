@@ -1,3 +1,4 @@
+import { marked, type MarkedToken, type Token } from 'marked'
 import { z } from 'zod'
 import type { Connector, SourceItem } from '../../shared/connectors.ts'
 import { isRemote } from '../../shared/goals.ts'
@@ -230,6 +231,59 @@ export async function choose(
   if (offer) return { offer, args: parsed.data.args }
 }
 
+// Count only references in prose where the chat renderer can show a
+// citation. A markdown link or a code sample is not a source reference.
+function proseReferences(text: string) {
+  const cited = new Set<string>()
+  function inline(tokens: Token[]) {
+    for (const t of tokens) {
+      if (t.type !== 'text') continue
+      for (const match of t.raw.matchAll(/\[(M?\d+)\]/g)) cited.add(match[1])
+    }
+  }
+  marked.walkTokens(marked.lexer(text), (token) => {
+    const t = token as MarkedToken
+    if (t.type === 'paragraph' || t.type === 'text') inline(t.tokens || [])
+    if (t.type === 'table') for (const row of t.rows) for (const cell of row) inline(cell.tokens)
+  })
+  return cited
+}
+
+// A model can omit an entire service from its citations. List the
+// verified records separately, never attribute an individual claim.
+function withReferences(output: string, job: Job, items: SourceItem[], receipts: Receipt[]) {
+  const targets = job.pluginScope?.kind === 'tools' ? job.pluginScope.targets : []
+  const groups = new Map<string, string[]>()
+  const available = new Set<string>()
+  for (const [i, item] of items.entries()) {
+    const target = targets.find((t) => t.id === item.connectorId && t.source === item.kind)
+    const label = target?.label || 'Source'
+    const ref = String(i + 1)
+    available.add(ref)
+    const group = groups.get(label) || []
+    group.push(ref)
+    groups.set(label, group)
+  }
+  for (const r of receipts) if (r.text.trim()) available.add(r.ref)
+  // Numeric Markdown definitions can turn even our own references into
+  // arbitrary links. Keep prose like "[1]: Monday" visible as plain text.
+  const answer = output
+    .replace(/^ {0,3}\[M?\d+\]:[ \t]*<?https?:[^\n]*$/gim, '')
+    .replace(/^( {0,3}\[M?\d+\]):/gim, '$1 —')
+    .replace(/\[(M?\d+)\](?!\()/g, (marker, ref) => (available.has(ref) ? marker : ''))
+    .trim()
+  if (!answer || !available.size) return answer
+  const cited = proseReferences(answer)
+  const missing = []
+  for (const [label, refs] of groups) {
+    if (!refs.some((ref) => cited.has(ref))) missing.push(label + ' [' + refs.join('] [') + ']')
+  }
+  for (const { ref } of receipts) {
+    if (available.has(ref) && !cited.has(ref)) missing.push('Approved result [' + ref + ']')
+  }
+  return missing.length ? answer + '\n\n**Records checked** · ' + missing.join(' · ') : answer
+}
+
 export async function summarize(
   turn: ModelTurn,
   run: Run,
@@ -246,14 +300,10 @@ export async function summarize(
     system:
       trust +
       'Answer the original request directly in two to four sentences unless the user asks for more. Use only the available evidence. Do not infer calendar dates, authority or recency from message order. ' +
-      'Cite native sources as [1] and approved results as [M1] using only their supplied numbers. ' +
-      'Distinguish changes from conflicting accounts. Never invent facts, links, calls or results. Do not claim any action or message was sent. ' +
+      'Put a plain reference immediately after each record you compare. Cite every service used. Use [1] for a native source or [M1] for a nonempty approved result, using the actual number or ref from the evidence. ' +
+      'If accounts conflict, report both versions without guessing which is current or how far a date moved. Never invent facts, links, calls or results. Do not claim any action or message was sent. ' +
       (incomplete ? 'Some lookups were unavailable or limited. Clearly state any gaps.' : ''),
     messages: [{ role: 'user', content: JSON.stringify(evidence(job, run, items, receipts)) }],
   })
-  return result.output
-    .replace(/\[(M?)(\d+)\](?!\()/g, (marker, type, n) =>
-      Number(n) > 0 && Number(n) <= (type ? receipts.length : items.length) ? marker : '',
-    )
-    .trim()
+  return withReferences(result.output, job, items, receipts)
 }

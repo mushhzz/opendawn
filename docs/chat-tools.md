@@ -21,6 +21,8 @@ For an [MCP server](mcp.md), check the server, tool and arguments in each review
 
 Native citations such as **[1]** open the current source. Expand **[M1]** to read the saved text returned by the first approved tool. A fresh read of a source may differ from the excerpt used in the answer.
 
+If the answer omits references for a service or a nonempty approved result, **Records checked** lists those records separately. These links show what the model saw. Check the records yourself before relying on a specific claim, especially when two sources disagree.
+
 Try “Read the second one”, “What did [M1] say about the release?” or “Compare those with Slack updates.” A direct follow-up can use the previous visible answer in that same conversation. It can reopen a linked native result. Name a service again to authorize a new search there. Starting another topic ends the link.
 
 ## Limits and privacy

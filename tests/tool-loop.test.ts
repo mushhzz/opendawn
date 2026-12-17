@@ -202,6 +202,37 @@ test('a typed comparison uses model-directed searches, detail reads and linked e
   assert.equal(details.at(-1), update.id)
 })
 
+test('uncited services get separate source links without adding claims or retrying a lookup', async (t) => {
+  const { ask, reads, calls, onRead, follow } = await fixture(t)
+  const compare = (answer: string) => ask(comparison, ['search_github'], ['search_slack'], ['finish'], answer)
+  const first = await compare('The dates conflict.')
+  assert.equal(first.text, 'The dates conflict.\n\n**Records checked** · GitHub [1] · Slack [2]')
+  assert.deepEqual(
+    first.sources?.map((s) => s.id),
+    [issue.id, update.id],
+  )
+  assert.equal(reads.length, 2)
+  assert.equal(calls.length, 4)
+  const secondOnly = await follow('Tell me more about source #2.', ['finish'], 'A release update.')
+  assert.equal(secondOnly.text, 'A release update.\n\n**Records checked** · Source [1]')
+  assert.equal(reads.length, 2)
+  const partial = await compare('Under review [1]. [0] [03] [99] [M2]')
+  assert.equal(partial.text, 'Under review [1].\n\n**Records checked** · Slack [2]')
+  const formatted = await compare('See `[1]` or [2](https://example.org).')
+  assert.ok(formatted.text.endsWith('**Records checked** · GitHub [1] · Slack [2]'))
+  const cited = '- Issue [1]\n- Update [2]'
+  assert.equal((await compare(cited)).text, cited)
+  assert.equal((await compare('[1]: Monday\n[2]: Friday')).text, '[1] — Monday\n[2] — Friday')
+  assert.equal((await compare('The dates conflict.\n\n[1]: https://example.org')).text, first.text)
+  assert.equal(
+    (await compare(' [999] ')).text,
+    'I couldn’t summarize the linked results. You can check them below.',
+  )
+  onRead.search = (_, opts) => (opts.provider === 'github' ? result(issue, second) : result(update))
+  const grouped = await compare('Friday [3].')
+  assert.equal(grouped.text, 'Friday [3].\n\n**Records checked** · GitHub [1] [2]')
+})
+
 test('CLI models propose only advertised JSON choices, with tool-free synthesis', async (t) => {
   const { s, ask, calls, reads } = await fixture(t)
   s.meta('preferences', { ...s.settings, model: { provider: 'codex', model: 'synthetic' } })
@@ -460,6 +491,16 @@ test('one narrowed retry can cover an unchecked service without forwarding a phr
   assert.doesNotMatch(JSON.stringify(s.proposal(review.approval!).action), /Release moved/)
 })
 
+test('uncited approved results use signed receipt numbers without quoting names or payloads', async (t) => {
+  const { ask, approve, executed, reads } = await linear(t)
+  const first = await ask(mixed, ['find_issue'])
+  const answer = await approve(first.approval!, ['search_slack'], ['finish'], 'Friday [1]. [M99]')
+  assert.equal(answer.text, 'Friday [1].\n\n**Records checked** · Approved result [M1]')
+  assert.deepEqual(answer.toolResults, [first.approval])
+  assert.equal(executed(), 1)
+  assert.equal(reads.length, 1)
+})
+
 test('a successful tool call with no output resumes the original lookup without another grant', async (t) => {
   const { ask, approve, kit, executed } = await linear(t)
   const first = await ask(mixed, ['find_issue'])
@@ -477,9 +518,10 @@ test('a successful tool call with no output resumes the original lookup without 
       choose(request, 'search_slack')
     },
     ['finish'],
-    'The only evidence is from Slack [1].',
+    'The only evidence is from Slack [1]. [M1]',
   )
   assert.equal(executed(), 1)
+  assert.equal(answer.text, 'The only evidence is from Slack [1].')
   assert.deepEqual(answer.toolResults, [first.approval])
   assert.deepEqual(
     answer.sources?.map((item) => item.id),
