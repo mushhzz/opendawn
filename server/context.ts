@@ -1,5 +1,6 @@
 import { matchPast } from './past.ts'
 import { chatMemoryPrompt } from './memory/index.ts'
+import { privateWorkTurn } from './memory/work-submission.ts'
 import { priorGoal } from './goals/followup.ts'
 import { needsSources } from './lookup.ts'
 export { sourcesFor } from './lookup.ts'
@@ -277,7 +278,15 @@ export function assemble(store: Store, j: Job, result: SearchResult, extra = '')
       ),
     )
   if (relevant.length) prompt.push(dataBlock('Relevant earlier work', relevant))
-  if (c.quote) prompt.push(dataBlock('Replying to', store.get('messages', c.quote)?.text.slice(0, 4000)))
+  if (c.quote) {
+    const quote = store.get('messages', c.quote)
+    if (privateWorkTurn(quote))
+      throw new AppError(
+        'Memory turns stay private. Ask a new question in the original channel without a quote.',
+        409,
+      )
+    prompt.push(dataBlock('Replying to', quote?.text.slice(0, 4000)))
+  }
   if (j.reference) {
     const item = store.need('artifacts', j.reference.id)
     const body = version(store, item.id, j.reference.version).body

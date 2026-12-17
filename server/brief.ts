@@ -5,6 +5,7 @@ import { short, type Job, type Store } from './store.ts'
 import { agenda } from './structured.ts'
 import { visibleTasks, citation } from './context.ts'
 import { pendingFollowUps, supersededReviews } from './attention.ts'
+import { workBriefPolicy } from './memory/work.ts'
 
 /** A digest is a set of links to actual records. The model can rank and
  * choose excerpts, never write statuses, times, source IDs or quotations. */
@@ -176,12 +177,16 @@ function renderBrief(
   options: Option[],
   ranked: Option[],
 ): Partial<Message> {
-  const calendar = agenda(items, store.settings.timezone)
+  const policy = workBriefPolicy(store, j.compose.channel, j.model)
+  const calendar = agenda(
+    items.filter((i) => i.kind === 'event' && policy.attention(i) !== 'quiet'),
+    store.settings.timezone,
+  )
   const fallback = options.toSorted((a, b) => b.priority - a.priority)
   const priority = taskItems(store, j, options.length ? 3 : 5)
   const rows: BriefItem[] = []
   const seen = new Set<number>()
-  for (const choice of [...ranked, ...fallback]) {
+  for (const choice of policy.rank([...ranked, ...fallback], (o) => items[o.source - 1])) {
     const { source, title } = choice
     if (seen.has(source)) continue
     // Keep the model's source order and break ties in its favor, while

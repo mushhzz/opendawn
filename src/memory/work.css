@@ -1,0 +1,124 @@
+.work-memory {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-memory h4 {
+  font-size: 14.5px;
+  font-weight: 550;
+  margin: 0;
+}
+.work-memory-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.work-memory > .work-memory-heading {
+  margin: 14px 0 10px;
+}
+.work-memory-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--soft-line);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.work-memory-entry .pref-label {
+  font-weight: 550;
+}
+.work-memory-entry .pref-note {
+  font-size: 13px;
+}
+.work-memory-entry .memory-actions,
+.work-memory-editor .memory-actions {
+  justify-content: flex-end;
+}
+.work-memory-review {
+  padding: 14px 16px 0;
+  margin: 14px 0;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  scroll-margin-block: 12px;
+}
+.work-memory-review .work-memory-entry:last-child {
+  border-bottom: 0;
+}
+.work-memory-trust {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 14px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.work-memory-trust .memory-actions {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.work-memory-source {
+  min-width: 0;
+  padding-inline-start: 11px;
+  border-inline-start: 2px solid var(--line);
+}
+.work-memory-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 0;
+  font-size: 14px;
+}
+.work-memory-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.work-memory-links {
+  min-width: 0;
+  max-height: 170px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.work-memory-links legend {
+  padding-inline: 4px;
+  font-weight: 500;
+}
+.work-memory-links label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.work-memory-links input {
+  flex: none;
+}
+.work-memory details {
+  margin-top: 14px;
+}
+.work-memory summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+.work-memory details p {
+  margin-top: 8px;
+}
+@container settings (width < 460px) {
+  .work-memory-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .work-memory-review {
+    padding-inline: 10px;
+  }
+  .work-memory .memory-source {
+    flex-wrap: wrap;
+  }
+  .work-memory-entry .memory-actions {
+    justify-content: flex-start;
+  }
+}

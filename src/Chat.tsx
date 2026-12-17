@@ -847,7 +847,7 @@ function MessageActions({ m }: { m: Message }) {
   }
   return (
     <div className="message-actions">
-      <IconButton icon={ArrowBendUpLeft} label="Reply" size={15} onClick={reply} />
+      {!m.memoryControl && <IconButton icon={ArrowBendUpLeft} label="Reply" size={15} onClick={reply} />}
       {m.text && (
         <IconButton icon={Copy} label="Copy message" size={15} onClick={() => copyText(m.text, notice)} />
       )}
@@ -899,11 +899,16 @@ function MessageActions({ m }: { m: Message }) {
             Save as task
           </Item>
         )}
-        {m.role === 'assistant' && m.model && !m.approval && (
-          <Item icon={ArrowClockwise} onClick={retry}>
-            {label}
-          </Item>
-        )}
+        {m.role === 'assistant' &&
+          m.model &&
+          !m.approval &&
+          !m.memoryControl &&
+          !m.command &&
+          !m.toolResults?.length && (
+            <Item icon={ArrowClockwise} onClick={retry}>
+              {label}
+            </Item>
+          )}
         {m.role === 'user' && (
           <Item icon={PencilSimple} onClick={() => compose({ channel: channel.id, text: m.text })}>
             Edit as new message

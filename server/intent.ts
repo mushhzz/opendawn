@@ -25,6 +25,7 @@ import { ruleWindow, explainWindow } from '../shared/rules.ts'
 import { createGoal } from './goals/state.ts'
 import { assertTabDestinations } from './research-file.ts'
 import { splitObjective } from './objectives.ts'
+import { isWorkInstruction } from './memory/work.ts'
 import {
   chatMemorySources,
   decideChatMemory,
@@ -357,6 +358,8 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
     if (matches.length > 1)
       return reply('Which routine should I change? ' + matches.map((m) => m.title).join(', ') + '.')
   }
+  if (!desktopChat && isWorkInstruction(text))
+    return reply('Type this directly in a desktop chat to change work memory.', { memoryControl: true })
   const remember = text.match(
     /^(?:please )?(remember (?:that )?|remember: ?|save (?:this )?to memory: ?|add (?:a )?rule:?\s*|new rule:?\s*|rule:\s*)([\s\S]{2,4000})$/i,
   )
@@ -778,6 +781,7 @@ export function enqueue(
           : quickAction(store, c, task, desktopChat)
       if (instant) {
         const memoryControl =
+          instant.memoryControl ||
           /^(?:(?:please )?(?:remember\b|save (?:this )?to memory|forget\b)|what do you (?:remember|know) about me|(?:show|list) (?:me )?(?:my )?(?:memories|memory)\b)/i.test(
             c.text.trim(),
           )

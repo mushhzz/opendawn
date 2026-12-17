@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { DEFAULT_MODEL, type ModelInfo, type ModelRequest, type ProviderStatus } from '../../shared/providers.ts'
 import { events, lines, ModelError, object, packet, parseImage, validName } from './wire.ts'
 
 type LocalId = 'ollama' | 'openai'
+type Pin = ModelRequest['localEndpoint']
 const offline = {
   ollama: 'Ollama is unavailable. Start Ollama, then refresh the model list.',
   openai: 'Start an OpenAI-compatible server on this computer, then refresh the model list.',
@@ -28,13 +30,45 @@ function endpoint(provider: LocalId) {
   return url.href.replace(/\/+$/, '')
 }
 
+function fingerprint(provider: LocalId, base: string, model: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([provider, base, model]))
+    .digest('hex')
+}
+
+/** Reuse the adapter's exact loopback validation and canonicalization. Never
+ * expose the base path. Local proxies sometimes put credentials in it. */
+export function localEndpoint(provider: LocalId, model: string) {
+  const base = endpoint(provider)
+  if (
+    !localName(model) ||
+    /(?:^|[.:/@_+-])(?:cloud|hosted|remote)(?:$|[.:/@_+-])/i.test(model) ||
+    /[?#]/.test(base)
+  )
+    throw new ModelError('Choose a named model on a local server for work memory.')
+  return { origin: new URL(base).origin, fingerprint: fingerprint(provider, base, model) }
+}
+
+function assertEndpoint(provider: LocalId, base: string, model: unknown, pin: Pin) {
+  if (pin === undefined) return
+  if (
+    !localName(model) ||
+    pin.fingerprint !== fingerprint(provider, base, model) ||
+    (pin.allowed && !pin.allowed())
+  )
+    throw new ModelError('The trusted local endpoint or model changed. Review work memory access again.')
+}
+
 async function request(
   provider: LocalId,
   path: string,
   signal: AbortSignal,
   body?: unknown,
+  pin?: Pin,
 ): Promise<ReadableStream<Uint8Array>> {
-  const url = endpoint(provider) + path
+  const base = endpoint(provider)
+  if (pin !== undefined) assertEndpoint(provider, base, object(body).model, pin)
+  const url = base + path
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (provider === 'openai' && process.env.OPENDAWN_OPENAI_API_KEY) {
     headers.Authorization = 'Bearer ' + process.env.OPENDAWN_OPENAI_API_KEY
@@ -73,10 +107,10 @@ async function request(
         signal.throwIfAborted()
         if (template && /chat_template_kwargs|enable_thinking/i.test(reason)) {
           const { chat_template_kwargs, ...plain } = options
-          return request(provider, path, signal, plain)
+          return request(provider, path, signal, plain, pin)
         }
         if (schema && /json[_ -]schema|response_format/i.test(reason))
-          return request(provider, path, signal, { ...options, response_format: { type: 'json_object' } })
+          return request(provider, path, signal, { ...options, response_format: { type: 'json_object' } }, pin)
       } else await response.body.cancel()
       throw new ModelError('The model rejected this request. Check its context size, image and JSON support.')
     }
@@ -94,7 +128,7 @@ async function request(
         if (packet(line).error === 'structured output is unavailable') {
           signal.throwIfAborted()
           const { format, ...plain } = object(body)
-          return request(provider, path, signal, plain)
+          return request(provider, path, signal, plain, pin)
         }
         break
       }
@@ -112,8 +146,8 @@ async function request(
   return response.body
 }
 
-async function metadata(provider: LocalId, path: string, signal: AbortSignal, body?: unknown) {
-  const stream = await request(provider, path, signal, body)
+async function metadata(provider: LocalId, path: string, signal: AbortSignal, body?: unknown, pin?: Pin) {
+  const stream = await request(provider, path, signal, body, pin)
   const chunks: Uint8Array[] = []
   let total = 0
   for await (const chunk of stream) {
@@ -292,7 +326,7 @@ function answerLimit(reason: unknown) {
 
 async function* ollama(requestData: ModelRequest, model: string, signal: AbortSignal) {
   const { messages, system, responseFormat, maxTokens } = requestData
-  const info = await metadata('ollama', '/api/show', signal, { model })
+  const info = await metadata('ollama', '/api/show', signal, { model }, requestData.localEndpoint)
   if (remote(info)) throw new ModelError('Choose an installed, offline Ollama model.')
   const caps = info.capabilities
   const choices = thinkingOptions(info)
@@ -311,7 +345,7 @@ async function* ollama(requestData: ModelRequest, model: string, signal: AbortSi
   const tools = Array.isArray(caps) && caps.includes('tools') ? requestData.tools : undefined
   let selected: NonNullable<ModelRequest['tools']>[number] | undefined
   let call: unknown
-  const stream = await request('ollama', '/api/chat', signal, {
+  const body = {
     ...(tools && { tools: tools.map((t) => ({ type: 'function', function: t.definition })) }),
     model,
     stream: true,
@@ -330,7 +364,8 @@ async function* ollama(requestData: ModelRequest, model: string, signal: AbortSi
         ...(images?.length ? { images: images.map((image) => parseImage(image).data) } : {}),
       })),
     ],
-  })
+  }
+  const stream = await request('ollama', '/api/chat', signal, body, requestData.localEndpoint)
   for await (const line of lines(stream)) {
     if (!line.trim()) continue
     const chunk = packet(line)
@@ -358,7 +393,7 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
   const tools = requestData.tools
   let name = '',
     args = ''
-  const stream = await request('openai', '/chat/completions', signal, {
+  const body = {
     ...(requestData.thinking === false &&
       /(?:^|[/:._-])qwen/i.test(model) && { chat_template_kwargs: { enable_thinking: false } }),
     ...(tools && {
@@ -370,7 +405,10 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
     max_tokens: maxTokens ?? 4096,
     ...(responseFormat === 'json' && {
       response_format: requestData.jsonSchema
-        ? { type: 'json_schema', json_schema: { name: 'opendawn', strict: true, schema: requestData.jsonSchema } }
+        ? {
+            type: 'json_schema',
+            json_schema: { name: 'opendawn', strict: true, schema: requestData.jsonSchema },
+          }
         : { type: 'json_object' },
       temperature: 0.1,
     }),
@@ -383,7 +421,8 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
           : [{ type: 'text', text: content }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))],
       })),
     ],
-  })
+  }
+  const stream = await request('openai', '/chat/completions', signal, body, requestData.localEndpoint)
   for await (const payload of events(stream)) {
     if (payload.trim() === '[DONE]') return
     const chunk = packet(payload)
@@ -415,6 +454,13 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
 }
 
 export async function* localStream(id: LocalId, data: ModelRequest, signal: AbortSignal) {
+  // Scope the model before discovery. Recheck on each POST, including
+  // template fallbacks, because grants can change while awaiting metadata.
+  if (data.localEndpoint !== undefined) {
+    if (id !== data.config.provider) throw new ModelError('Choose the trusted local model again.')
+    data = { ...data, config: { ...data.config }, localEndpoint: { ...data.localEndpoint } }
+    assertEndpoint(id, endpoint(id), data.config.model, data.localEndpoint)
+  }
   const { models } = await catalog(id, signal)
   const model = data.config.model || preferred(id, models)
   if (!model || !models.includes(model)) {

@@ -1,6 +1,7 @@
 import type { EvidenceChange, Finding, Task } from '../../shared/app.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
 import { citation } from '../context.ts'
+import { workBriefPolicy } from '../memory/work.ts'
 import { entity, short, type Job, type Store } from '../store.ts'
 import { dueTime, eligible, hash, revision, thread, type Assessment } from './assess.ts'
 import { changedSince } from './evidence.ts'
@@ -79,6 +80,7 @@ export function reconcile(
   const changes: Changes = { added: [], urgent: [], reviews: new Map(), updated: 0, retired: 0 }
   const previous = seen(s)
   const zone = s.settings.timezone
+  const policy = workBriefPolicy(s, j.compose.channel, j.model)
   const active = new Map(current.map((i) => [i.id, i]))
   const tasks = s.all('tasks').filter((t) => t.channel === j.compose.channel && t.sourceId)
   changes.reviews = flagNewReplies(s, tasks, current, actions, now)
@@ -156,8 +158,8 @@ export function reconcile(
       changes.added.push(task)
     } else changes.updated++
     touched.add(task.id)
-    if (priority && (!existing?.priority || existing.due !== due || prior?.kind !== kind))
-      changes.urgent.push(task)
+    const changed = !existing || existing.due !== due || prior?.kind !== kind || (priority && !existing.priority)
+    if (policy.interrupt(items, { changed, urgent: priority, kind })) changes.urgent.push(task)
   }
   // Time can make yesterday's suggestion important even without a new message.
   for (const t of tasks) {
@@ -187,7 +189,8 @@ export function reconcile(
       finding: t.finding,
       summary: t.summary,
     })!
-    changes.urgent.push(next)
+    if (policy.interrupt(t.finding.sources, { changed: true, urgent: true, kind: t.finding.kind }))
+      changes.urgent.push(next)
     changes.updated++
   }
   if (rows.length) {
@@ -276,7 +279,8 @@ export function pendingPreparation(s: Store, j: Job, current: SourceItem[], outl
   if (!s.settings.prepare || !j.scheduled || !j.routine || !['brief', 'checkin'].includes(j.mode)) return []
   const byId = new Map(current.map((i) => [i.id, i]))
   const zone = s.settings.timezone
-  return s
+  const policy = workBriefPolicy(s, j.compose.channel, j.model)
+  const ordered = s
     .all('tasks')
     .flatMap((task) => {
       const f = task.finding
@@ -311,5 +315,5 @@ export function pendingPreparation(s: Store, j: Job, current: SourceItem[], outl
         (dueTime(a.due, zone) ?? Infinity) - (dueTime(b.due, zone) ?? Infinity) ||
         a.createdAt - b.createdAt,
     )
-    .slice(0, 2)
+  return policy.rank(ordered, ({ task }) => task.finding!.sources.map((i) => byId.get(i.id) || i)).slice(0, 2)
 }

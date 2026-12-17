@@ -56,6 +56,9 @@ export interface ModelMessage {
 }
 
 export interface ModelRequest {
+  /** Optional server-only pin for an explicitly trusted local endpoint and
+   * named model. The fingerprint contains no URL, private path or credentials. */
+  localEndpoint?: { fingerprint: string; allowed?: () => boolean }
   /** Optional functions. Adapters capture arguments only after a completed call. */
   tools?: {
     definition: { name: string; description: string; parameters: Record<string, unknown> }

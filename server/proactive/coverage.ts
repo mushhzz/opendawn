@@ -5,6 +5,7 @@ import type { Connectors } from '../connectors/index.ts'
 import { check, describe } from '../connectors/common.ts'
 import { DAY, validMailBoundary, validMailCursor } from '../connectors/time.ts'
 import { forBrief } from '../inbox.ts'
+import { workBriefPolicy, workAttention } from '../memory/work.ts'
 import type { Job, Store } from '../store.ts'
 import { eligible, hash, revision } from './assess.ts'
 
@@ -149,7 +150,10 @@ export async function mailCoverage(
   const suggested = s.all('tasks').filter((t) => t.channel === channel && t.status === 'suggested')
   const pending =
     settings.prepare && daily && j.scheduled && j.routine
-      ? preparationRefs(suggested, accounts, now - windowMs, now)
+      ? workBriefPolicy(s, channel, j.model).rank(
+          preparationRefs(suggested, accounts, now - windowMs, now),
+          ({ task }) => task.finding!.sources,
+        )
       : []
   const reserve = Math.min(2, pending.length)
   const active = new Set(
@@ -202,7 +206,10 @@ export async function mailCoverage(
     refresh.map(async ({ task, ref, stamp }) => {
       const account = accounts.find((c) => c.id === ref.connectorId)!
       const current = () =>
-        s.settings.prepare && s.get('tasks', task.id)?.updatedAt === task.updatedAt && live().has(grant(account))
+        s.settings.prepare &&
+        s.get('tasks', task.id)?.updatedAt === task.updatedAt &&
+        live().has(grant(account)) &&
+        workAttention(s, channel, task.finding!.sources, j.model) !== 'quiet'
       if (!current()) return
       const refreshed = await readPage(kit, {
         connectorId: account.id,

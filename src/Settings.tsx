@@ -46,6 +46,7 @@ import { HostSettings } from './host/HostSettings.tsx'
 import { CompanionSettings } from './companion/Settings.tsx'
 import { BrowserPrivacy } from './browser/BrowserPrivacy.tsx'
 import { GenerationSetting, HistorySetting, MemoryReview } from './memory/Privacy.tsx'
+import { WorkMemoryPanel } from './memory/WorkMemory.tsx'
 import { nativeApple } from './plugins/apple.ts'
 import './settings.css'
 
@@ -79,7 +80,7 @@ const sections: Record<Section, { icon: Icon; terms: string }> = {
   Memory: {
     icon: Brain,
     terms:
-      'history context recall remember facts import archive past conversations generate memory from chats suggestions preferences review',
+      'history context recall remember facts import archive past conversations generate memory from chats suggestions preferences review people clients projects decisions goals work priorities quiet',
   },
   Skills: { icon: Sparkle, terms: 'prompt templates slash commands' },
 }
@@ -833,13 +834,14 @@ function Notes({ kind }: { kind: Note['kind'] }) {
         <>
           <Row
             title="Use saved memories"
-            info="Share relevant memories you add manually with your selected model in chats and tasks."
+            info="Manual notes below can go to your selected model, including an online model. Turning this off also turns off all work memory options."
           >
             <Switch label="Use saved memories" value={prefs.memory} onChange={(memory) => patch({ memory })} />
           </Row>
           <HistorySetting />
           <GenerationSetting />
           <MemoryReview />
+          <WorkMemoryPanel />
           <SectionTitle>Past chats</SectionTitle>
           <Row
             title={

@@ -1,6 +1,7 @@
 import { recordHostTick } from './host/index.ts'
 import { chatTools } from './chat-tools.ts'
 import { connectionTurn } from './connection-tools.ts'
+import { workMemoryTurn, workAttention, workBriefPolicy } from './memory/work.ts'
 import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
 import { linkedFinding, readEvidence, sentEvidence, verifySelection } from './proactive/evidence.ts'
@@ -370,6 +371,7 @@ export class Worker {
       }
       if (j.allowChatTools) {
         const connection =
+          (await workMemoryTurn(s, j, this.stream, signal)) ??
           (j.pluginScope?.kind === 'tools'
             ? undefined
             : await connectionTurn(s, this.kit, j, this.stream, signal)) ??
@@ -524,6 +526,12 @@ export class Worker {
       const digestJob = j.mode === 'brief' || j.mode === 'checkin'
       const includeSent = Boolean(digestJob && !isRemote(j.model) && s.settings.sentMailBriefs)
       const linked = linkedFinding(s, j)
+      const quietPreparation = (items = linked?.sources || []) =>
+        j.scheduledBy && workAttention(s, c.channel, items, j.model) === 'quiet'
+      if (quietPreparation()) {
+        s.stopJob(j)
+        return
+      }
       if (linked?.evidence?.some((ref) => ref.outgoing) && !s.settings.sentMailBriefs)
         throw new AppError('This item used sent mail. Review your sent mail preference before continuing.')
       const paged = !isRemote(j.model) && (watch || digestJob)
@@ -561,6 +569,11 @@ export class Worker {
         if (!automatic || digestJob || watch) return
         if (j.scheduledBy && !s.settings.prepare)
           throw new AppError('Automatic preparation was switched off. Start this task manually to continue.')
+        if (quietPreparation(linked ? sources.items.slice(0, linked.sources.length) : sources.items)) {
+          s.stopJob(j)
+          signal.throwIfAborted()
+          throw new AppError('Automatic preparation stopped for a quiet topic.')
+        }
         if (
           (c.sourceId && !sources.items.some((item) => item.id === c.sourceId)) ||
           this.backgroundItems(sources.items, j.scheduledBy ? readStartedAt : undefined).length !==
@@ -1158,6 +1171,7 @@ export class Worker {
   private checkChanges(j: Job, result: SearchResult, checks: Awaited<ReturnType<typeof checkQuiet>>) {
     const s = this.store
     const seen = s.getMeta<Record<string, string>>('seen', {})
+    const policy = workBriefPolicy(s, j.compose.channel, j.model)
     const urgent = result.items.filter((item) => {
       const relevant =
         item.kind === 'reminder'
@@ -1168,7 +1182,7 @@ export class Worker {
             : /\b(urgent|due|deadline|asap|today|action required|approve|approval|please respond|overdue|blocked|review requested|reply needed)\b/i.test(
                 item.title + ' ' + item.snippet,
               )
-      return relevant && seen[item.id] !== digest(item)
+      return policy.interrupt(item, { changed: seen[item.id] !== digest(item), urgent: relevant })
     })
     if (urgent.length) return { ...result, items: urgent }
     if (checks.length || pendingFollowUps(s, Date.now(), false, j.compose.channel).length) {
@@ -1204,7 +1218,8 @@ export class Worker {
         .filter((c) => c.kind === 'microsoft')
         .map((c) => c.id),
     )
-    for (const item of items) {
+    const policy = workBriefPolicy(s, j.compose.channel, j.model)
+    for (const item of policy.rank(items, (i) => i)) {
       seen[item.id] = digest(item)
       if (count >= 3 || existing.some((t) => t.sourceId === item.id) || item.kind === 'tool') continue
       if (item.kind === 'event' && Date.parse(item.start || item.date) < Date.now()) continue

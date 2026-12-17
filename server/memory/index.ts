@@ -1,6 +1,10 @@
 import type { Compose, Message } from '../../shared/app.ts'
 import { chatMemoryActive, type ChatMemory, type MemoryDecision } from '../../shared/memory.ts'
 import { AppError, type Job, type Store } from '../store.ts'
+import { activeChannel, directMessage, localAnswer, plainChat } from './scope.ts'
+import { workInstruction } from './work-commands.ts'
+import { captureWorkStatement, workSubmission } from './work-submission.ts'
+export { plainChat } from './scope.ts'
 
 type Preset = {
   topic: 'length' | 'layout' | 'spelling' | 'units' | 'clock'
@@ -70,30 +74,6 @@ function relevant(preset: Preset, text: string) {
   return true
 }
 
-function activeChannel(s: Store, id: string) {
-  const channel = s.get('channels', id)
-  if (!channel || channel.archived || (channel.kind !== 'channel' && channel.kind !== 'main')) return false
-  if (!channel.parent) return true
-  const parent = s.get('channels', channel.parent)
-  return parent?.kind === 'group' && !parent.archived && !parent.parent
-}
-
-/** Only the first-party /messages text path opts in to this check.
- * Reject any future source, task, tool or attachment fields by default. */
-export function plainChat(s: Store, c: Compose) {
-  return (
-    Object.entries(c).every(
-      ([key, value]) =>
-        value === undefined ||
-        key === 'text' ||
-        key === 'channel' ||
-        key === 'idempotencyKey' ||
-        (key === 'intent' && value === 'chat') ||
-        (key === 'attachments' && Array.isArray(value) && !value.length),
-    ) && activeChannel(s, c.channel)
-  )
-}
-
 type Entry = ChatMemory & { topic: Preset['topic']; preset: string }
 
 function entries(s: Store, channel?: string) {
@@ -114,20 +94,9 @@ function entries(s: Store, channel?: string) {
       !preset ||
       preset !== row.preset ||
       presets[preset].topic !== row.topic ||
-      source.channel !== row.channel ||
       !activeChannel(s, source.channel) ||
-      source.role !== 'user' ||
       !source.memoryControl ||
-      source.status !== 'done' ||
-      source.internal ||
-      source.task ||
-      source.voice ||
-      source.quote ||
-      source.edited ||
-      source.attachments?.length ||
-      source.goal ||
-      source.command ||
-      source.routine
+      !directMessage(source, String(row.channel))
     )
       continue
     result.push({
@@ -156,9 +125,22 @@ export function listChatMemory(s: Store, channel?: string): ChatMemory[] {
 /** Consume an exact preference statement locally. Keeping both sides out of
  * ordinary history prevents an unreviewed suggestion leaking through recall. */
 export function suggestChatMemory(s: Store, input: Message) {
+  const instruction = workInstruction(
+    s,
+    input,
+    (term) =>
+      s.all('notes').some((n) => n.kind === 'memory' && n.body.toLowerCase().includes(term)) ||
+      listChatMemory(s, input.channel).some((i) =>
+        [i.preference, i.quote].some((v) => v.toLowerCase().includes(term)),
+      ),
+  )
+  if (instruction) return instruction
   if (!chatMemoryActive(s.settings)) return
   const preset = matchPreference(input.text)
-  if (!preset) return
+  if (!preset) {
+    captureWorkStatement(s, input)
+    return
+  }
   const { topic } = presets[preset]
   const { channel } = input
   const same = entries(s, channel).find((entry) => entry.preset === preset)
@@ -197,50 +179,21 @@ export function decideChatMemory(s: Store, input: MemoryDecision) {
 }
 
 export function chatMemorySources(s: Store, c: Compose) {
-  if (!chatMemoryActive(s.settings) || !plainChat(s, c)) return
-  const sources = entries(s, c.channel)
-    .filter((entry) => entry.approved && relevant(presets[entry.preset], c.text))
-    .map((entry) => entry.source)
+  if (!plainChat(s, c)) return
+  const sources = chatMemoryActive(s.settings)
+    ? entries(s, c.channel)
+        .filter((entry) => entry.approved && relevant(presets[entry.preset], c.text))
+        .map((entry) => entry.source)
+    : []
+  const work = workSubmission(s, c)
+  if (work) sources.push(work)
   return sources.length ? sources : undefined
 }
 
 export function chatMemoryPrompt(s: Store, j: Job) {
-  if (
-    !j.chatMemory?.length ||
-    j.mode !== 'answer' ||
-    j.phone ||
-    j.goalThread ||
-    j.task ||
-    j.scheduled ||
-    j.scheduledBy ||
-    j.routine ||
-    j.threadOnly ||
-    j.research ||
-    j.reference ||
-    j.extraContext ||
-    j.handoffGuard ||
-    j.approvedUrl ||
-    !j.input ||
-    !plainChat(s, j.compose)
-  )
-    return ''
-  const prefs = s.settings
-  if (!chatMemoryActive(prefs) || j.model.provider !== 'ollama' || j.model.model !== prefs.model.model) return ''
-  const input = s.get('messages', j.input)
-  if (
-    !input ||
-    input.role !== 'user' ||
-    input.text !== j.compose.text ||
-    input.channel !== j.compose.channel ||
-    input.internal ||
-    input.memoryControl ||
-    input.task ||
-    input.edited ||
-    input.voice ||
-    input.quote ||
-    input.attachments?.length
-  )
-    return ''
+  if (!chatMemoryActive(s.settings)) return ''
+  const input = localAnswer(s, j)
+  if (!input || input.memoryControl) return ''
   const approved = entries(s, j.compose.channel)
     .filter(
       (entry) =>

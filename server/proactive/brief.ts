@@ -2,6 +2,7 @@ import { taskDeadline, type BriefItem, type Message, type Task } from '../../sha
 import type { SourceItem } from '../../shared/connectors.ts'
 import { localBrief } from '../brief.ts'
 import { citation } from '../context.ts'
+import { workBriefPolicy } from '../memory/work.ts'
 import { agenda } from '../structured.ts'
 import { zoned } from '../time.ts'
 import type { Job, Store } from '../store.ts'
@@ -53,6 +54,8 @@ export function renderUpdate(
   const { timezone: zone, name } = s.settings
   const daily = j.mode === 'brief'
   const itemsById = new Map(rows.map((i) => [i.id, i]))
+  const policy = workBriefPolicy(s, j.compose.channel, j.model)
+  const evidence = (task: Task) => task.finding?.sources.map((i) => itemsById.get(i.id) || i) || []
   const pending = daily
     ? s
         .all('tasks')
@@ -63,9 +66,18 @@ export function renderUpdate(
             t.finding?.sources.every((i) => itemsById.has(i.id)),
         )
     : changes.urgent
-  const ranked = pending.toSorted((a, b) => sortByPriority(a, b, zone))
+  const ranked = policy.rank(
+    pending.toSorted((a, b) => sortByPriority(a, b, zone)),
+    evidence,
+  )
   const visible = ranked.slice(0, 3)
-  const events = calendarItems(s, j, rows, now, visible)
+  const events = calendarItems(
+    s,
+    j,
+    rows.filter((i) => i.kind === 'event' && policy.attention(i) !== 'quiet'),
+    now,
+    visible,
+  )
   const calendar = agenda(events, zone, now)
   const sources = new Map(events.map((i) => [i.id, citation(i)]))
   const entries: BriefItem[] = visible.map((t) => {
@@ -101,11 +113,19 @@ export function renderUpdate(
     : []
   const ordered = [...reviews, ...entries, ...open]
   const main = ordered.slice(0, 3)
-  const more = [
+  const shown = new Set(main.map((i) => i.task))
+  const other = daily
+    ? []
+    : policy.rank(
+        changes.added.filter((t) => !t.priority),
+        evidence,
+      )
+  const extra = new Set([
     ...ordered.slice(3).flatMap((i) => (i.task ? [i.task] : [])),
     ...ranked.slice(3).map((t) => t.id),
-    ...changes.added.filter((t) => !daily && !t.priority).map((t) => t.id),
-  ].slice(0, 3)
+    ...other.map((t) => t.id),
+  ])
+  const more = [...extra].filter((id) => !shown.has(id)).slice(0, 3)
   if (!calendar && !main.length) return
   const hour = zoned(now, zone).hour
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'

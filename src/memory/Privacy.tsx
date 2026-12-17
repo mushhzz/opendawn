@@ -39,7 +39,7 @@ export function HistorySetting({ account = false }: { account?: boolean }) {
           <Explain title="chat history">
             Relevant messages can go to your selected model, including an online model. Coding sessions, private
             task replies and archived channels stay separate. Switching this off keeps the current conversation in
-            context and turns off memory generation.
+            context. It turns off memory generation and all work memory options.
           </Explain>
         </div>
       </div>
@@ -73,11 +73,11 @@ export function GenerationSetting() {
             ? (prefs.generateMemory ? 'Paused. ' : '') + unavailable
             : 'Review suggestions based on preferences you type in chat.'}{' '}
           <Explain title="memory generation">
-            OpenDawn checks for simple statements like “I prefer concise answers.” Only writing style, English
-            spelling, units and time format qualify. No model reads your chats to find them. Approve a suggestion
-            in Memory to use it in ordinary local Ollama replies in that channel. Turning off generation, history
-            or saved memories discards pending suggestions and pauses approved ones. Turning generation back on
-            resumes them.
+            Only writing style, English spelling, units and time format qualify by default. A local matcher checks
+            statements like “I prefer concise answers.” Review them in Memory before use in local Ollama replies in
+            that channel. Work suggestions require a separate opt-in there. Turning off generation discards all
+            pending suggestions, pauses approved suggestions and turns off work suggestions. Re-enable each option
+            to resume.
           </Explain>
         </div>
       </div>

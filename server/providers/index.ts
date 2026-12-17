@@ -43,6 +43,8 @@ export async function* streamModel(data: ModelRequest): AsyncGenerator<string> {
   data.signal?.throwIfAborted()
   validate(data)
   const id = data.config.provider
+  if (data.localEndpoint !== undefined && id !== 'openai' && id !== 'ollama')
+    throw new ModelError('This request can only use the trusted local model.')
   const deadline = AbortSignal.timeout(10 * 60 * 1000)
   const signal = data.signal ? AbortSignal.any([data.signal, deadline]) : deadline
   const json = data.responseFormat === 'json'
