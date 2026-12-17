@@ -62,6 +62,8 @@ test(
       assert.equal(calls.length, 1)
       assert.doesNotMatch(JSON.stringify(calls[0].messages), /Mira Reed/)
       assert.match(await send('And who owns it?'), /Rowan Hill/)
+      assert.match(await send('And who leads it?'), /Nia Chen/)
+      assert.match(await send('What does she lead?'), /Nia Chen leads Atlas/)
       await app.close()
       app = await open()
       assert.match(await send('Remind me who owns Atlas'), /Rowan Hill/)

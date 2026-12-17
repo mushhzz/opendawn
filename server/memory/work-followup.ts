@@ -7,19 +7,22 @@ import { roleEvidence } from './work-roles.ts'
 import { availableFacts } from './work-store.ts'
 import { workAccess } from './work-access.ts'
 
-type LastAnswer = { input: string; output?: string; ticket: string }
-const lastAnswers = new WeakMap<Store, Map<string, LastAnswer>>()
+type LastAnswer = { input: string; output?: string; job?: string; ticket: string }
+const lastAnswers = new WeakMap<Store, Map<string, LastAnswer[]>>()
+const maxFollowUps = 4
 
-/** Keep only the IDs of the most recent successful private answer and its
- * fingerprint. No historic model text is ever used as relationship evidence. */
-function setLast(s: Store, channel: string, answer: LastAnswer) {
-  const byChannel = lastAnswers.get(s) || new Map<string, LastAnswer>()
-  byChannel.set(channel, answer)
+/** Keep only IDs and fingerprints. Starting a new subject replaces the
+ * chain. Never drop its anchor to extend a pronoun beyond the limit. */
+function setLast(s: Store, channel: string, answer: LastAnswer, prior?: string) {
+  const byChannel = lastAnswers.get(s) || new Map<string, LastAnswer[]>()
+  const chain = prior ? (byChannel.get(channel) ?? []) : []
+  if (prior && (chain.at(-1)?.input !== prior || chain.length >= maxFollowUps)) byChannel.delete(channel)
+  else byChannel.set(channel, [...chain, answer])
   lastAnswers.set(s, byChannel)
 }
 
-export function rememberAnswer(s: Store, j: Job, ticket: string) {
-  if (j.input) setLast(s, j.compose.channel, { input: j.input, output: j.output, ticket })
+export function rememberAnswer(s: Store, j: Job, ticket: string, prior?: string) {
+  if (j.input) setLast(s, j.compose.channel, { input: j.input, output: j.output, job: j.id, ticket }, prior)
 }
 
 function statementPlan(s: Store, channel: string, input: string): Recall | undefined {
@@ -49,34 +52,53 @@ export function fingerprint(token: string, plan: Recall, prior?: string) {
 }
 
 export function priorFocus(s: Store, channel: string, id: string, token: string) {
-  const last = lastAnswers.get(s)?.get(channel)
-  if (!last) return
+  const chain = lastAnswers.get(s)?.get(channel)
+  if (!chain) return
   // Check relative to this input, even if another job has since been queued.
-  const [reply, question] = s.db
+  const messages = s.db
     .prepare(
       "SELECT id FROM items WHERE kind='messages' AND json_extract(value,'$.channel')=? " +
         "AND rowid < (SELECT rowid FROM items WHERE kind='messages' AND id=?) " +
-        "AND NOT coalesce(json_extract(value,'$.internal'),0) ORDER BY rowid DESC LIMIT 2",
+        "AND NOT coalesce(json_extract(value,'$.internal'),0) ORDER BY rowid DESC LIMIT ?",
     )
-    .all(channel, id)
-  if (!reply || (last.output && reply.id !== last.output) || question?.id !== last.input) return
-  const previous = s.get('messages', last.input)
-  const receipt = s.get('messages', String(reply.id))
-  if (
-    !previous?.memoryControl ||
-    !directMessage(previous, channel) ||
-    !receipt?.memoryControl ||
-    receipt.status !== 'done' ||
-    receipt.role !== 'assistant' ||
-    receipt.link?.type !== 'memory' ||
-    receipt.edited ||
-    Date.now() - receipt.createdAt > 10 * 60_000
-  )
-    return
-  if (last.output) {
-    const job = s.jobForMessage(last.output)
-    if (job?.state !== 'finished' || job.input !== last.input || job.compose.text !== previous.text) return
+    .all(channel, id, 2 * chain.length)
+    .reverse()
+  let prior: { focus: NonNullable<Recall['focus']>; id: string } | undefined
+  for (const [n, last] of chain.entries()) {
+    const question = messages[2 * n]
+    const reply = messages[2 * n + 1]
+    if (!reply || (last.output && reply.id !== last.output) || question?.id !== last.input) return
+    const previous = s.get('messages', last.input)
+    const receipt = s.get('messages', String(reply.id))
+    if (
+      !previous?.memoryControl ||
+      !directMessage(previous, channel) ||
+      !receipt?.memoryControl ||
+      receipt.status !== 'done' ||
+      receipt.role !== 'assistant' ||
+      receipt.link?.type !== 'memory' ||
+      receipt.edited ||
+      Date.now() - receipt.createdAt > 10 * 60_000
+    )
+      return
+    if (last.output) {
+      const job = last.job && s.get('jobs', last.job)
+      if (
+        !job ||
+        job.state !== 'finished' ||
+        job.output !== last.output ||
+        job.input !== last.input ||
+        job.compose.channel !== channel ||
+        job.compose.text !== previous.text
+      )
+        return
+    }
+    // Rebuild the subject from saved evidence, never from a model's reply.
+    const plan: Recall | undefined = last.output
+      ? recallPlan(s, channel, previous.text, prior?.focus)
+      : statementPlan(s, channel, last.input)
+    if (!plan?.focus || fingerprint(token, plan, prior?.id) !== last.ticket) return
+    prior = { focus: plan.focus, id: last.input }
   }
-  const plan = last.output ? recallPlan(s, channel, previous.text) : statementPlan(s, channel, last.input)
-  if (plan?.focus && fingerprint(token, plan) === last.ticket) return { focus: plan.focus, id: last.input }
+  return prior
 }

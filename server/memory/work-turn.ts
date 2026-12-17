@@ -166,7 +166,7 @@ export async function workMemoryTurn(
       !s.db.prepare('SELECT 1 FROM work_capture WHERE source=? AND channel=?').get(input.id, input.channel)
     )
       return
-    return { input, recall: request.recall, endpoint: access.endpoint }
+    return { input, recall: request.recall, prior: request.prior, endpoint: access.endpoint }
   }
   signal.throwIfAborted()
   const current = valid()
@@ -175,7 +175,7 @@ export async function workMemoryTurn(
   // A complete saved assertion can answer a precise role question verbatim.
   // Don't ask a model to resolve a tie or infer a role from a bare link.
   if (recall?.answer) {
-    if (recall.focus) rememberAnswer(s, j, ticket)
+    if (recall.focus) rememberAnswer(s, j, ticket, current.prior)
     return response(recall.answer)
   }
   const local = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
@@ -206,7 +206,7 @@ export async function workMemoryTurn(
         Date.now() - started,
       )
       if (!suggest) {
-        if (recall?.focus && output.trim()) rememberAnswer(s, j, ticket)
+        if (recall?.focus && output.trim()) rememberAnswer(s, j, ticket, current.prior)
         return response(output.trim() || 'I couldn’t answer from your work memory.')
       }
       s.db.prepare('DELETE FROM work_capture WHERE source=?').run(input.id)

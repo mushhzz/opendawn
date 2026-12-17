@@ -77,7 +77,7 @@ export function workRequest(
   s: Store,
   c: Compose,
   inputId?: string,
-): { ticket: string; recall?: Recall } | undefined {
+): { ticket: string; recall?: Recall; prior?: string } | undefined {
   const { available, options, prefs, requestKey } = workAccess(s)
   if (!available) return
   if (options.suggest && chatMemoryActive(prefs) && workStatement(c.text))
@@ -91,7 +91,7 @@ export function workRequest(
   const prior = follow || candidate?.focus.role ? candidate : undefined
   if (follow && !prior) return
   const recall = recallPlan(s, c.channel, c.text, prior?.focus)
-  if (recall) return { ticket: fingerprint(requestKey, recall, prior?.id), recall }
+  if (recall) return { ticket: fingerprint(requestKey, recall, prior?.id), recall, prior: prior?.id }
 }
 
 export function workSubmission(s: Store, c: Compose, inputId?: string) {
