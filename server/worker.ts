@@ -1,3 +1,4 @@
+import { recordHostTick } from './host/index.ts'
 import { chatTools } from './chat-tools.ts'
 import { connectionTurn } from './connection-tools.ts'
 import { pluginTurn } from './plugin-chat.ts'
@@ -168,6 +169,7 @@ export class Worker {
       }
     }
     this.kick()
+    recordHostTick(this)
   }
   runRoutine(r: Routine, manual = true) {
     const s = this.store

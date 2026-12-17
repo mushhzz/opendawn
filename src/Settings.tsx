@@ -42,6 +42,7 @@ import { PluginMark } from './plugins/Marks.tsx'
 import { iconFor, accessLabel, availablePlugins, connected } from './plugins/registry.ts'
 import { MacTools } from './mac-tools/MacTools.tsx'
 import { MacPreferences } from './mac-tools/MacPreferences.tsx'
+import { HostSettings } from './host/HostSettings.tsx'
 import { CompanionSettings } from './companion/Settings.tsx'
 import { BrowserPrivacy } from './browser/BrowserPrivacy.tsx'
 import { GenerationSetting, HistorySetting, MemoryReview } from './memory/Privacy.tsx'
@@ -52,7 +53,7 @@ const sections: Record<Section, { icon: Icon; terms: string }> = {
   General: {
     icon: GearSix,
     terms:
-      'computers companion pairing phone goal progress make preview mobile devices tailscale menu bar status awake sleep login startup appearance theme light dark transcript width motion reduced usage model voice dictation instructions',
+      'computers linux host ssh scheduler overnight companion pairing phone goal progress make preview mobile devices tailscale menu bar status awake sleep login startup appearance theme light dark transcript width motion reduced usage model voice dictation instructions',
   },
   Plugins: {
     icon: SquaresFour,
@@ -221,6 +222,7 @@ function General({ select }: { select: (s: Section) => void }) {
       )}
       {computer && <MacTools />}
       {computer && <CompanionSettings />}
+      {computer && <HostSettings select={select} />}
       <MacPreferences />
       <SectionTitle>Appearance</SectionTitle>
       <Row title="Theme">

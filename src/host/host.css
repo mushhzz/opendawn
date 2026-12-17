@@ -1,0 +1,48 @@
+.host-settings,
+.host-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.host-settings {
+  padding: 14px 0;
+  font-size: 14px;
+}
+.host-settings > .row,
+.host-command {
+  flex-wrap: wrap;
+}
+.host-settings > .btn {
+  justify-self: start;
+}
+.host-settings p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.host-settings .host-warning {
+  color: var(--amber);
+}
+.host-settings summary {
+  cursor: pointer;
+  padding: 5px 0;
+  font-weight: 550;
+}
+.host-steps {
+  margin-top: 6px;
+}
+.host-command {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--field);
+}
+.host-command code {
+  flex: 1 1 215px;
+  min-width: 0;
+  font-size: 12px;
+}

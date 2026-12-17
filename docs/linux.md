@@ -1,95 +1,124 @@
-# Keep OpenDawn running on a Linux computer
+# Run OpenDawn while your laptop sleeps
 
-Use a personal Linux computer with local storage, a current systemd user manager and a stable Node installation. The user service runs the web app and its worker together. A browser can close while reminders and routines continue. The host must stay awake, its home directory must be mounted, and local models must remain available. Sleep, power loss and a locked encrypted home can delay work.
+Use a private Linux computer that stays awake. It runs the desktop, scheduler and worker together. You can close your browser, disconnect SSH and put your laptop to sleep. The Linux computer needs power, local storage, a mounted home directory and an available model. A locked encrypted home, sleeping host or stopped model server can delay work.
 
-**Use a computer you trust exclusively.** Other processes and users on that computer can access loopback services. OpenDawn’s desktop API assumes that local access is trusted. Avoid shared servers, publicly accessible tunnels and ephemeral build containers. Do not run OpenDawn as root.
+On a Mac, closing the app window keeps a local workspace running. **Open OpenDawn at login** starts it when you sign in. **Keep this Mac awake while OpenDawn works** delays idle sleep during active work for up to two hours. Neither setting wakes a sleeping Mac for a future reminder. See [Mac app preferences](mac.md#menu-bar-sleep-and-login).
 
-## Prepare the target
+**Choose one computer to run each schedule.** The Linux service has a separate workspace. It does not mirror your laptop, transfer sign-ins or take over a running job. For an existing workspace, [plan the move](#move-work-from-a-laptop) before enabling duplicate routines.
 
-Run commands from a clean, permanent checkout on Linux under the account that will own the workspace. Node 24.12 or newer with built-in SQLite is required. Use a current Node 24 or 26 release. The generator captures the actual Node executable and checkout paths. Regenerate the unit if either moves.
+Use a trusted, single-user host. Local processes on a computer with desktop access can use the full API. Avoid shared servers, network drives, public tunnels and ephemeral containers. Run OpenDawn under a regular user account.
+
+## 1. Prepare the Linux computer
+
+Use a current systemd user manager and a stable Node 24.12+ or 26 installation with built-in SQLite. Run these commands in a clean, permanent OpenDawn checkout **on Linux**. The service records the actual Node executable and checkout paths.
 
 ```sh
 node --version
 npm ci
 npm run build
-node scripts/linux/unit.mjs --check
+node scripts/linux/host.mjs --check
 node scripts/linux/unit.mjs
 ```
 
-The last two commands only check files and print a proposed unit. No model, port or systemd service is started. The check looks for the application, Express and production client entry assets. It does not verify host uptime, port availability or model readiness.
+The last two commands are read-only. The first checks the checkout, production entry assets, private paths and existing SQLite worker guard. On Linux it looks for port conflicts in the kernel’s TCP listener tables. It never reserves a port. If the tables are unavailable, check the three ports yourself with `ss -lnt`. The second command prints the exact proposed unit. On another OS, these commands are previews only.
 
-The app also reads a checkout-local `.env` at startup. Review it before deployment. Keep secrets and connector keys out of the unit and protect any configuration file containing them. Start with a clean configuration. Account sign-ins and Mac-only integrations such as Apple Calendar through EventKit do not transfer automatically. Optional browser and speech features need the [browser setup](browser.md) and [voice setup](voice.md) on the Linux machine. Running without a graphical session limits interactive browser features.
+Start without a checkout-local `.env`. If you need one, create it on the host, keep it private to the service user with mode 0600 and avoid links. The server loads it at startup. The diagnostic checks its permissions without reading its contents. Keep credentials out of the unit, terminal history, bug reports and repository. Configure [browser](browser.md) and [voice](voice.md) dependencies separately on Linux if needed. Interactive browser features may need a graphical session.
 
-## Keep the model local
+| Resource      | Default on Linux                                        | Behavior                                                           |
+| ------------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
+| Desktop       | `127.0.0.1:4419`                                        | Separate from the Mac app on 4417 and development on 4418          |
+| Phone gateway | `127.0.0.1:4429`                                        | Off until explicitly enabled in this workspace                     |
+| Ollama        | `127.0.0.1:11434`                                       | Runs independently on Linux                                        |
+| Workspace     | `$XDG_STATE_HOME/opendawn` or `~/.local/state/opendawn` | Created by systemd with mode 0700 and a file creation mask of 0077 |
 
-Follow [Ollama’s Linux instructions](https://docs.ollama.com/linux) for the host and GPU. In the environment of the **Ollama server**, set `OLLAMA_HOST=127.0.0.1:11434` and `OLLAMA_NO_CLOUD=1`. Restart Ollama after changing its service configuration. See [Ollama’s configuration and local-only mode](https://docs.ollama.com/faq). Keep this endpoint private.
+For custom ports, append the same `--port 5419 --phone-port 5429` options to every `host.mjs` and `unit.mjs` command and adjust the SSH tunnel. Use distinct unused ports between 1024 and 65535. The user manager and your shell must agree on [the state directory](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) and [the %S specifier](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html).
+
+### Install the model on the host
+
+Follow [Ollama’s Linux instructions](https://docs.ollama.com/linux) for the host and GPU. Set `OLLAMA_HOST=127.0.0.1:11434` and `OLLAMA_NO_CLOUD=1` in the **Ollama server’s environment**. Restart Ollama after changing its configuration and verify that it starts independently at boot. See [Ollama’s FAQ](https://docs.ollama.com/faq).
 
 ```sh
 ollama pull qwen3.5:4b
 ollama list
-OPENDAWN_LOCAL_ONLY=1 OPENDAWN_OLLAMA_URL=http://127.0.0.1:11434 npm run doctor -- --require-local
 ```
 
-Model downloads require network access. The doctor command checks the configured loopback catalogs. Select an installed Ollama model in **Settings → Models** and test a short conversation. The unit sets `OPENDAWN_LOCAL_ONLY=1` to disable hosted model adapters and Stripe. This setting still permits network use by configured sources, browsing and search. Leave those features unconfigured for an offline workspace.
+The download needs internet access. The generated OpenDawn unit sets `OPENDAWN_LOCAL_ONLY=1` to disable hosted models and Stripe. Configured sources, web browsing and search can still use the network. For offline operation, leave those features disconnected.
 
-## Choose a workspace and ports
-
-| Resource               | Linux service default                                       | Why it matters                                                                                    |
-| ---------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Desktop                | `127.0.0.1:4419`                                            | Can coexist with a Mac app on 4417 and a development server on 4418.                              |
-| Optional phone gateway | `127.0.0.1:4429`                                            | Remains off until enabled from the Linux workspace. The standard checkout uses 4427.              |
-| Ollama                 | `127.0.0.1:11434`                                           | Uses the Linux host’s own local models.                                                           |
-| Data                   | `$XDG_STATE_HOME/opendawn` or `~/.local/state/opendawn` | Private profile created by the user manager with directory mode 0700 and file creation mask 0077. |
-
-The profile follows systemd’s [user state directory](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) and [%S specifier](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html). The Linux service starts a separate workspace from `npm start` and the Mac app. A different port alone does not isolate two instances using the same data directory. Use one writer per profile. Do not live-sync an active SQLite directory or duplicate schedules across computers. To avoid maintaining two sets of reminders, designate one computer to run them.
-
-For custom ports, append the same `--port 5419 --phone-port 5429` options to each generator command. Check both ports are free on the Linux machine and the desktop port is free on the machine used for an SSH tunnel.
-
-## Install only after reviewing the unit
-
-First create a new file and check it with the [systemd verifier](https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html). The generator refuses existing paths, including symlinks. If a service already exists, generate a separate proposal and compare with the installed version.
+## 2. Create and review the user service
 
 ```sh
+node scripts/linux/host.mjs --prepare
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-mkdir -p "$unit_dir"
-node scripts/linux/unit.mjs --write "$unit_dir/opendawn.service"
 systemd-analyze --user verify "$unit_dir/opendawn.service"
 cat "$unit_dir/opendawn.service"
 ```
 
-When ready, activate the service **on Linux**.
+**Prepare** repeats the checks and creates the user unit with mode 0600. It creates missing configuration directories and refuses existing files or links. It never starts or enables anything, changes login settings, opens a listener or copies data. If a unit already exists, [review an update](#update-stop-or-roll-back) separately.
+
+When satisfied, activate the reviewed service on Linux.
 
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now opendawn.service
-systemctl --user status opendawn.service
-curl --fail http://127.0.0.1:4419/api/health
+loginctl show-user "$USER" --property=Linger
 ```
 
-For boot and logout operation, inspect `loginctl show-user "$USER" --property=Linger`. If lingering is off and the owner wants **all this user’s enabled services** to run outside login sessions, `loginctl enable-linger "$USER"` is a separate, optional administrative choice. See [loginctl](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html). It cannot wake a sleeping computer. Test the service after a reboot and logout on the target. Check that Ollama starts independently.
+For unattended startup at boot and after logout, the user manager needs lingering. If it is off and you want **all this user’s enabled services** to run outside login sessions, enable it separately with `loginctl enable-linger "$USER"`. This can require administrative approval. [Lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) cannot keep hardware awake. Check the host’s power policy.
 
-## Connect from a Mac
-
-Use an existing trusted SSH connection. Run the following command on the Mac, substituting your own account and Linux hostname. Leave the session open.
+## 3. Verify operation
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:4419:127.0.0.1:4419 user@linux-host
+node scripts/linux/host.mjs --status
 ```
 
-Open [the Linux workspace](http://127.0.0.1:4419/) in a browser. The local and remote desktop ports must match for OpenDawn’s Host and origin checks. This tunnel grants full desktop access to local processes on the Mac. Close it with Control-C when done. Files, projects and models are on the Linux host.
+Use **--status** while the service runs and **--check** while it is stopped. A running writer or occupied desktop port correctly prevents a second launch. Before each service start, a preflight checks the selected private profile, permissions, loopback settings and conflicting listeners. The application acquires its own exclusive SQLite guard for the entire run, including the interval after preflight.
 
-For optional mobile access, use [the private phone companion](companion.md) on the **Linux** workspace. Use the exact command it displays, targeting `http://127.0.0.1:4429` by default. The user unit never starts a proxy. Never forward the desktop API or Ollama through Tailscale Serve or Funnel.
+The status report checks the installed unit, systemd activation and enablement, login lingering, the active writer’s guard, the live private desktop, the last completed scheduler check, background work and the selected Ollama listing. A scheduler check older than 30 seconds is stale. A paused schedule setting means the app can answer while reminders remain paused. A local API using credentials needs a manual model test. The report never signs into an account or sends a model prompt.
 
-## Maintain or stop the service
+Add `--json` for a bounded report with fixed messages and no account data, hostnames, workspace identifiers or response bodies. A failed check exits with code 1. Warnings need review. A successful report cannot guarantee power, a successful model reply, folder availability or a future boot. The basic `/api/health` endpoint alone confirms only the desktop process.
 
-- Check recent messages with `journalctl --user -u opendawn.service -n 60`. Treat logs as private. Check Node paths, model availability and occupied ports first.
-- Before stopping OpenDawn, stop any foreground Tailscale Serve proxy. For updates, run `systemctl --user stop opendawn.service`, back up the complete private profile and its key material, then update the checkout. Run `npm ci`, `npm run build` and `node scripts/linux/unit.mjs --check`. Review changed paths or unit settings, reload the user manager after unit changes and run `systemctl --user start opendawn.service`. Verify health and the selected model.
-- To stop automatic startup and leave data intact, use `systemctl --user disable --now opendawn.service`. If removing the unit, remove only the reviewed user file and run `systemctl --user daemon-reload`. Only undo lingering if you enabled it for OpenDawn and no other user services rely on it.
+## 4. Connect from the laptop
 
-## Check the generator without an installation
+Use your existing trusted SSH connection. Replace `user@linux-host` with your account and host, verify the SSH host key and leave this command running on the laptop.
 
 ```sh
-node --test tests/linux-unit.test.ts
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:4419:127.0.0.1:4419 user@linux-host
 ```
 
-The tests generate and validate units inside disposable paths with synthetic application files. They check separate ports, private permissions, escaped paths, conflicting options, incomplete builds and refusal to overwrite files. They do not install units, call systemctl, create a workspace, query accounts or open a listening socket.
+Open [the Linux workspace](http://127.0.0.1:4419/) in a browser. Both desktop port numbers must match for Host and origin checks. If the tunnel fails, resolve the conflict before opening the page. Do not assume that an unrelated process on that port is OpenDawn. The tunnel grants full desktop access to local processes on the laptop. Control-C closes it. Reconnect after sleep.
+
+1. Open **Settings → General → Computers → Open → Workspace host**. Check for **Linux user service** and a running scheduler. The panel refreshes while visible. **Check host** also checks the selected Ollama catalog on demand. **Current session** means the server could not confirm the generated Linux unit.
+2. In **Settings → Models**, select an installed model and use **Test model** to verify a real reply. In **Settings → Notifications**, check the time zone, quiet hours and **Work in the background**.
+3. Try a harmless one-time reminder due in a few minutes. Disconnect SSH and put the laptop to sleep. Reconnect later and check the conversation and **Tasks → Scheduled**. Test again after logging out of Linux and after a host reboot.
+
+## Move work from a laptop
+
+1. On the source, save unfinished edits, let jobs finish and review pending actions. Pause the schedules you plan to move. To pause all scheduled work, turn off **Work in the background** in **Settings → Notifications**. If retiring the Mac workspace, turn off **Open OpenDawn at login** and quit the app.
+2. Start fresh on Linux. For selected history, use **Settings → Account → Export workspace** on the source. In the Linux workspace, use [Import chats](past-chats.md) to preview and select conversations from that private JSON file. This imports eligible text only. Recreate schedules, tasks, files and preferences you still need. Protect the export as private data.
+3. Reconnect required folders, projects and accounts on Linux. Files must be accessible there while the laptop sleeps. Mac-only EventKit and TextEdit integrations stay on the Mac. Review OAuth callback requirements for each connector before relying on a tunneled browser.
+4. Enable the chosen schedules only on the destination. Check their times and next runs. For rollback, pause the Linux schedules and stop the service before resuming the source. Inspect any activity that happened during the transition.
+
+Never live-sync SQLite, run two writers on one profile, remove a worker guard to force a start or start a second copy of a restored profile. A second port does not isolate shared data. A copied database can retain queued jobs, grants, private paths and account state. For disaster recovery, keep a private encrypted backup of the complete **stopped** profile and its matching key material. A JSON export cannot restore a complete workspace.
+
+## Phone access and restarts
+
+Set up [Phone access](companion.md) in the **Linux** workspace. Revoke old pairings on the source when retiring it. Pair again on the destination. Use the exact private Tailscale Serve command the destination displays, targeting only the phone gateway on `127.0.0.1:4429` by default. **Never publish the desktop API, Ollama or a whole checkout. Never use Funnel.**
+
+Run foreground Serve on the host in a session that will survive laptop disconnection, for example a host-side terminal multiplexer. An ordinary SSH shell can close when the laptop sleeps. Stop Serve with Control-C before stopping OpenDawn or disabling phone access, and verify `tailscale serve status`. After a restart a prior grant can reopen the loopback gateway. Check Phone access before restarting Serve manually. A busy local phone port can leave the desktop running and the gateway unavailable.
+
+The worker checks due work about every ten seconds. Missed recurring slots collapse to one eligible run. Interrupted local inference can resume. Interrupted hosted requests and browser sessions stop. An interrupted approved external action is never replayed automatically. Check its destination before retrying. See [runtime limits](routines.md#runtime-limits).
+
+## Update, stop or roll back
+
+- **Diagnose** with `node scripts/linux/host.mjs --status`. Review `journalctl --user -u opendawn.service -n 60` privately if needed. The unit retries failures after ten seconds, with a limit of five starts in two minutes. Correct repeated failures before using `systemctl --user reset-failed opendawn.service` and starting it again.
+- **Update** by stopping Serve, then running `systemctl --user stop opendawn.service`. Back up the stopped workspace and matching key material. Update the checkout, run `npm ci`, `npm run build` and `node scripts/linux/host.mjs --check`. Regenerate the unit if Node, the checkout path or service settings changed.
+- **Compare** an older unit with a separate proposal using `node scripts/linux/unit.mjs --write ./opendawn-proposed.service`. Review the private diff locally. Install the reviewed replacement with mode 0600, keep the previous copy for rollback and run `systemctl --user daemon-reload`. Start with `systemctl --user start opendawn.service` and repeat the checks above.
+- **Disable** with `systemctl --user disable --now opendawn.service` after stopping Serve. This leaves data intact. Remove only the reviewed user unit if desired, then reload the user manager. Undo lingering only if you enabled it for OpenDawn and no other user services depend on it.
+
+## Test without a Linux installation
+
+```sh
+node --test tests/linux-unit.test.ts tests/linux-host.test.ts tests/host.test.ts
+```
+
+The tests use temporary checkouts, disposable SQLite profiles, simulated systemd and login responses, loopback fixtures and synthetic model catalogs. They do not start system services, access real accounts or alter login or power settings. Actual boot, logout, hardware sleep, Tailscale access and inference still need verification on the chosen host.

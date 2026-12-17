@@ -14,6 +14,7 @@ import { routes } from './routes.ts'
 import type { Message } from '../shared/app.ts'
 import { installMacTools } from './mac-tools/index.ts'
 import { installCompanion } from './companion/index.ts'
+import { installHost } from './host/index.ts'
 import { Worker, type Stream } from './worker.ts'
 
 export interface ServerOptions {
@@ -161,6 +162,7 @@ export async function application(options: ServerOptions = {}) {
   app.use('/api/preview', preview.router)
   const companion = installCompanion(app, worker, { clientRoot: options.clientRoot })
   const releaseMacTools = installMacTools(app, worker)
+  installHost(app, worker)
   const releaseRoutes = routes(app, worker)
   let closeDev: (() => Promise<void>) | undefined
   if (options.dev) {

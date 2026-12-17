@@ -21,14 +21,15 @@ function fixture(t: TestContext, name = 'private %S $HOME checkout') {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'opendawn-unit-')))
   t.after(() => rmSync(temp, { recursive: true, force: true }))
   const root = join(temp, name)
-  for (const dir of ['scripts/linux', 'server', 'node_modules/express', 'dist/client/assets'])
+  for (const dir of ['scripts/linux', 'server/host', 'node_modules/express', 'dist/client/assets'])
     mkdirSync(join(root, dir), { recursive: true })
   const script = join(root, 'scripts/linux/unit.mjs')
   copyFileSync(new URL('../scripts/linux/unit.mjs', import.meta.url), script)
+  copyFileSync(new URL('../scripts/linux/host.mjs', import.meta.url), join(root, 'scripts/linux/host.mjs'))
   writeFileSync(join(root, 'package.json'), '{"name":"opendawn","type":"module"}')
   writeFileSync(join(root, '.env'), 'OPENDAWN_GOOGLE_CLIENT_SECRET=fixture-private-secret\n')
   writeFileSync(join(root, 'node_modules/express/package.json'), '{}')
-  for (const entry of ['server/main.ts', 'server/app.ts'])
+  for (const entry of ['server/main.ts', 'server/app.ts', 'server/host/index.ts'])
     writeFileSync(join(root, entry), 'throw new Error("service was executed")')
   const client = join(root, 'dist/client')
   writeFileSync(
@@ -140,6 +141,15 @@ test('incomplete checkouts and ambiguous service arguments fail before any write
   assert.equal(existsSync(output), false)
   rmSync(join(client, 'index.html'))
   assert.match(run('--check').stderr, /Missing dist\/client\/index\.html/)
+})
+
+test('a generated service cannot be written without its startup preflight and status API', (t) => {
+  const { output, root, run } = fixture(t)
+  rmSync(join(root, 'scripts/linux/host.mjs'))
+  assert.match(run('--write', output).stderr, /Missing scripts\/linux\/host.mjs/)
+  assert.equal(existsSync(output), false)
+  rmSync(join(root, 'server/host/index.ts'))
+  assert.match(run('--check').stderr, /Missing server\/host\/index.ts/)
 })
 
 test('line breaks in checkout paths cannot inject directives into a generated unit', (t) => {
