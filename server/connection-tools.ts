@@ -6,6 +6,8 @@ import { isRemote } from '../shared/goals.ts'
 import type { Connectors } from './connectors/index.ts'
 import type { Job, Store } from './store.ts'
 import type { Stream } from './worker.ts'
+import { hostedMcp } from '../shared/mcp-catalog.ts'
+import { requestText } from './plugin-targets.ts'
 
 type Service = { key: string; title: string; kind: SourceKind; names: RegExp; matches: (c: Connector) => boolean }
 const services: Service[] = [
@@ -82,6 +84,8 @@ const operation = z.object({ action: z.enum(['status', 'setup', 'test']) }).stri
 function target(s: Store, j: Job, list: Connector[]) {
   const text = j.compose.text.trim()
   if (text.length > 600 || /[\n`]|https?:\/\//.test(text)) return
+  const unquoted = requestText(text)
+  if (!control.test(unquoted) && !probe.test(unquoted)) return
   const previous = s.all('messages')
   const last = previous
     .slice(
@@ -90,20 +94,44 @@ function target(s: Store, j: Job, list: Connector[]) {
     )
     .findLast((m) => m.channel === j.compose.channel && !m.internal)
   const linked = last?.role === 'assistant' && last.link?.type === 'plugins' ? last.link.id : undefined
-  const options = services.concat(
-    list
-      .filter((c) => c.kind === 'mcp')
-      .map((c) => ({
-        key: c.id,
-        title: c.name,
-        kind: 'tool' as const,
-        names: new RegExp('(?:^|\\s)' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s,.?!])', 'iu'),
-        matches: (v: Connector) => v.id === c.id,
-      })),
+  const notionOrigin = hostedMcp.find((p) => p.id === 'notion')?.url
+  const hostedNotion =
+    /\bmcp\b/i.test(unquoted) ||
+    (linked === 'oauth-notion' && !/\bnotion\b/i.test(unquoted)) ||
+    (!list.some((c) => c.kind === 'notion') &&
+      list.some((c) => c.kind === 'mcp' && c.oauth && notionOrigin && c.origin === new URL(notionOrigin).origin))
+  const hosted: Service[] = hostedMcp
+    .filter((p) => p.id !== 'notion' || hostedNotion)
+    .map((p) => ({
+      key: 'oauth-' + p.id,
+      title: p.name + (p.id === 'notion' ? ' MCP' : ''),
+      kind: 'tool',
+      names: new RegExp('\\b' + p.name + '\\b', 'i'),
+      matches: (c) =>
+        c.kind === 'mcp' &&
+        (c.name.toLowerCase() === p.name.toLowerCase() || Boolean(c.oauth && c.origin === new URL(p.url).origin)),
+    }))
+  const options = services
+    .filter((s) => s.key !== 'notion' || !hostedNotion)
+    .concat(
+      hosted,
+      list
+        .filter((c) => c.kind === 'mcp' && !hostedMcp.some((p) => c.name.toLowerCase() === p.name.toLowerCase()))
+        .map((c) => ({
+          key: c.id,
+          title: c.name,
+          kind: 'tool' as const,
+          names: new RegExp('(?:^|\\s)' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s,.?!])', 'iu'),
+          matches: (v: Connector) => v.id === c.id,
+        })),
+    )
+  const all = options.filter((v) => v.names.test(unquoted))
+  const matched = all.filter(
+    (v) =>
+      !all.some(
+        (specific) => specific !== v && specific.title.length > v.title.length && v.names.test(specific.title),
+      ),
   )
-  const unquoted = text.replace(/[“"][^"”]*["”]/g, '')
-  const matched = options.filter((v) => v.names.test(unquoted))
-  if (!control.test(unquoted) && !probe.test(unquoted)) return
   // Ordinary requests for content keep their existing scoped lookup path.
   if (
     /\b(?:from|about|search|find|summari[sz]e|list|show|latest|recent|overdue|due|yesterday|tomorrow|today|unread|e-?mails?|messages?|files?|issues?|tickets?|pull requests?|pages?|reports?|builds?|meetings?|appointments?|events?|tasks?|results?|working on|test cases?)\b/i.test(
@@ -209,6 +237,11 @@ export async function connectionTurn(
   const connections = kit.list().filter(matches)
   const link: Message['link'] = { type: 'plugins', id: key, title }
   const answer = (text: string) => ({ text, link })
+  if (!connections.length && key.startsWith('oauth-'))
+    return answer(
+      title +
+        ' isn’t connected. Open its OAuth page and review access in your browser. I’ll ask before running any tool.',
+    )
   if (!connections.length)
     return answer(
       title +

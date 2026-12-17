@@ -1,6 +1,7 @@
 import type { ChatLink, Compose, Message } from '../shared/app.ts'
 import { parseHandoff } from './projects/handoff.ts'
 import type { Projects } from './projects/index.ts'
+import { hostedMcp } from '../shared/mcp-catalog.ts'
 import { entity, short, type Store } from './store.ts'
 
 interface Shortcut {
@@ -117,6 +118,21 @@ export function shortcut(s: Store, c: Compose, projects?: Projects): Shortcut | 
     .replace(/^(?:(?:hey )?opendawn[, ]+|please |(?:will|can|would|could) you |i(?:'d|’d) like you to )+/i, '')
     .replace(/[.!?]+$/, '')
   if (!text || /\n/.test(text)) return
+  if (
+    s.need('channels', c.channel).kind !== 'session' &&
+    !/\b(?:do not|don['’]t|never|avoid) (?:open|show|use|list)\b/i.test(text) &&
+    /\boauth\b/i.test(text) &&
+    /\b(?:list|where|show|browse|find|see|open|available|options|directory|catalog)\b/i.test(text) &&
+    !hostedMcp.some((p) => text.toLowerCase().includes(p.name.toLowerCase())) &&
+    !/\b(?:code|implementation|example|token|secret|client id)\b/i.test(text)
+  )
+    return {
+      text:
+        'Go to Plugins → OAuth for direct sign-ins and ' +
+        hostedMcp.length +
+        ' hosted MCP services. Apps that need registration are listed separately.',
+      link: { type: 'plugins', id: 'oauth', title: 'OAuth connections' },
+    }
   if (
     s.need('channels', c.channel).kind !== 'session' &&
     /^(?:(?:clean|clear|tidy)(?: up| out)?|organize|organise|triage|sort|declutter|archive|open|show(?: me)?|review|go through|help me (?:sort|triage|clean|clear))\b.{0,75}\b(?:inbox|recent mail|recent e-?mails|newsletters)\b/i.test(

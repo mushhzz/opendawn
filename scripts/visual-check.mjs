@@ -251,6 +251,18 @@ try {
     await click(p.locator('.chat-header'), 'Plugins')
     await p.locator('.dp-browse').waitFor()
   })
+  const oauth = async (page) => {
+    await settings('Plugins')(page)
+    await page.getByRole('button', { name: /^Connect with OAuth/ }).click()
+    await page.getByRole('heading', { name: 'Connect with OAuth' }).waitFor()
+  }
+  await render('oauth', 1280, 840, '/', oauth)
+  await render('phone-oauth', 320, 720, '/', oauth, 'dark')
+  await render('oauth-provider', 1200, 800, '/', async (page) => {
+    await oauth(page)
+    await page.locator('.dp-grid').getByRole('button', { name: /Linear/ }).click()
+    await page.getByRole('link', { name: 'Continue with Linear' }).waitFor()
+  })
   await render('models', 1440, 810, '/', settings('Models'))
   await render('past', 1200, 800, '/', async (p) => {
     await settings('Memory')(p)

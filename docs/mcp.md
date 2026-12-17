@@ -12,6 +12,12 @@ The [hosted directory](../shared/mcp-catalog.ts) includes Airtable, Amplitude, A
 
 Choose the direct Notion plugin for a single page and optional briefings. Choose Notion MCP to review individual tool calls exposed by the hosted service. MCP tools never run during automatic checks.
 
+## Ask in chat
+
+Type “Show me the OAuth connection list” for a link to the directory or “Connect Linear” for a specific setup page. Browser consent is always yours. Testing an MCP connection in chat reports the saved tool list without starting a server or running a tool.
+
+Once connected, try “Find my open issues in Linear.” Use the connection name if you have multiple accounts. OpenDawn gives the selected model your current message and a limited set of relevant tool definitions for that connection. The model can propose one call. Review the server, tool and arguments in chat before choosing **Allow once**, **Edit** or **Decline**. Results of an approved call can be summarized by your selected model. Claude Code and Codex can propose a call as structured text. Their own command and tool execution stays disabled.
+
 ## Add your own server
 
 Open **Plugins → My plugins → Add custom connector**.

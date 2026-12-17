@@ -1,4 +1,5 @@
 import { normalizeBrowserUrl } from '../shared/browser.ts'
+import { noProposal, pluginScope, requestText } from './plugin-targets.ts'
 import {
   type Compose,
   type ArtifactKind,
@@ -151,7 +152,9 @@ export function actionType(c: Compose) {
     )
   )
     return 'event'
-  if (/\b(?:use|run|call|invoke)\b.{0,60}\b(?:MCP|tool)\b/i.test(s)) return 'tool'
+  const instruction = requestText(s)
+  if (!noProposal.test(instruction) && /\b(?:use|run|call|invoke)\b.{0,60}\b(?:MCP|tool)\b/i.test(instruction))
+    return 'tool'
 }
 export function requestedUrl(text: string) {
   const exact = text.match(/^(?:read\s+)?<(https?:\/\/[^<>\s]+)>/i)
@@ -490,6 +493,7 @@ export function enqueue(
   opts: {
     /** Only set by the ordinary desktop text route, never retries, jobs or voice. */
     desktopChat?: boolean
+    chatConnections?: () => import('../shared/connectors.ts').Connector[]
     projects?: Projects
     consumeResearch?: (token: string) => Job['research']
     handoffGuard?: string
@@ -692,7 +696,8 @@ export function enqueue(
       !threadOnly &&
       plainChat(store, c),
     )
-    if (desktopChat && input) {
+    const scoped = desktopChat && opts.chatConnections ? pluginScope(c.text, opts.chatConnections()) : undefined
+    if (desktopChat && !scoped && input) {
       const suggestion = suggestChatMemory(store, input)
       if (suggestion)
         return finish(
@@ -706,6 +711,7 @@ export function enqueue(
         )
     }
     if (
+      !scoped &&
       !c.past &&
       !opts.routine &&
       !opts.approvedUrl &&
@@ -739,7 +745,7 @@ export function enqueue(
         )
       }
     }
-    if (input && !c.past && !direct && !opts.routine && !opts.scheduled && channel.kind !== 'session') {
+    if (!scoped && input && !c.past && !direct && !opts.routine && !opts.scheduled && channel.kind !== 'session') {
       const parts = splitObjective(c, (text) => actionType({ text, channel: c.channel }) || makeKind(text))
       if (parts) {
         const summary = store.addMessage({
@@ -761,14 +767,16 @@ export function enqueue(
     }
     const reference =
       opts.reference ||
-      (!c.past && !opts.routine && !opts.scheduled && !opts.approvedUrl && !opts.objective && !direct
+      (!scoped && !c.past && !opts.routine && !opts.scheduled && !opts.approvedUrl && !opts.objective && !direct
         ? followUp(store, c, task, makeKind, Boolean(actionType(c)))
         : undefined)
     if (reference) validateSelection(store, { ...c, artifact: reference.id })
     if (!goalThread && task?.sourceId && !c.sourceId) c.sourceId = task.sourceId
-    const mode = research
-      ? 'readBrowser'
-      : plan(store, c, channel, reference ? undefined : task, opts.routine, opts.approvedUrl)
+    const mode = scoped
+      ? 'answer'
+      : research
+        ? 'readBrowser'
+        : plan(store, c, channel, reference ? undefined : task, opts.routine, opts.approvedUrl)
     if (research) {
       c.kind = outputChoice === 'chat' ? undefined : outputChoice || makeKind(c.text)
     } else if (mode === 'readBrowser') {
@@ -783,9 +791,10 @@ export function enqueue(
       (mode !== 'answer' && mode !== 'session') ||
       c.intent === 'task' ||
       !!opts.routine ||
-      /^(?:research|investigate|compare|analyze|analyse|plan|prepare|look into|organize|organise|track down|put together)\b/i.test(
-        c.text,
-      )
+      (!scoped &&
+        /^(?:research|investigate|compare|analyze|analyse|plan|prepare|look into|organize|organise|track down|put together)\b/i.test(
+          c.text,
+        ))
     if (!task && track) {
       task = newTask(store, c)
       if (opts.objective) task = store.patch('tasks', task.id, { objective: opts.objective })
@@ -836,6 +845,7 @@ export function enqueue(
       version: c.artifact ? store.need('artifacts', c.artifact).version : undefined,
       extraContext: opts.extraContext,
       allowChatTools: (desktopChat && !task && mode === 'answer' && !reference) || undefined,
+      pluginScope: scoped,
       chatMemory:
         desktopChat && !task && mode === 'answer' && !reference ? chatMemorySources(store, c) : undefined,
     })

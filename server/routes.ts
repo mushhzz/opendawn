@@ -283,6 +283,7 @@ export function routes(app: Express, w: Worker) {
       throw new AppError('This browser session has closed. Open a new page to continue.', 409)
     const m = enqueue(s, c, {
       desktopChat: typed && req.get('x-opendawn-workspace') === s.workspaceId,
+      chatConnections: () => kit.list(),
       projects: w.projects,
       consumeResearch: (token) => webSearch.consumeResearch(token),
     })

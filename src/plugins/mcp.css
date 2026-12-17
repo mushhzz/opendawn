@@ -1,3 +1,24 @@
+.dp-pane:focus-visible {
+  outline-offset: -3px;
+}
+.dp-browse .dp-direct-group {
+  scroll-margin-top: 68px;
+}
+.dp-browse .dp-oauth-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: -10px;
+}
+.dp-browse .dp-oauth-summary .text-btn {
+  font-size: inherit;
+  gap: 4px;
+  min-height: 30px;
+}
 .dp-oauth-action {
   display: grid;
   justify-items: start;
@@ -9,15 +30,11 @@
   max-width: 100%;
 }
 .dp-modal .dp-hosted-mark {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.04em;
   color: var(--tone);
   background: color-mix(in srgb, var(--tone) 12%, #fff);
 }
 .dp-mine .dp-hero .dp-hosted-mark {
   background: color-mix(in srgb, var(--tone) 12%, #fff);
-  font-size: 23px;
 }
 .dp-hosted-mark.tone-0 {
   --tone: #0b655c;

@@ -19,6 +19,10 @@ A reminder posts its saved text. An ordinary routine submits its prompt as a new
 
 ## How the day starts
 
+With a local model and the default check-in schedule, OpenDawn can check for changes when a connected source first becomes available. You can use this without creating your own scheduled job. Quiet hours, activity and each service’s briefing permissions still apply. It groups related items into suggestions, links the supporting sources and keeps unchanged findings quiet. A later message in the same mail thread can retire an untouched suggestion.
+
+“Check my emails every 15 minutes and suggest tasks” creates a routine in chat. A local model can recognize an inbox watch and reuse the same checks so repeated messages aren’t presented as new work. A request for a specific report follows the ordinary routine path. Ask to change the interval immediately after creating a routine, or manage it in **Tasks → Scheduled**. The app checks a requested interval against the time in your message.
+
 The defaults are a morning brief at 7:30 am, quiet hours from 11 pm to 7:30 am, and checks at 8 am, 11 am, 2 pm, 5 pm and 8 pm. Choose **Settings → Notifications** to adjust those schedules, quiet hours, time zone, alerts and background behavior. Changing the end of quiet hours also moves the standard morning brief. Setting both quiet-hour times equal turns that quiet period off.
 
 - A scheduled brief can stay silent if it has nothing useful to show. An explicit “Give me my morning brief” returns an answer. Briefs show calendar times, bounded source excerpts, links and actual task status. Partial coverage is flagged when available.

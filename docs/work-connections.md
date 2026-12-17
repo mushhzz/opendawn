@@ -30,7 +30,11 @@ A normal search examines up to 100 recently updated issues and pull requests, in
 
 Try “Search my Slack messages for Jacaranda” or “Summarize my latest Slack messages.”
 
-For [Slack sign-in](work-oauth.md#slack), choose public or private channels and optionally enable **Send as me**. For read-only manual access, follow these steps.
+For [Slack sign-in](work-oauth.md#slack), choose public or private channels and optionally enable **Send as me**.
+
+With sending enabled, type **Send a Slack message to #project saying “The build is ready.”** in desktop chat, or use **Draft Slack message** in the plugin. Name one connected channel with its # prefix and check the workspace, sender, sharing status and text before approval. OpenDawn won’t send DMs or broadcast mentions.
+
+For read-only manual access, follow these steps.
 
 1. Use an internal Slack app with a bot token. For public channels grant `channels:read` and `channels:history`. For private channels grant `groups:read` and `groups:history`. Install or reinstall the app in the workspace after changing permissions.
 2. Invite the bot to the selected channel. Copy its **Channel ID** from channel details and enter the ID and the bot token in **Plugins → Slack**.

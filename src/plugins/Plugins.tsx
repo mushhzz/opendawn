@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  ArrowDown,
   CaretRight,
   MagnifyingGlass,
   Pause,
@@ -143,6 +144,7 @@ function Directory({
   const {
     data: { connectors, options },
   } = useApp()
+  const registration = useRef<HTMLElement>(null)
   const oauth = filter === 'oauth'
   const kind = filter === 'all' || filter === 'connected' || oauth ? undefined : filter
   const hosted = (!kind && filter !== 'connected') || kind === 'tool' ? hostedMatches(query) : []
@@ -158,9 +160,10 @@ function Directory({
         : p.key === 'microsoft'
           ? options.microsoftConfigured
           : options.googleConfigured
+    const needsSetup = direct.filter((p) => !ready(p))
     const group = (title: string, list: Plugin[]) =>
       !!list.length && (
-        <section>
+        <section ref={list === needsSetup ? registration : undefined} className="dp-direct-group">
           <h3>{title}</h3>
           <div className="dp-grid">
             {list.map((p) => {
@@ -179,12 +182,26 @@ function Directory({
     return (
       <>
         {!direct.length && !hosted.length && <Empty icon={PlugsConnected} title="No matching plugins" />}
+        {hosted.length > 0 && needsSetup.length > 0 && (
+          <div className="dp-oauth-summary">
+            <span>
+              {hosted.length} hosted {hosted.length === 1 ? 'service' : 'services'}
+            </span>
+            <button
+              className="text-btn"
+              onClick={() => {
+                registration.current?.scrollIntoView({ block: 'start' })
+                registration.current?.querySelector('button')?.focus({ preventScroll: true })
+              }}
+            >
+              {needsSetup.length} {needsSetup.length === 1 ? 'needs' : 'need'} app registration{' '}
+              <ArrowDown size={14} />
+            </button>
+          </div>
+        )}
         {group('Direct sign-in', direct.filter(ready))}
         <HostedList providers={hosted} select={onSelect} />
-        {group(
-          'Requires app registration',
-          direct.filter((p) => !ready(p)),
-        )}
+        {group('Requires app registration', needsSetup)}
       </>
     )
   }
@@ -278,6 +295,10 @@ function Browse({
   const [query, setQuery] = useState('')
   const [paused, setPaused] = useState(false)
   const [list, setList] = useState(directory)
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (content.current) content.current.scrollTop = 0
+  }, [filter, query])
   const connected = connectors.filter(active)
   const showApple = Boolean(nativeApple() || options.appleAvailable || connectors.some((c) => c.apple))
   const reduced = settings.motion === 'reduced'
@@ -307,44 +328,53 @@ function Browse({
           <span className="sr-only">My plugins</span>
         </button>
       </div>
-      <div className="dp-browse-content">
+      <div className="dp-browse-content" ref={content}>
         <div className="dp-browse-title">
           <h2>Plugins</h2>
-          <div className="dp-round dp-controls">
-            {!reduced && (
+          {filter !== 'oauth' && (
+            <div className="dp-round dp-controls">
+              {!reduced && (
+                <IconButton
+                  className="dp-motion"
+                  size={17}
+                  icon={paused ? Play : Pause}
+                  label={paused ? 'Play plugin carousel' : 'Pause plugin carousel'}
+                  onClick={() => setPaused(!paused)}
+                />
+              )}
               <IconButton
-                className="dp-motion"
                 size={17}
-                icon={paused ? Play : Pause}
-                label={paused ? 'Play plugin carousel' : 'Pause plugin carousel'}
-                onClick={() => setPaused(!paused)}
+                icon={Shuffle}
+                label="Shuffle plugins"
+                onClick={() => setList(shuffle(list))}
               />
-            )}
-            <IconButton size={17} icon={Shuffle} label="Shuffle plugins" onClick={() => setList(shuffle(list))} />
-          </div>
+            </div>
+          )}
         </div>
-        <div className={cx('dp-carousel', (paused || reduced) && 'dp-paused')}>
-          <div className="dp-belt">
-            {[0, 1].map((copy) => (
-              <div key={copy} className="dp-band" aria-hidden={copy === 1}>
-                {list
-                  .filter(
-                    (p) =>
-                      !p.apple ||
-                      !!nativeApple() ||
-                      options.appleAvailable ||
-                      connectors.some((c) => c.apple === p.apple),
-                  )
-                  .map((p) => (
-                    <button key={p.key} tabIndex={copy === 1 ? -1 : 0} onClick={() => choose(p.key)}>
-                      <PluginMark name={p.key} />
-                      {p.title}
-                    </button>
-                  ))}
-              </div>
-            ))}
+        {filter !== 'oauth' && (
+          <div className={cx('dp-carousel', (paused || reduced) && 'dp-paused')}>
+            <div className="dp-belt">
+              {[0, 1].map((copy) => (
+                <div key={copy} className="dp-band" aria-hidden={copy === 1}>
+                  {list
+                    .filter(
+                      (p) =>
+                        !p.apple ||
+                        !!nativeApple() ||
+                        options.appleAvailable ||
+                        connectors.some((c) => c.apple === p.apple),
+                    )
+                    .map((p) => (
+                      <button key={p.key} tabIndex={copy === 1 ? -1 : 0} onClick={() => choose(p.key)}>
+                        <PluginMark name={p.key} />
+                        {p.title}
+                      </button>
+                    ))}
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
         <div className="dp-filter-bar">
           {search ? (
             <FilterBox
@@ -445,6 +475,11 @@ function Manage({
   useEffect(() => {
     if (panel.current) panel.current.scrollTop = 0
   }, [current])
+  // Choosing a plugin should put its controls next in the tab order.
+  // Keep focus in the search field when a filter changes the visible list.
+  useEffect(() => {
+    if (!listOnly && !document.activeElement?.closest('.filterbox')) panel.current?.focus({ preventScroll: true })
+  }, [selection, listOnly])
   return (
     <>
       <header className="dp-manage-head">
@@ -498,7 +533,7 @@ function Manage({
           </aside>
         )}
         {!listOnly && (
-          <div ref={panel} className="dp-pane">
+          <div ref={panel} className="dp-pane" tabIndex={-1} role="region" aria-label="Plugin details">
             <div className="dp-details" key={current}>
               {connector ? (
                 <Connection connector={connector} removed={clear} />

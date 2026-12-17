@@ -1,5 +1,31 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { ArrowSquareOut, CaretRight, CircleNotch, ShieldCheck } from '@phosphor-icons/react'
+import {
+  ArrowSquareOut,
+  CaretRight,
+  CircleNotch,
+  ShieldCheck,
+  ChartBar,
+  ChartLine,
+  ChatCircleDots,
+  Checks,
+  CircleHalfTilt,
+  CloudSun,
+  FigmaLogo,
+  Kanban,
+  Layout,
+  Lightning,
+  ListChecks,
+  NotionLogo,
+  PaperPlaneTilt,
+  Pulse,
+  SquareLogo,
+  StripeLogo,
+  Table,
+  Triangle,
+  WarningDiamond,
+  Waveform,
+  type Icon,
+} from '@phosphor-icons/react'
 import { hostedMcp, type HostedMcp } from '../../shared/mcp-catalog.ts'
 import type { McpSignIn, McpSignInRequest, McpSignInStatus } from '../../shared/mcp.ts'
 import { request, useApp } from '../workspace.tsx'
@@ -157,12 +183,33 @@ export function hostedPlugin(id?: string) {
   return hostedMcp.find((e) => id === 'oauth-' + e.id)
 }
 
+const marks: Record<string, [Icon, number]> = {
+  airtable: [Table, 3],
+  amplitude: [Pulse, 1],
+  atlassian: [Kanban, 1],
+  clickup: [Checks, 2],
+  cloudflare: [CloudSun, 3],
+  figma: [FigmaLogo, 2],
+  granola: [Waveform, 5],
+  intercom: [ChatCircleDots, 1],
+  linear: [CircleHalfTilt, 1],
+  mixpanel: [ChartLine, 2],
+  notion: [NotionLogo, 4],
+  posthog: [ChartBar, 3],
+  resend: [PaperPlaneTilt, 4],
+  sentry: [WarningDiamond, 2],
+  square: [SquareLogo, 4],
+  stripe: [StripeLogo, 1],
+  supabase: [Lightning, 0],
+  todoist: [ListChecks, 3],
+  vercel: [Triangle, 4],
+  webflow: [Layout, 1],
+}
 function ServiceMark({ provider }: { provider: HostedMcp }) {
-  const index = hostedMcp.indexOf(provider)
-  const initials = provider.name.replace(/[^A-Z]/g, '').slice(0, 2)
+  const [Mark, tone] = marks[provider.id] || [ShieldCheck, 0]
   return (
-    <span className={'dp-mark dp-hosted-mark tone-' + (index % 6)} aria-hidden>
-      {initials || provider.name[0]}
+    <span className={'dp-mark dp-hosted-mark tone-' + tone} aria-hidden>
+      <Mark weight={provider.id === 'vercel' ? 'fill' : 'duotone'} />
     </span>
   )
 }

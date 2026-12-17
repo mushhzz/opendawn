@@ -1,5 +1,6 @@
 import { chatTools } from './chat-tools.ts'
 import { connectionTurn } from './connection-tools.ts'
+import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
 import { mailMonitor } from './proactive/monitor.ts'
 import { candidates, reconcile } from './proactive/state.ts'
@@ -348,7 +349,9 @@ export class Worker {
         return
       }
       if (j.allowChatTools) {
-        const connection = await connectionTurn(s, this.kit, j, this.stream, signal)
+        const connection =
+          (await connectionTurn(s, this.kit, j, this.stream, signal)) ??
+          (await pluginTurn(s, this.kit, j, this.stream, signal))
         signal.throwIfAborted()
         if (connection) {
           this.finish(j, connection)

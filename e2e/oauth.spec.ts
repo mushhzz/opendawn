@@ -34,6 +34,10 @@ for (const width of [1280, 375])
           path: process.env.OPENDAWN_OAUTH_SHOTS + '/catalog-' + width + '.png',
           animations: 'disabled',
         })
+      await activate(dialog.getByRole('button', { name: /need app registration/ }))
+      const unconfigured = dialog.getByRole('heading', { name: 'Requires app registration' }).locator('..')
+      await expect(unconfigured.getByRole('button').first()).toBeFocused()
+      await expect(unconfigured.getByRole('button').first()).toBeInViewport()
       await activate(button(dialog, 'Search plugins'))
       await dialog.getByRole('textbox', { name: 'Search plugins' }).fill('linear')
       await activate(dialog.locator('.dp-grid').getByRole('button', { name: /Linear/ }))
@@ -75,6 +79,28 @@ for (const width of [1280, 375])
       } finally {
         await consent.close()
       }
+      await activate(button(dialog, 'Close plugins'))
+      await expect(dialog).toHaveCount(0)
+      opendawn.instance.worker.stream = async function* (request) {
+        const tool = request.tools?.find((t) => t.definition.name.endsWith('_find_issue'))
+        if (tool) tool.call = {}
+        else yield 'One issue in the approved result.'
+      }
+      const composer = page.locator('.chat .composer textarea')
+      await composer.fill('Which of my Linear issues are open?')
+      await activate(button(page.locator('.chat'), 'Send message'))
+      const review = page.locator('.approval-card').filter({ hasText: 'Run find_issue' })
+      await expect(review).toContainText('Server: Linear')
+      await expect(dialog).toHaveCount(0)
+      expect(provider.log).not.toContain('tools/call')
+      await activate(button(review, 'Allow once'))
+      await expect(page.locator('.chat')).toContainText('One issue in the approved result.')
+      expect(provider.log.filter((v) => v === 'tools/call')).toHaveLength(1)
+      await composer.fill('I dont see the OAuth connection list')
+      await activate(button(page.locator('.chat'), 'Send message'))
+      await activate(button(page, 'Open OAuth connections'))
+      await expect(button(dialog, 'OAuth')).toHaveAttribute('aria-pressed', 'true')
+      await expect(dialog.locator('.dp-grid')).not.toHaveCount(0)
     } finally {
       provider.restore()
     }
