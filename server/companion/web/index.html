@@ -41,8 +41,8 @@
           <details>
             <summary>Where’s my code?</summary>
             <p>
-              On your computer, open OpenDawn, then Settings → General → Computers. Choose Pair a phone. Codes
-              last five minutes and work once.
+              On your computer, open OpenDawn, then Settings → General → Computers. Choose Pair a phone. Codes last
+              five minutes and work once.
             </p>
             <p>To add OpenDawn to your Home Screen, install it first and pair from the new icon.</p>
           </details>
@@ -70,6 +70,7 @@
         </header>
         <div class="title" id="channel-name"></div>
         <p class="hint" role="status" id="storage"></p>
+        <button id="review-mail" type="button" aria-haspopup="dialog" hidden>Review email</button>
         <div id="stream" tabindex="0" role="region" aria-label="Conversation"></div>
         <p id="problem" role="alert" class="issue"></p>
         <p id="action-status" role="status"></p>
@@ -134,8 +135,50 @@
       <p id="chat-mode"></p>
       <p id="task-mode"></p>
       <p id="work-mode"></p>
-      <p class="hint">For files, approvals and account changes, open OpenDawn on your computer.</p>
+      <section class="alerts" aria-labelledby="alerts-title">
+        <h3 id="alerts-title">Notifications</h3>
+        <p id="alerts-state"></p>
+        <p class="hint" id="alerts-scope"></p>
+        <p class="hint" id="alerts-note"></p>
+        <p class="issue" id="alerts-error" role="alert"></p>
+        <button id="alerts-on" type="button" class="wide" hidden>Enable notifications</button>
+        <button id="alerts-off" type="button" class="quiet" hidden>Turn off notifications</button>
+      </section>
+      <p class="hint">
+        Only email drafts individually authorized for this phone can be sent or declined. Manage files, accounts
+        and other approvals on your computer.
+      </p>
       <button id="remove" class="wide dangerous" type="button">Disconnect this phone</button>
+    </dialog>
+    <dialog id="mail" aria-labelledby="mail-title">
+      <form method="dialog">
+        <h2 id="mail-title">Review email</h2>
+        <button>Close</button>
+      </form>
+      <p id="mail-status" role="status" class="hint"></p>
+      <div id="mail-draft" hidden>
+        <dl>
+          <dt>From</dt>
+          <dd id="mail-from"></dd>
+          <dt>To</dt>
+          <dd id="mail-to"></dd>
+          <dt>Cc</dt>
+          <dd id="mail-cc"></dd>
+          <dt>Subject</dt>
+          <dd id="mail-subject"></dd>
+        </dl>
+        <div id="mail-body"></div>
+        <p class="hint">Check the sender, recipients and full message. Changes must be made on your computer.</p>
+        <div id="mail-options">
+          <button type="button" id="mail-send" class="wide">Send with Gmail</button>
+          <button type="button" id="mail-decline" class="quiet">Decline draft</button>
+        </div>
+        <div id="mail-confirm" hidden>
+          <p id="mail-question"></p>
+          <button type="button" id="mail-commit" class="wide"></button>
+          <button type="button" id="mail-back" class="quiet">Cancel</button>
+        </div>
+      </div>
     </dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title">Disconnect this phone?</h2>

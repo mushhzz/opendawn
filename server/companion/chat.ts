@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Message, Task } from '../../shared/app.ts'
-import type { PhoneFeed, PhoneTurn } from '../../shared/companion.ts'
+import type { PhoneAlert, PhoneFeed, PhoneMailGrant, PhoneTurn } from '../../shared/companion.ts'
 import type { ModelMessage } from '../../shared/providers.ts'
 import { AppError, entity, short, type Job, type Store } from '../store.ts'
 import type { Worker } from '../worker.ts'
@@ -93,7 +93,7 @@ function turns(s: Store, channel: string, before?: string, brief = false) {
     .reverse()
 }
 
-function tasks(s: Store, channel: string): PhoneFeed['tasks'] {
+function taskRows(s: Store, channel: string): Task[] {
   const rows = s.db
     .prepare(
       `SELECT value FROM items WHERE kind='tasks' AND json_extract(value,'$.channel')=?
@@ -104,22 +104,57 @@ function tasks(s: Store, channel: string): PhoneFeed['tasks'] {
           json_extract(value,'$.updatedAt') DESC LIMIT 50`,
     )
     .all(channel)
-  return rows.map(({ value }) => {
-    const task = JSON.parse(String(value)) as Task
+  return rows.map(({ value }) => JSON.parse(String(value)) as Task)
+}
+
+function tasks(s: Store, channel: string): PhoneFeed['tasks'] {
+  return taskRows(s, channel).map((task) => {
     return { title: short(task.title, 135), status: task.status, priority: task.priority, at: task.updatedAt }
   })
 }
 
-function feed(s: Store, access: Access, deviceId: string, request: Extract<Command, { type: 'feed' }>): PhoneFeed {
+/** Use the same eligibility, channel filters and bounded windows as the feed.
+ * Only local event IDs and times are needed to decide whether to notify. */
+export function phoneEvents(s: Store, channel: string, alerts: PhoneAlert[]) {
+  const events: { key: string; at: number }[] = []
+  if (alerts.includes('briefs')) {
+    const brief = turns(s, channel, undefined, true)[0]
+    if (brief?.status === 'done' && brief.role === 'assistant')
+      events.push({ key: 'brief/' + brief.id, at: brief.at })
+  }
+  if (alerts.includes('tasks')) {
+    for (const task of taskRows(s, channel)) {
+      if (['input', 'review', 'done', 'failed'].includes(task.status))
+        events.push({ key: task.id + '/' + task.status, at: task.updatedAt })
+    }
+  }
+  return events
+}
+
+function feed(
+  s: Store,
+  access: Access,
+  deviceId: string,
+  request: Extract<Command, { type: 'feed' }>,
+  mail?: PhoneMailGrant,
+): PhoneFeed {
   const { channel } = request
   const { device, current } = access.find(deviceId)
   const channels = sharedChannels(s, current)
+  const info = deviceInfo(device)
+  if (info.notifications)
+    info.notifications.channels = info.notifications.channels.filter((id) => channels.some((c) => c.id === id))
   const selected = channels.find((c) => c.id === channel)?.id || channels.at(0)?.id
   const activity = s
     .liveJobs()
     .find((j) => j.phone?.device === deviceId && channels.some((c) => c.id === j.compose.channel))
   return {
-    device: deviceInfo(device),
+    device: info,
+    ...(device.notifications?.state === 'waiting' &&
+      info.notifications?.channels.length === device.notifications.channels.length && {
+        applicationServerKey: device.notifications.publicKey,
+      }),
+    ...(mail && { mail }),
     channels,
     selected,
     timezone: s.settings.timezone,
@@ -168,13 +203,19 @@ function queue(
   })
 }
 
-export function handlePhone(worker: Worker, access: Access, device: string, request: Command) {
+export function handlePhone(
+  worker: Worker,
+  access: Access,
+  device: string,
+  request: Extract<Command, { type: 'feed' | 'ask' | 'save' | 'stop' | 'disconnect' }>,
+  mail?: PhoneMailGrant,
+) {
   const s = worker.store
   const registration = access.find(device)
   const { current } = registration
   switch (request.type) {
     case 'feed': {
-      const visible = feed(s, access, device, request)
+      const visible = feed(s, access, device, request, mail)
       // Do not leak the revision of the whole workspace to the phone.
       const digest = createHash('sha256').update(JSON.stringify(visible)).digest('base64url')
       return digest === request.since ? { unchanged: true } : { ...visible, digest }

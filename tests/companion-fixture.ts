@@ -2,7 +2,9 @@ import { createServer as netServer } from 'node:net'
 import { request } from 'node:http'
 import { once } from 'node:events'
 import { application, listen } from '../server/app.ts'
-import type { Stream } from '../server/worker.ts'
+import type { Stream, Worker } from '../server/worker.ts'
+import { ConnectionStore } from '../server/connectors/storage.ts'
+import { prepare } from '../server/reviews.ts'
 import { createGoal } from '../server/goals/state.ts'
 import { newTask } from '../server/intent.ts'
 import { writeArtifact } from '../server/files.ts'
@@ -13,6 +15,63 @@ import type { GoalCard } from '../shared/goals.ts'
 export const ownerLogin = 'test-user@example.test'
 export const httpsHost = 'desk.example-test.ts.net:8443'
 export const privateOrigin = 'https://' + httpsHost
+export const sampleDraft = {
+  type: 'send_email' as const,
+  connectorId: 'synthetic-gmail',
+  to: ['alex@example.test', 'jo@example.test'],
+  cc: ['lee@example.test'],
+  subject: 'Travel details',
+  body: 'Meet by the gate.\n<img src="https://invalid.example/">',
+}
+
+/** A real signed proposal and a synthetic Gmail account. Tests intercept the
+ * provider boundary before granting a decision. No OAuth or live mailbox. */
+export function sampleMail(worker: Worker, channel: string, linked = false) {
+  const s = worker.store
+  if (!worker.kit.list().some((a) => a.id === sampleDraft.connectorId)) {
+    new ConnectionStore(s.db, s.dir).insert(
+      {
+        kind: 'google',
+        id: sampleDraft.connectorId,
+        name: 'sender@example.test',
+        sources: ['mail'],
+        actions: ['send_email'],
+        google: { services: ['gmail'], sendMail: true },
+        createdAt: new Date().toISOString(),
+      },
+      {
+        kind: 'google',
+        sub: 'test-only',
+        accessToken: 'synthetic',
+        refreshToken: 'synthetic',
+        expires: Date.now() + 3600_000,
+      },
+    )
+  }
+  const compose = { channel, text: 'Draft a note about travel.', intent: 'email' as const }
+  const task = linked ? newTask(s, compose, 'input') : undefined
+  const input = task && s.addMessage({ channel, task: task.id, role: 'user', text: compose.text })
+  const draft = prepare(s, worker.kit, channel, task?.id, sampleDraft)
+  const card = s.addMessage({
+    channel,
+    task: task?.id,
+    role: 'assistant',
+    text: 'Review this draft.',
+    approval: draft.id,
+  })
+  if (task)
+    s.put('jobs', {
+      ...entity(),
+      model: s.settings.model,
+      state: 'finished',
+      mode: 'action',
+      compose,
+      task: task.id,
+      input: input?.id,
+      output: card.id,
+    })
+  return { draft, task, card }
+}
 export const grant = {
   origin: privateOrigin,
   login: ownerLogin,
@@ -121,6 +180,7 @@ export async function startPhone(
   try {
     instance = await application({
       dir,
+      dev: process.env.OPENDAWN_COMPANION_DEV === '1',
       clientRoot: options.clientRoot || 'public',
       worker: false,
       stream:

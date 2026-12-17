@@ -2,11 +2,11 @@
 
 The optional phone app connects to one running workspace through a private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) HTTPS address. It works in a current mobile browser or from a Home Screen icon. OpenDawn leaves the phone gateway off until the workspace owner enables it. It never signs in to Tailscale, changes the tailnet, starts Serve or enables public access.
 
-The computer must stay awake and reachable. For a dedicated home computer, see the [Linux user service](linux.md). The phone view refreshes while visible. There is no offline transcript, background delivery or push notification service.
+The computer must stay awake and reachable. For a dedicated home computer, see the [Linux user service](linux.md). The phone view refreshes while visible and has no offline transcript. Optional Web Push can deliver a generic alert when the phone app is closed. Opening the update still requires the private connection.
 
 ## Decide what to share
 
-All paired browsers share the same permissions. Start with one ordinary, low-sensitivity channel. **Read-only is the default.** The owner can choose up to 12 channels, including Everything. Choosing Everything shares that channel’s content. It does not grant access to every channel.
+All paired browsers share the same base permissions. Start with one ordinary, low-sensitivity channel. **Read-only is the default.** The owner can choose up to 12 channels, including Everything. Choosing Everything shares that channel’s content. It does not grant access to every channel. Each phone starts with notifications and email decisions off, including phones paired before this update.
 
 | View  | What appears                                                                                                           | Optional actions                                                |
 | ----- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -14,8 +14,9 @@ All paired browsers share the same permissions. Start with one ordinary, low-sen
 | Tasks | Up to 50 task titles, states, priority and update times. Archived, suggested, goal-linked and Make tasks are excluded. | Save a task for later. Start it on the computer.                |
 | Brief | The latest eligible brief or check-in, including calendar text and up to eight summary items.                          | Read only.                                                      |
 | Work  | Optional live goal progress and individually reviewed Make previews for this channel.                                  | Read only.                                                      |
+| Email | One pending Gmail draft explicitly released to this phone. Full text appears only when opened.                         | Send or decline the exact reviewed draft once.                  |
 
-Shared chat and brief text can contain sensitive details copied from files, mail, calendars, other channels or earlier work. Read the selected conversations before enabling access. Private projects, attachments, source files, voice recordings, goal controls, approvals, account management and desktop administration are unavailable through the phone gateway. It cannot operate the computer, run tools or send mail.
+Shared chat and brief text can contain sensitive details copied from files, mail, calendars, other channels or earlier work. Read the selected conversations before enabling access. Private projects, attachments, source files, voice recordings, goal controls, general approval access, account management and desktop administration stay on the computer. Phone chat cannot run tools or send mail. A separate, time-limited control can authorize a specific email decision.
 
 When phone chat is enabled, OpenDawn pins the current Ollama model and sends it the question and up to eight recent, completed text turns from this shared channel. Desktop instructions, saved memories and connector retrieval are excluded. A model change pauses phone chat. Only one phone question can run per device at a time. Messages and saved tasks become ordinary workspace history. A later desktop action may use them with the model or integrations chosen on the computer. For stricter local use, see [model configuration](models.md).
 
@@ -50,11 +51,38 @@ On the computer choose **Pair a phone**. On the phone, enter a recognizable name
 
 Use the top-left button to change channels. Tap the face to refresh, or the phone icon to check permissions and expiry. The bottom bar switches between Chat, Tasks and Brief. **Work** appears when the selected channel has a goal or preview permission. Questions and saved tasks accept up to 1,600 characters. Times use the workspace’s time zone.
 
+## Get alerts while the phone app is closed
+
+This is optional. **Leaving notifications off avoids using the browser’s external push service.** Ordinary pairing, chat and email review work without it. The computer must be running OpenDawn with its companion listener active and able to reach the internet. The phone needs a supported browser and persistent pairing. On iPhone or iPad, use an installed [Home Screen web app on iOS or iPadOS 16.4 or later](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+
+1. Match the short device ID in **Phone settings** to the ID beside that phone in **Computers → Phone access**. Open **Notifications · Off** for that device.
+2. Choose one or more shared channels and alert types. You can select new visible briefs and check-ins, visible tasks needing input, ready for review, resolved or failed, and email reviews authorized for just this phone. Choosing review alerts never grants permission to read or send mail.
+3. Enter a working contact email for the browser’s push service. Read the disclosure, check the consent box and choose **Allow notifications**. No alert is sent during setup.
+4. On the phone, refresh, open **Phone settings → Enable notifications** and accept the browser permission prompt. This installs a notification-only service worker. If access is blocked, check the operating system and browser permissions. If the subscription is unavailable or the provider changes it, turn notifications off and enroll again.
+
+**What leaves the computer.** Web Push sends an encrypted, fixed marker to the browser’s push service. Supported endpoints are Apple Web Push, Google Firebase Cloud Messaging and Mozilla Push. The service sees the contact email supplied for [VAPID](https://www.rfc-editor.org/rfc/rfc8292), the device subscription identifier, the public application key, network addresses and delivery timing. The browser or operating system may associate the site and subscription with a device or account. OpenDawn sends no chat, channel name, task, email, approval key, login or private URL in the alert. The lock screen can still reveal that you use OpenDawn and when something changed. Tapping an alert only opens the companion. There are no lock-screen approval buttons.
+
+Only new activity after enrollment qualifies. The computer checks the same bounded, visible windows used by the phone. Quiet hours in the workspace time zone suppress alerts. OpenDawn groups updates and waits at least one minute between successful submissions per phone. Transient failures back off while updates are visible and less than 15 minutes old. The push service can queue an accepted alert for up to five minutes. A service receipt does not guarantee that the device displayed it. Offline devices, battery settings, Focus modes and browser policies can delay or suppress delivery.
+
+Choose **Turn off notifications** on the phone or the computer to revoke this permission without disconnecting. Changing categories or channels requires fresh consent. Removing a shared channel also removes it from notification permissions. A lost subscription or permanent rejection stops delivery. Revocation cannot recall an alert already submitted to the service. To remove the browser permission itself, use your browser or OS settings.
+
+## Allow a single email decision
+
+The desktop must already have a pending Gmail send with an authorized sending account. Use an ordinary shared channel. Choose a standalone draft or a task with just the original request and its draft. Local-only drafts, source-linked replies, stale evidence, goals, follow-up discussions, attached files and messages over 12,000 characters stay on the computer. Other actions, such as changing calendar items or opening a browser, cannot be delegated. No notification subscription is needed.
+
+1. In **Computers → Phone access**, check the device ID and open **Email review · Off**. Select the draft and choose **Review email for phone**.
+2. Review the complete sender, To and Cc lists, subject and body. This is the text that phone can read. Check the permission box and choose **Allow one decision** within two minutes of opening the preview. No mail is sent at this step.
+3. For up to 15 minutes, the chosen phone has a **Review email** button. Refresh if needed. Open the draft and check every field. **Send with Gmail → Confirm and send** submits the exact message immediately. **Decline draft → Confirm decline** declines it in OpenDawn without sending anything. Closing the draft leaves the decision pending. An opened review expires after three minutes. Reopen it within the original grant window to review again.
+
+There is at most one active draft per device and one device per draft. The phone cannot edit the message, change accounts, browse other approvals or approve a future draft. The computer checks the signed proposal, current task, channel, account, access and standing rules again. A changed draft or task needs new desktop authorization. **Revoke email review** removes the grant while leaving the underlying draft alone. Restarting OpenDawn removes all outstanding email grants and tickets. Turning off alerts is independent of email authorization.
+
+Once a decision is submitted it cannot be recalled. OpenDawn uses the same approval and provider receipt path as the desktop. If confirmation is lost, check the desktop review and Gmail’s Sent folder before taking any further action. The phone never automatically retries a send.
+
 ## Revoke or shut down
 
 - If you share multiple channels, open **Manage shared channels → Stop sharing → Stop sharing now** on the computer. This removes the channel and its previews for every phone, cancels any open pairing code and stops phone questions in that channel. Archiving alone temporarily hides a channel. Restoring it can restore access unless you remove it from the grant. To remove the last channel, turn phone access off.
-- If you lose a phone, immediately open **Computers → Phone access** on the desktop and choose **Revoke → Revoke now** next to its name. This revokes the key and stops pending questions for that device. Already displayed information and existing workspace history cannot be recalled.
-- On the phone, **Phone settings → Disconnect this phone** revokes that browser. If disconnected from the network, **Forget this phone** only removes the local key. Also revoke it on the computer.
+- If you lose a phone, immediately open **Computers → Phone access** on the desktop and choose **Revoke → Revoke now** next to its name. This revokes the key, alerts and outstanding email authorization and stops pending questions for that device. Already displayed information and existing workspace history cannot be recalled.
+- On the phone, **Phone settings → Disconnect this phone** revokes that browser. If disconnected from the network, **Forget this phone** removes the local key and tries to unsubscribe this browser. Also revoke it on the computer.
 - To stop all access or change sharing permissions, first press **Control-C in the Serve terminal** and check `tailscale serve status`. Then choose **Turn off phone access → Turn off and revoke all**. Set up again if needed. Stop Serve before quitting OpenDawn so another process cannot inherit traffic by reusing the local port.
 - A previous grant reopens the local companion listener on workspace restart. OpenDawn does not restart the foreground Serve command. A busy port leaves the desktop available and shows **Unavailable** in the settings panel. Resolve the conflict, turn access off and set it up again.
 
@@ -66,15 +94,17 @@ The phone receives a small allowlist of web assets. The data API requires same-o
 
 The computer stores the registered public key, name, expiry and bounded write receipts. Each data request [signs](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/sign) the origin, device, payload and a fresh single-use challenge that expires after 45 seconds. The client requests no caching, clears displayed workspace content when hidden, and rechecks access on return. Protect the phone with a screen lock. A paired browser has access until revoked or expired.
 
+Notification settings, a bounded set of event fingerprints and service acceptance times stay in the workspace. After explicit desktop consent, the push contact, private VAPID key and any subscription are stored in an authenticated encrypted envelope. Its separate local key is in `.companion-push.key` in the data directory. Protect that directory and its backups. These secrets are excluded from the workspace snapshot, exports and phone feed. Each push uses fresh [Web Push encryption](https://www.rfc-editor.org/rfc/rfc8291) and an allowlisted HTTPS service with redirects disabled. The worker never caches a feed, reads an approval or sends an action.
+
 ## Verification without a tailnet
 
 After building the client and installing the repository’s Playwright browsers, run the checks below. They create disposable workspaces, simulate the Serve headers over loopback and use a synthetic model. They do not provision a real tailnet, install a service or use personal data.
 
 ```sh
-node --test tests/companion.test.ts
+node --test tests/companion.test.ts tests/companion-push.test.ts
 npm run test:e2e -- e2e/companion.spec.ts
 npm run test:webkit -- e2e/companion.spec.ts
 OPENDAWN_COMPANION_AXE=1 npm run test:e2e -- e2e/companion.spec.ts
 ```
 
-The tests cover previous grants, exact preview selection, hidden content, output history, computed cells, edits, withdrawn permission during a request, archived channels, workspace resets and a narrow mobile screen. On an actual deployment, verify the printed private address, the phone’s identity, the channel list and revocation with a disposable low-sensitivity conversation first.
+The tests cover previous grants, exact preview selection, hidden content, output history, computed cells, edits, withdrawn permission during a request, archived channels, workspace resets and a narrow mobile screen. Synthetic browser and provider fixtures also check one-use decisions, full email rendering, closed-app delivery, VAPID signatures, payload decryption, scope filters and retry behavior. These checks make no real Gmail or push-service requests. On an actual deployment, verify the printed private address, the phone’s identity, the channel list and revocation with a disposable low-sensitivity conversation first.

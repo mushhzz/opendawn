@@ -17,14 +17,14 @@ import type { Registration } from './access.ts'
 
 export type ResultGrant = PhoneReview['choice'] & { key: string; source: string }
 
-function privateMessage(m: Message) {
+export function privateMessage(m: Message, reviewed?: 'mail') {
   return Boolean(
     m.internal ||
     m.link ||
     m.command ||
     m.suggestion ||
     m.past ||
-    m.approval ||
+    (m.approval && reviewed !== 'mail') ||
     m.browser ||
     m.browserSession ||
     m.searchReading ||
@@ -44,7 +44,7 @@ function privateMessage(m: Message) {
   )
 }
 
-function privateJob(j: Job) {
+export function privateJob(j: Job, reviewed?: 'mail') {
   const c = j.compose
   return Boolean(
     j.threadOnly ||
@@ -67,7 +67,7 @@ function privateJob(j: Job) {
     c.browser ||
     c.browserSession ||
     c.sourceId ||
-    c.intent === 'email' ||
+    (c.intent === 'email' && reviewed !== 'mail') ||
     c.intent === 'event',
   )
 }

@@ -3,6 +3,7 @@ import { DeviceMobile, Copy, Check } from '@phosphor-icons/react'
 import { request, useApp } from '../workspace.tsx'
 import type { PhoneCode, PhoneSettings } from '../../shared/companion.ts'
 import { matches, PreviewList, PreviewPicker, type Picked } from './Previews.tsx'
+import { DeviceOptions } from './DeviceOptions.tsx'
 import './settings.css'
 
 function Copyable({ text, label }: { text: string; label: string }) {
@@ -54,8 +55,8 @@ function Instructions({ origin, port }: { origin: string; port: number }) {
         For a Home Screen app, install it before pairing. A browser and an installed app may need separate codes.
       </p>
       <p>
-        Press Control-C in the terminal to stop Serve before turning off phone access or quitting OpenDawn. Never use
-        Funnel or expose the phone port to the internet.
+        Press Control-C in the terminal to stop Serve before turning off phone access or quitting OpenDawn. Never
+        use Funnel or expose the phone port to the internet.
       </p>
     </div>
   )
@@ -91,6 +92,7 @@ export function CompanionSettings() {
   const model = data.settings.model
   const canAsk = model.provider === 'ollama' && Boolean(model.model)
   const isPending = Boolean(settings?.pending)
+  const awaitingPhone = settings?.devices.some((d) => d.mail || d.notifications?.state === 'waiting')
   const channels = active?.channels.map((id) => options.find((c) => c.id === id)?.title || 'Unavailable channel')
   const validAddress = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:8443)?\/?$/i.test(origin.trim())
   const valid =
@@ -140,7 +142,7 @@ export function CompanionSettings() {
       () => {
         if (document.visibilityState === 'visible') void refresh()
       },
-      isPending ? 2500 : 20000,
+      isPending ? 2500 : awaitingPhone ? 5000 : 20000,
     )
     const visibility = () => {
       if (document.hidden) setCode(undefined)
@@ -153,7 +155,7 @@ export function CompanionSettings() {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [busy, isPending, tick])
+  }, [busy, isPending, awaitingPhone, tick])
 
   async function update(path: string, input: unknown) {
     if (busy) return
@@ -303,8 +305,8 @@ export function CompanionSettings() {
           </fieldset>
           <p>
             Each paired phone can read recent chat text, brief details and task titles in those channels, including
-            sensitive information already quoted from other apps. Project sessions, original files and approval
-            controls stay on this computer.
+            sensitive information already quoted from other apps. Project sessions and original files stay on this
+            computer. Notifications and one-time Gmail reviews require separate permission for each phone.
           </p>
           <label className="phone-check">
             <input
@@ -488,39 +490,48 @@ export function CompanionSettings() {
             </details>
           )}
           {settings.devices.map((d) => (
-            <div className="phone-device" key={d.id}>
-              <div>
-                <strong>{d.name}</strong>
-                <p>
-                  Paired {new Date(d.added).toLocaleDateString()} · Expires{' '}
-                  {new Date(d.expires).toLocaleDateString()}
-                </p>
-              </div>
-              {confirm === d.id ? (
-                <div className="row">
+            <section aria-label={d.name + ' · ' + d.id.slice(-6)} key={d.id}>
+              <div className="phone-device">
+                <div>
+                  <strong>{d.name}</strong>
+                  <p>
+                    Device {d.id.slice(-6)} · Paired {new Date(d.added).toLocaleDateString()} · Expires{' '}
+                    {new Date(d.expires).toLocaleDateString()}
+                  </p>
+                </div>
+                {confirm === d.id ? (
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn danger"
+                      onClick={() => update('revoke', { id: active.id, device: d.id })}
+                    >
+                      Revoke now
+                    </button>
+                    <button type="button" className="btn" onClick={() => setConfirm(undefined)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="btn danger"
-                    onClick={() => update('revoke', { id: active.id, device: d.id })}
+                    className="btn"
+                    disabled={busy}
+                    aria-label={'Revoke ' + d.name}
+                    onClick={() => setConfirm(d.id)}
                   >
-                    Revoke now
+                    Revoke
                   </button>
-                  <button type="button" className="btn" onClick={() => setConfirm(undefined)}>
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy}
-                  aria-label={'Revoke ' + d.name}
-                  onClick={() => setConfirm(d.id)}
-                >
-                  Revoke
-                </button>
-              )}
-            </div>
+                )}
+              </div>
+              <DeviceOptions
+                access={active}
+                device={d}
+                busy={busy}
+                listening={settings.listening}
+                update={update}
+              />
+            </section>
           ))}
           {settings.pending && (
             <div className="phone-grant" role="status">

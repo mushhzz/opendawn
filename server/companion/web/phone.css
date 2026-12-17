@@ -689,3 +689,47 @@ nav:has(#work:not([hidden])) {
 .work-reader .swipe-note {
   margin-top: 10px;
 }
+.alerts {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  margin: 16px 0;
+  padding: 12px 0;
+}
+.alerts h3 {
+  font-size: 16px;
+  font-weight: 575;
+  margin: 0;
+}
+.alerts p {
+  margin: 8px 0;
+}
+#review-mail {
+  flex: none;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+  background: var(--sent);
+  border-radius: 16px;
+  padding: 7px 14px;
+  margin: 8px var(--pad) 0;
+  overflow-wrap: anywhere;
+}
+#mail dt {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 10px;
+}
+#mail dd {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+#mail-body {
+  padding: 16px 0;
+  border-block: 1px solid var(--line);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+#mail-question {
+  font-weight: 550;
+}

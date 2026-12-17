@@ -12,6 +12,7 @@ import type { PhoneAccess, PhoneCode, PhoneDevice, PhoneSettings } from '../../s
 import type { Channel } from '../../shared/app.ts'
 import { AppError, type Store } from '../store.ts'
 import { reviewResult, type ResultGrant } from './work.ts'
+import type { NotificationGrant } from './notifications.ts'
 
 const metadata = 'companion'
 const day = 24 * 60 * 60 * 1000
@@ -49,6 +50,21 @@ export const setup = z
   .strict()
 export const action = z.object({ id }).strict()
 export const revoke = action.extend({ device: id }).strict()
+export const mailPreview = revoke.extend({ approval: id, updatedAt: z.number().int().positive() }).strict()
+export const mailGrant = revoke.extend({ review: id, confirm: z.literal(true) }).strict()
+export const mailRevoke = revoke.extend({ key: id }).strict()
+export const notifications = revoke
+  .extend({
+    channels: z.array(channelId).min(1).max(12),
+    alerts: z
+      .array(z.enum(['briefs', 'tasks', 'reviews']))
+      .min(1)
+      .max(3),
+    contact: z.string().trim().email().max(254),
+    confirm: z.literal(true),
+  })
+  .strict()
+export const notificationsOff = revoke.extend({ permission: id }).strict()
 export const withdraw = z.discriminatedUnion('scope', [
   action.extend({ scope: z.literal('channel'), channel: channelId }).strict(),
   action.extend({ scope: z.literal('goals') }).strict(),
@@ -94,13 +110,32 @@ export const command = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ type: z.literal('disconnect') }).strict(),
+  z.strictObject({ type: z.literal('reviewMail'), key: id }),
+  z.strictObject({
+    type: z.literal('decideMail'),
+    key: id,
+    ticket: id,
+    decision: z.enum(['approve', 'decline']),
+    confirm: z.literal(true),
+  }),
+  z.strictObject({
+    type: z.literal('subscribe'),
+    permission: id,
+    confirm: z.literal(true),
+    subscription: z.strictObject({
+      endpoint: z.string().max(2048),
+      keys: z.strictObject({ p256dh: base64.length(87), auth: base64.length(22) }),
+    }),
+  }),
+  z.strictObject({ type: z.literal('unsubscribe'), permission: id }),
   write.extend({ type: z.literal('ask') }).strict(),
   write.extend({ type: z.literal('save') }).strict(),
   z.object({ type: z.literal('stop'), output: id }).strict(),
 ])
 export type Command = z.infer<typeof command>
 
-interface Device extends PhoneDevice {
+export interface Device extends PhoneDevice {
+  notifications?: NotificationGrant
   publicKey: string
   receipts: { request: string; digest: string; at: number }[]
 }
@@ -144,12 +179,17 @@ export const unpaired = () => new AppError('Pair this phone again from your comp
 const noPairing = () => new AppError('That code is incorrect or expired. Check the code on your computer.', 401)
 const changed = () => new AppError('Phone access has changed. Reopen Computers to refresh.', 409)
 
-export function deviceInfo({ id, name, added, expires }: PhoneDevice): PhoneDevice {
-  return { id, name, added, expires }
+export function deviceInfo({ id, name, added, expires, notifications }: PhoneDevice): PhoneDevice {
+  const info: PhoneDevice = { id, name, added, expires }
+  if (notifications) {
+    const { id, channels, alerts, state, acceptedAt } = notifications
+    info.notifications = { id, channels, alerts, state, acceptedAt }
+  }
+  return info
 }
 
 /** Keep authorization and replay protection on this side of the gateway.
- * Only public keys and a small write receipt window survive a server restart. */
+ * Pairing codes, challenges and one-time mail decisions never survive a restart. */
 export class Access {
   private store: Store
   private pending?: { id: string; hash: Buffer; access: string; expires: number; remaining: number }
@@ -210,15 +250,23 @@ export class Access {
     this.store.meta(metadata, next)
   }
 
-  /** Existing device grants may only shrink. Enlarging one requires turning
-   * access off and pairing from a completely new registration. */
+  /** The common sharing grant may only shrink. Notifications and individual
+   * mail decisions are separate permissions bound to one paired device. */
   withdraw(input: z.infer<typeof withdraw>) {
     const current = this.checked(input.id)
+    const affected: string[] = []
     if (input.scope === 'channel') {
       if (!current.channels.includes(input.channel) || current.channels.length === 1) throw changed()
       current.channels = current.channels.filter((id) => id !== input.channel)
       current.results = current.results?.filter((item) => item.channel !== input.channel)
       if (!current.results?.length) delete current.results
+      for (const device of current.devices) {
+        const grant = device.notifications
+        if (!grant?.channels.includes(input.channel)) continue
+        affected.push(device.id)
+        grant.channels = grant.channels.filter((id) => id !== input.channel)
+        if (!grant.channels.length) delete device.notifications
+      }
     } else if (input.scope === 'goals') {
       if (current.goals !== true) throw changed()
       delete current.goals
@@ -237,6 +285,7 @@ export class Access {
         }
       }
     })
+    return affected
   }
 
   disable(expected: string) {
@@ -344,6 +393,13 @@ export class Access {
     const device = current?.devices.find((d) => d.id === id && d.expires > Date.now())
     if (!current || !device) throw unpaired()
     return { current, device }
+  }
+
+  setNotifications(id: string, expected: string | undefined, next?: NotificationGrant) {
+    const { current, device } = this.find(id)
+    if (device.notifications?.id !== expected) throw changed()
+    device.notifications = next
+    this.store.meta(metadata, current)
   }
 
   challenge(id: string) {

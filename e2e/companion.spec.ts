@@ -1,9 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
 import { AxeBuilder } from '@axe-core/playwright'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createECDH, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { sampleGoal, sampleReport } from '../tests/companion-fixture.ts'
+import { sampleDraft, sampleGoal, sampleMail, sampleReport } from '../tests/companion-fixture.ts'
 import { writeArtifact } from '../server/files.ts'
 import { mainId } from '../shared/app.ts'
 import { addChannel } from '../tests/harness.ts'
@@ -370,6 +371,207 @@ test('review two results on desktop, monitor a goal and read current previews on
     await mobile.close()
     await page.close()
     await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('individual notification consent, a closed phone, and an explicit one-use Gmail decision', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(110_000)
+  const dir = mkdtempSync(join(tmpdir(), 'opendawn-phone-permissions-'))
+  const app = await startPhone(dir, { clientRoot: process.env.OPENDAWN_COMPANION_BUILD || 'dist/client' })
+  const mobile = await browser.newContext({
+    viewport: { width: 320, height: 654 },
+    locale: 'en-AU',
+    colorScheme: 'dark',
+    serviceWorkers: 'block',
+  })
+  const issues: string[] = []
+  const endpoint = 'https://web.push.apple.com/' + 'synthetic-fixture'.repeat(3)
+  const gmail = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
+  const deliveries: string[] = []
+  const fetchLocal = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input)
+    if (new URL(url).origin === app.host) return fetchLocal(input, init)
+    deliveries.push(url)
+    if (url === endpoint) return new Response(null, { status: 201 })
+    if (url === gmail) return Response.json({ id: 'sent1', threadId: 'fixtureThread1' })
+    throw new Error('Unexpected destination')
+  }
+  const keys = { p256dh: [...createECDH('prime256v1').generateKeys()], auth: [...randomBytes(16)] }
+  async function openPhone(alreadyGranted = false) {
+    const phone = await mobile.newPage()
+    phone.on('pageerror', (error) => issues.push(error.message))
+    await routePhone(phone, app, issues)
+    // Native push stays blocked. Exercise application code with a synthetic
+    // browser grant and subscription, including the explicit permission tap.
+    await phone.addInitScript(
+      ({ endpoint, keys, alreadyGranted }) => {
+        const fixture = { prompts: 0, installs: 0, subscriptions: 0, removals: 0 }
+        Object.assign(window, { phoneFixture: fixture })
+        const notification = {
+          permission: alreadyGranted ? 'granted' : 'default',
+          async requestPermission() {
+            fixture.prompts++
+            return (notification.permission = 'granted')
+          },
+        }
+        Object.defineProperty(window, 'Notification', { configurable: true, value: notification })
+        Object.defineProperty(window, 'PushManager', { configurable: true, value: class {} })
+        const subscription = {
+          endpoint,
+          getKey: (key: keyof typeof keys) => Uint8Array.from(keys[key]).buffer,
+          async unsubscribe() {
+            fixture.removals++
+            return true
+          },
+        }
+        let installed = alreadyGranted
+        const registration = {
+          active: { scriptURL: location.origin + '/notify.js' },
+          pushManager: {
+            async getSubscription() {
+              return fixture.subscriptions || alreadyGranted ? subscription : null
+            },
+            async subscribe(options: { applicationServerKey: Uint8Array; userVisibleOnly: boolean }) {
+              if (!options.userVisibleOnly || options.applicationServerKey.length !== 65)
+                throw Error('Invalid browser key')
+              fixture.subscriptions++
+              return subscription
+            },
+          },
+          async unregister() {
+            installed = false
+          },
+        }
+        Object.defineProperty(navigator, 'serviceWorker', {
+          configurable: true,
+          value: {
+            async register(url: string) {
+              if (url !== '/notify.js') throw Error('Unknown worker')
+              installed = true
+              fixture.installs++
+              return registration
+            },
+            get ready() {
+              return Promise.resolve(registration)
+            },
+            async getRegistration() {
+              return installed ? registration : undefined
+            },
+          },
+        })
+      },
+      { endpoint, keys, alreadyGranted },
+    )
+    await phone.goto(privateOrigin)
+    return phone
+  }
+  try {
+    const s = app.store
+    s.meta('preferences', { ...s.settings, quietStart: '00:00', quietEnd: '00:00' })
+    const { draft } = sampleMail(app.worker, mainId)
+    const owner = await setupDesktop(page, app, issues)
+    await owner.getByRole('checkbox', { name: 'Everything' }).check()
+    await owner.getByRole('checkbox', { name: /I trust this computer/ }).check()
+    await owner.getByRole('button', { name: 'Enable phone access' }).click()
+    await owner.getByRole('button', { name: 'Pair a phone' }).click()
+    const code = await owner.locator('.phone-grant strong').innerText()
+    let phone = await openPhone()
+    await phone.getByLabel('Phone name').fill('Fixture phone')
+    await phone.getByLabel('Pairing code').fill(code)
+    await phone.getByRole('button', { name: 'Pair this phone' }).click()
+    await expect(phone.locator('#space')).toBeVisible()
+    await expect(phone.locator('#review-mail')).toBeHidden()
+    await expect(phone.locator('body')).not.toContainText(sampleDraft.subject)
+    await page.bringToFront()
+    await owner.getByText('Notifications · Off', { exact: true }).click({ timeout: 10_000 })
+    await owner.getByRole('checkbox', { name: 'Email reviews allowed on this phone' }).check()
+    await owner.getByRole('checkbox', { name: 'Everything' }).check()
+    await owner.getByLabel('Push service contact email').fill('contact@example.test')
+    const allow = owner.getByRole('button', { name: 'Allow notifications' })
+    await expect(allow).toBeDisabled()
+    await owner.getByRole('checkbox', { name: /I agree to use/ }).check()
+    await inspect(page, 'notifications-setup')
+    await allow.click()
+    await expect(owner).toContainText('Waiting for phone')
+    await phone.bringToFront()
+    await phone.locator('#refresh').click()
+    await phone.getByRole('button', { name: 'Phone settings' }).click()
+    const enable = phone.getByRole('button', { name: 'Enable notifications' })
+    await expect(enable).toBeVisible()
+    await inspect(phone, 'notifications')
+    expect(await phone.evaluate(() => Reflect.get(window, 'phoneFixture'))).toEqual({
+      prompts: 0,
+      installs: 0,
+      subscriptions: 0,
+      removals: 0,
+    })
+    await enable.click()
+    await expect(phone.locator('#alerts-state')).toContainText('On.')
+    expect(await phone.evaluate(() => Reflect.get(window, 'phoneFixture'))).toEqual({
+      prompts: 1,
+      installs: 1,
+      subscriptions: 1,
+      removals: 0,
+    })
+    expect(deliveries).toEqual([])
+    await phone.close()
+    await page.bringToFront()
+    await owner.getByText('Email review · Off', { exact: true }).click()
+    await owner.getByLabel('Pending Gmail draft').selectOption(draft.id)
+    await owner.getByRole('button', { name: 'Review email for phone' }).click()
+    const review = owner.getByRole('region', { name: 'Email to share' })
+    await expect(review).toContainText(sampleDraft.subject)
+    await expect(review).toContainText(sampleDraft.body)
+    await expect(review.locator('img')).toHaveCount(0)
+    const authorize = review.getByRole('button', { name: 'Allow one decision' })
+    await expect(authorize).toBeDisabled()
+    await review.getByRole('checkbox').check()
+    await review.scrollIntoViewIfNeeded()
+    await inspect(page, 'authorize')
+    await authorize.click()
+    await expect(owner.getByRole('button', { name: 'Revoke email review' })).toBeVisible()
+    await expect.poll(() => deliveries, { timeout: 12_000 }).toEqual([endpoint])
+    phone = await openPhone(true)
+    const open = phone.getByRole('button', { name: /Review email/ })
+    await expect(open).toBeVisible()
+    await expect(phone.locator('body')).not.toContainText(sampleDraft.subject)
+    await open.click()
+    const draftView = phone.getByRole('dialog', { name: 'Review email' })
+    await expect(draftView).toContainText(sampleDraft.subject)
+    await expect(draftView).toContainText(sampleDraft.body)
+    await expect(draftView).toContainText(sampleDraft.cc[0])
+    await expect(draftView.locator('img')).toHaveCount(0)
+    await inspect(phone, 'mail')
+    await phone.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+    await expect(phone.locator('#mail-body')).toBeEmpty()
+    await phone.evaluate(() => window.dispatchEvent(new Event('pageshow')))
+    await open.click()
+    await draftView.getByRole('button', { name: 'Send with Gmail' }).click()
+    await draftView.getByRole('button', { name: 'Cancel' }).click()
+    expect(deliveries).toEqual([endpoint])
+    await draftView.getByRole('button', { name: 'Send with Gmail' }).click()
+    await inspect(phone, 'confirm-mail')
+    await draftView.getByRole('button', { name: 'Confirm and send' }).click()
+    await expect(phone.locator('#action-status')).toContainText('Gmail accepted')
+    await expect(phone.locator('#mail-body')).toBeEmpty()
+    await expect(open).toBeHidden()
+    expect(deliveries).toEqual([endpoint, gmail])
+    expect(s.need('approvals', draft.id).state).toBe('approved')
+    await phone.locator('#profile').click()
+    await phone.getByRole('button', { name: 'Turn off notifications' }).click()
+    await expect(phone.locator('#alerts-state')).toContainText('Off.')
+    expect(await phone.evaluate(() => Reflect.get(window, 'phoneFixture').removals)).toBe(1)
+    expect(issues).toEqual([])
+  } finally {
+    await mobile.close()
+    await page.close()
+    await app.close()
+    globalThis.fetch = fetchLocal
     rmSync(dir, { recursive: true, force: true })
   }
 })

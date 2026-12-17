@@ -50,12 +50,45 @@ export interface PhoneDevice {
   name: string
   added: number
   expires: number
+  notifications?: PhoneNotifications
+}
+export type PhoneAlert = 'briefs' | 'tasks' | 'reviews'
+/** Only these fields cross the gateway. Subscription and delivery keys stay private. */
+export interface PhoneNotifications {
+  id: string
+  channels: string[]
+  alerts: PhoneAlert[]
+  state: 'waiting' | 'active' | 'retrying' | 'expired'
+  acceptedAt?: number
+}
+/** A phone sees a short-lived handle, never a workspace approval or connector ID. */
+export interface PhoneMailGrant {
+  key: string
+  channel: string
+  expires: number
+}
+export interface PhoneMail {
+  from: string
+  to: string[]
+  cc: string[]
+  subject: string
+  body: string
+}
+export interface DesktopMailReview {
+  review: string
+  expires: number
+  mail: PhoneMail
+}
+export interface PhoneMailReview {
+  ticket: string
+  expires: number
+  mail: PhoneMail
 }
 export interface PhoneSettings {
   port: number
   listening: boolean
   access?: PhoneAccess & { id: string }
-  devices: PhoneDevice[]
+  devices: (PhoneDevice & { mail?: PhoneMailGrant & { approval: string } })[]
   pending?: { id: string; expires: number }
 }
 export interface PhoneCode {
@@ -76,6 +109,9 @@ export interface PhoneFeed {
   /** Only visible content contributes to this value. */
   digest?: string
   device: PhoneDevice
+  /** Public VAPID key available only while enrolling this specific device. */
+  applicationServerKey?: string
+  mail?: PhoneMailGrant
   channels: { id: string; title: string }[]
   selected?: string
   timezone: string

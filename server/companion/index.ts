@@ -12,6 +12,11 @@ import {
   action,
   choice,
   identify,
+  mailGrant,
+  mailPreview,
+  mailRevoke,
+  notifications,
+  notificationsOff,
   pairing,
   revoke,
   setup,
@@ -20,6 +25,8 @@ import {
   type Registration,
 } from './access.ts'
 import { handlePhone } from './chat.ts'
+import { PhoneReviews } from './reviews.ts'
+import { Notifications } from './notifications.ts'
 
 interface Options {
   clientRoot?: string
@@ -30,7 +37,7 @@ const directory = fileURLToPath(new URL('./web/', import.meta.url))
 const policies = {
   'Cache-Control': 'private, no-store',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
@@ -112,10 +119,18 @@ function approved(req: Request, current: Registration) {
 
 /** Exact allowlist. Never mount the desktop API, a whole client directory,
  * a filesystem tree, or an upstream URL behind the remote listener. */
-function phoneServer(worker: Worker, access: Access, clientRoot: string) {
+function phoneServer(
+  worker: Worker,
+  access: Access,
+  reviews: PhoneReviews,
+  push: Notifications,
+  clientRoot: string,
+) {
   const files = new Map([
     ['/', join(directory, 'index.html')],
     ['/phone.js', join(directory, 'phone.js')],
+    ['/permissions.js', join(directory, 'permissions.js')],
+    ['/notify.js', join(directory, 'notify.js')],
     ['/phone.css', join(directory, 'phone.css')],
     ['/manifest.webmanifest', join(directory, 'manifest.webmanifest')],
     ...['opendawn-face.png', 'opendawn-face-dark.png', 'opendawn-192.png', 'opendawn-512.png'].map(
@@ -158,12 +173,30 @@ function phoneServer(worker: Worker, access: Access, clientRoot: string) {
     next()
   })
   phone.use(express.json({ limit: '16kb', inflate: false }))
-  phone.use((req, res) => {
+  phone.use(async (req, res) => {
     access.checked(res.locals.access)
     if (req.url === '/api/pair') return res.json(access.pair(pairing.parse(req.body)))
     if (req.url === '/api/challenge') return res.json(access.challenge(identify.parse(req.body).device))
     const { device, request } = access.authorize(signed.parse(req.body))
-    return res.json(handlePhone(worker, access, device.id, request))
+    switch (request.type) {
+      case 'subscribe':
+        push.subscribe(device.id, request)
+        return res.json({ ok: true })
+      case 'unsubscribe':
+        push.off(device.id, request.permission)
+        return res.json({ ok: true })
+      case 'reviewMail':
+        return res.json(reviews.open(device.id, request.key))
+      case 'decideMail':
+        req.socket.setTimeout(65_000)
+        return res.json(await reviews.act(device.id, request))
+      case 'disconnect':
+        push.cancel(device.id)
+        reviews.clear(device.id)
+        break
+    }
+    const mail = request.type === 'feed' ? reviews.status(device.id)?.summary : undefined
+    return res.json(handlePhone(worker, access, device.id, request, mail))
   })
   phone.use(handleError)
   const server = createServer(
@@ -183,6 +216,8 @@ function portOf(server?: Server) {
 export function installCompanion(app: Express, worker: Worker, options: Options = {}) {
   const s = worker.store
   const access = new Access(s)
+  const reviews = new PhoneReviews(worker, access)
+  const push = new Notifications(s, access, reviews)
   const port = options.port ?? Number(process.env.OPENDAWN_COMPANION_PORT || 4427)
   const clientRoot = resolve(options.clientRoot || 'dist/client')
   let listener: Server | undefined
@@ -190,10 +225,17 @@ export function installCompanion(app: Express, worker: Worker, options: Options 
   let changing = false,
     closed = false
   function status() {
-    return access.status(portOf(listener) ?? port, !!listener?.listening)
+    const settings = access.status(portOf(listener) ?? port, !!listener?.listening)
+    for (const device of settings.devices) {
+      const review = reviews.status(device.id)
+      if (review) device.mail = { ...review.summary, approval: review.approval }
+    }
+    return settings
   }
   function stop() {
     clearInterval(maintenance)
+    reviews.clear()
+    push.cancel()
     access.clear()
     const current = listener
     listener = undefined
@@ -208,7 +250,7 @@ export function installCompanion(app: Express, worker: Worker, options: Options 
     if (listener?.listening) return
     if (!Number.isInteger(port) || port > 65535 || (port < 1024 && options.port !== 0))
       throw new AppError('Set OPENDAWN_COMPANION_PORT to a port between 1024 and 65535.', 400)
-    const gateway = phoneServer(worker, access, clientRoot)
+    const gateway = phoneServer(worker, access, reviews, push, clientRoot)
     listener = gateway
     await new Promise<void>((resolve, reject) => {
       const onError = () => {
@@ -230,10 +272,16 @@ export function installCompanion(app: Express, worker: Worker, options: Options 
     }
     maintenance = setInterval(() => {
       const current = access.current
-      if (!current) void stop()
-      else
-        for (const device of current.devices)
-          if (device.expires <= Date.now()) access.remove(current.id, device.id)
+      if (!current) return void stop()
+      for (const device of current.devices) {
+        if (device.expires <= Date.now()) {
+          push.cancel(device.id)
+          reviews.clear(device.id)
+          access.remove(current.id, device.id)
+        }
+      }
+      reviews.prune()
+      void push.check()
     }, 5000)
     maintenance.unref()
   }
@@ -262,7 +310,33 @@ export function installCompanion(app: Express, worker: Worker, options: Options 
     res.json({ choice: reviewed.choice, preview: reviewed.preview })
   })
   owner.post('/withdraw', (req, res) => {
-    access.withdraw(withdraw.parse(req.body))
+    const affected = access.withdraw(withdraw.parse(req.body))
+    for (const device of affected) push.cancel(device)
+    reviews.prune()
+    res.json(status())
+  })
+  owner.post('/mail/preview', (req, res) => {
+    if (!listener?.listening) throw new AppError('Phone access is unavailable.', 409)
+    res.json(reviews.preview(mailPreview.parse(req.body)))
+  })
+  owner.post('/mail/allow', (req, res) => {
+    if (!listener?.listening) throw new AppError('Phone access is unavailable.', 409)
+    reviews.allow(mailGrant.parse(req.body))
+    res.json(status())
+  })
+  owner.post('/mail/revoke', (req, res) => {
+    reviews.revoke(mailRevoke.parse(req.body))
+    res.json(status())
+  })
+  owner.post('/notifications', (req, res) => {
+    if (!listener?.listening) throw new AppError('Phone access is unavailable.', 409)
+    push.allow(notifications.parse(req.body))
+    res.json(status())
+  })
+  owner.post('/notifications/off', (req, res) => {
+    const { id, device, permission } = notificationsOff.parse(req.body)
+    access.checked(id)
+    push.off(device, permission)
     res.json(status())
   })
   owner.post('/enable', async (req, res) => {
@@ -299,6 +373,8 @@ export function installCompanion(app: Express, worker: Worker, options: Options 
   owner.post('/revoke', (req, res) => {
     const { id, device } = revoke.parse(req.body)
     access.remove(id, device)
+    push.cancel(device)
+    reviews.clear(device)
     res.json(status())
   })
   owner.use(handleError)
@@ -308,6 +384,7 @@ export function installCompanion(app: Express, worker: Worker, options: Options 
       closed = true
       await ready
       await stop()
+      await reviews.drain()
     },
   }
 }

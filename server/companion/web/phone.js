@@ -1,5 +1,7 @@
-// A separate, same-origin client. The only persistent item is this phone's
-// non-exportable key and public device identifier. Never cache a feed.
+import { phonePermissions } from './permissions.js'
+
+// A separate, same-origin client. Never cache a feed or a review. Push
+// subscriptions belong to the browser and require individual enrollment.
 if ('virtualKeyboard' in navigator) {
   const viewport = document.querySelector('meta[name="viewport"]')
   if (viewport && !viewport.content.includes('interactive-widget='))
@@ -44,6 +46,7 @@ let localForget = false
 let parked = false
 let fingerprint = ''
 const drafts = new Map()
+const permissions = phonePermissions({ call, refresh, getFeed: () => feed, getDevice: () => device, b64, clock })
 
 async function keyRecord(method, record) {
   return new Promise((resolve, reject) => {
@@ -71,7 +74,7 @@ async function keyRecord(method, record) {
   })
 }
 
-async function api(path, data) {
+async function api(path, data, timeout = 15000) {
   const response = await fetch('/api/' + path, {
     body: JSON.stringify(data),
     method: 'POST',
@@ -83,7 +86,7 @@ async function api(path, data) {
     referrerPolicy: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(timeout),
   })
   const body = await response.json()
   if (!response.ok) {
@@ -105,7 +108,11 @@ async function call(command) {
     new TextEncoder().encode(raw),
   )
   if (key !== device) throw new Error('The phone has disconnected.')
-  return api('request', { device: key.id, nonce, payload, proof: b64(proof) })
+  return api(
+    'request',
+    { device: key.id, nonce, payload, proof: b64(proof) },
+    command.type === 'decideMail' ? 70000 : 15000,
+  )
 }
 
 function cancelPoll() {
@@ -114,6 +121,7 @@ function cancelPoll() {
 }
 function conceal() {
   cancelPoll()
+  permissions.conceal()
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
   $('space').hidden = true
   $('work').hidden = true
@@ -156,7 +164,10 @@ async function forget(note) {
   view = 'chat'
   drafts.clear()
   pairScreen(note)
-  if (previous) await keyRecord('forget', previous).catch(() => {})
+  if (previous) {
+    const stored = await keyRecord('forget', previous).catch(() => previous)
+    if (!stored || stored.id === previous.id) await permissions.forget()
+  }
 }
 $('pair').addEventListener('submit', async (e) => {
   e.preventDefault()
@@ -385,6 +396,7 @@ function workView(content) {
 
 function draw(force = false) {
   const stream = $('stream')
+  permissions.update(feed, transient)
   $('work').hidden = !feed.workAccess
   if (view === 'work' && !feed.workAccess) {
     view = 'chat'
@@ -621,7 +633,15 @@ $('pick').addEventListener('click', () => {
 $('profile').addEventListener('click', () => {
   if (!feed) return
   text('device-name', feed.device.name)
-  text('device-status', 'Paired until ' + date(feed.device.expires) + ' · Times in ' + feed.timezone)
+  text(
+    'device-status',
+    'Device ' +
+      feed.device.id.slice(-6) +
+      ' · Paired until ' +
+      date(feed.device.expires) +
+      ' · Times in ' +
+      feed.timezone,
+  )
   text(
     'chat-mode',
     feed.model
@@ -634,6 +654,7 @@ $('profile').addEventListener('click', () => {
     'task-mode',
     feed.saveTasks ? 'Save tasks here and start them on your computer.' : 'Tasks are read-only on this phone.',
   )
+  permissions.update(feed, transient)
   $('about').showModal()
 })
 function confirmDisconnect(local) {

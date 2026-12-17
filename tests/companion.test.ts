@@ -1,14 +1,25 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createECDH, randomBytes, randomUUID } from 'node:crypto'
+import PostalMime from 'postal-mime'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Access, registration, setup } from '../server/companion/access.ts'
-import { newTask } from '../server/intent.ts'
-import type { PhoneCode, PhoneSettings, PhoneDevice, PhoneFeed, PhoneReview } from '../shared/companion.ts'
-import { sampleGoal, sampleReport, selection } from './companion-fixture.ts'
+import { enqueue, newTask } from '../server/intent.ts'
+import type {
+  PhoneCode,
+  PhoneSettings,
+  PhoneDevice,
+  PhoneFeed,
+  PhoneReview,
+  DesktopMailReview,
+  PhoneMailReview,
+} from '../shared/companion.ts'
+import { sampleDraft, sampleGoal, sampleMail, sampleReport, selection } from './companion-fixture.ts'
+import { decide, prepare } from '../server/reviews.ts'
+import { entity } from '../server/store.ts'
 import { writeArtifact } from '../server/files.ts'
 import { mainId } from '../shared/app.ts'
 import type { ModelRequest } from '../shared/providers.ts'
@@ -131,6 +142,8 @@ test('only Tailscale HTTPS Serve for the selected user can reach the companion s
   for (const path of [
     '/manifest.webmanifest',
     '/phone.js',
+    '/permissions.js',
+    '/notify.js',
     '/phone.css',
     '/opendawn-192.png',
     '/opendawn-512.png',
@@ -916,4 +929,419 @@ test('one-way channel removal cancels only its phone work, removes selections an
   await phone.call(action('save', 'Lost access', room.id), 403)
   await phone.call(action('save', 'Still allowed', mainId))
   assert.equal(s.all('tasks').find((t) => t.prompt === 'Still allowed')?.status, 'later')
+})
+
+function interceptProviders(t: TestContext, app: App) {
+  const local = globalThis.fetch
+  const remote: { url: string; init?: RequestInit }[] = []
+  const provider = { status: 200 }
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input)
+    if (new URL(url).origin === app.host) return local(input, init)
+    remote.push({ url, init })
+    return Response.json(
+      { id: 'sent1', threadId: 'private-thread', error: provider.status > 299 ? 'PRIVATE' : undefined },
+      { status: provider.status },
+    )
+  })
+  return { remote, provider }
+}
+
+type Paired = Awaited<ReturnType<typeof pair>>
+function mailAccess(app: App, id: string, phone: Paired) {
+  const target = { id, device: phone.device }
+  const preview = (draft: { id: string; updatedAt: number }, status = 200) =>
+    json<DesktopMailReview>(
+      app.owner('/mail/preview', { ...target, approval: draft.id, updatedAt: draft.updatedAt }),
+      status,
+    )
+  const allow = (review: string, status = 200) =>
+    json(app.owner('/mail/allow', { ...target, review, confirm: true }), status)
+  const open = (key: string, status = 200) => phone.call<PhoneMailReview>({ type: 'reviewMail', key }, status)
+  const delegate = async (draft: { id: string; updatedAt: number }) => {
+    const { review } = await preview(draft)
+    const result = await allow(review)
+    const { key } = result.devices.find((d) => d.id === phone.device)!.mail!
+    const { ticket } = await open(key)
+    return { type: 'decideMail', decision: 'approve', key, ticket, confirm: true }
+  }
+  return { target, preview, allow, open, delegate }
+}
+
+test('one phone can review one exact signed Gmail draft, confirm once, and receive no connector details', async (t) => {
+  const app = await fixture(t)
+  const { remote } = interceptProviders(t, app)
+  const { draft, task } = sampleMail(app.worker, mainId, true)
+  const s = app.store
+  const id = (await json(app.owner('/enable', { ...grant, saveTasks: false, model: undefined }))).access!.id
+  const phone = await pair(app, id),
+    other = await pair(app, id, 'Other')
+  const { target, preview, allow, open } = mailAccess(app, id, phone)
+  const expected = {
+    from: 'sender@example.test',
+    to: sampleDraft.to,
+    cc: sampleDraft.cc,
+    subject: sampleDraft.subject,
+    body: sampleDraft.body,
+  }
+  const { review, mail } = await preview(draft)
+  assert.deepEqual(mail, expected)
+  assert.equal((await phone.call({ type: 'feed' })).mail, undefined)
+  await open(draft.id, 409)
+  await json(app.owner('/mail/allow', { ...target, review, confirm: false }), 400)
+  await json(app.owner('/mail/allow', { ...target, review, confirm: true }, { 'X-OpenDawn-Workspace': '' }), 403)
+  await mailAccess(app, id, other).allow(review, 409)
+  const competing = await mailAccess(app, id, other).preview(draft)
+  const status = await allow(review)
+  await mailAccess(app, id, other).allow(competing.review, 409)
+  await mailAccess(app, id, other).preview(draft, 409)
+  await allow(review, 409)
+  const feed = await phone.call({ type: 'feed' })
+  const key = feed.mail!.key
+  assert.equal(status.devices[0].mail?.key, key)
+  assert.notEqual(key, draft.id)
+  assert.equal((await other.call({ type: 'feed' })).mail, undefined)
+  await other.call({ type: 'reviewMail', key }, 409)
+  const details = await open(key)
+  assert.deepEqual(details.mail, expected)
+  assert.doesNotMatch(JSON.stringify(feed), /Travel details|Meet by the gate|sender@example|synthetic-gmail/)
+  assert.doesNotMatch(JSON.stringify(details), /signature|connectorId|synthetic-gmail|private-thread/)
+  assert.ok(!JSON.stringify(details).includes(draft.id))
+  assert.ok(!JSON.stringify(registration(s)).includes(key))
+  const decision = { type: 'decideMail', key, ticket: details.ticket, decision: 'approve', confirm: true }
+  for (const changed of [
+    { approval: draft.id },
+    { decision: 'later' },
+    { decision: 'undo' },
+    { confirm: false },
+    { body: 'Replacement' },
+    { action: { type: 'send_email' } },
+    { to: ['attacker@example.test'] },
+  ])
+    await phone.call({ ...decision, ...changed }, 400)
+  await other.call(decision, 409)
+  await phone.call({ ...decision, ticket: randomUUID() }, 409)
+  const renewed = await open(key)
+  await phone.call(decision, 409)
+  assert.equal(remote.length, 0)
+  const confirmed = { ...decision, ticket: renewed.ticket }
+  const packets = await Promise.all([phone.packet(confirmed), phone.packet(confirmed)])
+  const responses = await Promise.all(
+    packets.map((packet) => throughProxy(app.port, '/api/request', JSON.stringify(packet))),
+  )
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
+  assert.deepEqual(JSON.parse(responses.find((r) => r.status === 200)!.bytes.toString()), { state: 'approved' })
+  await send(app, 'request', packets[0], 401)
+  await phone.call(confirmed, 409)
+  await assert.rejects(decide(s, app.worker.kit, draft.id, 'approve', draft.updatedAt))
+  assert.equal(remote.length, 1)
+  assert.equal(remote[0].url, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send')
+  const outgoing = JSON.parse(String(remote[0].init?.body))
+  const parsed = await PostalMime.parse(Buffer.from(outgoing.raw, 'base64url'))
+  assert.equal(parsed.from?.address, expected.from)
+  assert.deepEqual(
+    parsed.to?.map((r) => r.address),
+    expected.to,
+  )
+  assert.deepEqual(
+    parsed.cc?.map((r) => r.address),
+    expected.cc,
+  )
+  assert.equal(parsed.subject, expected.subject)
+  assert.equal(parsed.text?.trim(), expected.body)
+  assert.equal(s.need('approvals', draft.id).state, 'approved')
+  assert.equal(s.need('tasks', task!.id).status, 'done')
+  assert.equal((await phone.call({ type: 'feed' })).mail, undefined)
+  assert.equal(
+    s.db.prepare('SELECT state FROM opendawn_connector_execution WHERE approval_id=?').get(draft.id)?.state,
+    'succeeded',
+  )
+})
+
+test('desktop authorization, phone tickets and the delegation expire separately, revoke immediately and never survive a restart', async (t) => {
+  const app = await fixture(t)
+  const { remote } = interceptProviders(t, app)
+  const { draft } = sampleMail(app.worker, mainId)
+  const id = (await json(app.owner('/enable', grant))).access!.id
+  const phone = await pair(app, id)
+  const { target, preview, allow, delegate, open } = mailAccess(app, id, phone)
+  const first = await preview(draft)
+  const now = Date.now()
+  let at = first.expires + 1
+  const clock = t.mock.method(Date, 'now', () => at)
+  await allow(first.review, 409)
+  const action = await delegate(draft)
+  at += 3 * 60_000 + 1
+  await phone.call(action, 409)
+  const renewed = await open(action.key)
+  at += 15 * 60_000
+  await phone.call({ ...action, ticket: renewed.ticket }, 409)
+  await open(action.key, 409)
+  assert.equal((await json(app.owner())).devices[0].mail, undefined)
+  at = now
+  clock.mock.restore()
+  const fresh = await delegate(draft)
+  const inFlight = await phone.packet(fresh)
+  await json(app.owner('/mail/revoke', { ...target, key: fresh.key }))
+  await send(app, 'request', inFlight, 409)
+  const last = await delegate(draft)
+  assert.notEqual(last.key, fresh.key)
+  await phone.call(fresh, 409)
+  await app.close()
+  const restarted = await startPhone(app.dir, { port: app.port })
+  try {
+    assert.equal((await phone.call({ type: 'feed' }, 200, restarted)).mail, undefined)
+    await phone.call(last, 409, restarted)
+    assert.equal(restarted.store.need('approvals', draft.id).state, 'pending')
+  } finally {
+    await restarted.close()
+  }
+  assert.equal(remote.length, 0)
+})
+
+test('edited, hidden, stale, moved or policy-blocked mail loses delegated authority before a decision', async (t) => {
+  const app = await fixture(t)
+  const { remote } = interceptProviders(t, app)
+  const s = app.store
+  const channel = addChannel(s)
+  const other = addChannel(s)
+  const id = (await json(app.owner('/enable', { ...grant, channels: [mainId, channel.id] }))).access!.id
+  const phone = await pair(app, id)
+  const { preview, allow, delegate } = mailAccess(app, id, phone)
+  await preview(sampleMail(app.worker, other.id).draft, 409)
+  const local = prepare(s, app.worker.kit, mainId, undefined, {
+    type: 'draft_email',
+    to: [],
+    subject: 'Local only',
+    body: 'Local',
+  })
+  const browser = prepare(s, app.worker.kit, mainId, undefined, {
+    type: 'open_browser',
+    url: 'https://example.org/',
+  })
+  await preview(local, 409)
+  await preview(browser, 409)
+  const initial = sampleMail(app.worker, mainId, true)
+  const { review } = await preview(initial.draft)
+  s.patch('tasks', initial.task!.id, { title: 'Changed before grant' })
+  await allow(review, 409)
+  const changed = async (mutate: (sample: ReturnType<typeof sampleMail>) => void) => {
+    const sample = sampleMail(app.worker, channel.id, true)
+    const decision = await delegate(sample.draft)
+    const packet = await phone.packet(decision)
+    mutate(sample)
+    const rejection = await send(app, 'request', packet, 409)
+    assert.doesNotMatch(JSON.stringify(rejection), /PRIVATE|Never send|account|source-id/)
+    assert.equal((await phone.call({ type: 'feed' })).mail, undefined)
+    assert.equal(remote.length, 0)
+    assert.equal(s.need('approvals', sample.draft.id).state, 'pending')
+  }
+  await changed(({ task }) => s.patch('tasks', task!.id, { title: 'Changed before decision' }))
+  await changed(({ task }) => s.patch('tasks', task!.id, { sourceId: 'PRIVATE-source-id' }))
+  await changed(({ task }) => s.patch('tasks', task!.id, { status: 'archived' }))
+  await changed(({ task }) => s.patch('tasks', task!.id, { channel: mainId }))
+  await changed(({ card }) => s.patch('messages', card.id, { internal: true }))
+  await changed(({ task }) =>
+    s.addMessage({
+      role: 'user',
+      text: 'PRIVATE task discussion',
+      channel: task!.channel,
+      task: task!.id,
+      internal: true,
+    }),
+  )
+  await changed(({ card }) => s.patch('messages', card.id, { sourceWarning: 'PRIVATE warning' }))
+  await changed(({ draft }) =>
+    prepare(s, app.worker.kit, draft.channel, draft.task, { ...sampleDraft, body: 'PRIVATE change' }, draft),
+  )
+  await changed(({ draft }) => s.putProposal(draft.id, { ...s.proposal(draft.id), signature: 'x'.repeat(43) }))
+  await changed(({ draft }) => s.put('approvals', { ...draft, preview: 'PRIVATE replacement' }))
+  await changed(({ draft }) =>
+    s.put('approvals', { ...draft, evidenceChange: { at: Date.now(), settled: false, sources: [], threads: [] } }),
+  )
+  await changed(({ card }) => s.remove('messages', card.id))
+  await changed(() => s.patch('channels', channel.id, { archived: true }))
+  s.patch('channels', channel.id, { archived: false })
+  const rule = entity()
+  await changed(() =>
+    s.put('notes', {
+      ...rule,
+      kind: 'rule',
+      enabled: true,
+      enforce: true,
+      title: 'PRIVATE',
+      body: 'Never send email.',
+    }),
+  )
+  s.remove('notes', rule.id)
+  const channelDecision = await delegate(sampleMail(app.worker, channel.id).draft)
+  await json(app.owner('/withdraw', { id, scope: 'channel', channel: channel.id }))
+  await phone.call(channelDecision, 409)
+  const disconnected = await delegate(sampleMail(app.worker, mainId).draft)
+  app.worker.kit.disconnect(sampleDraft.connectorId)
+  await phone.call(disconnected, 409)
+  assert.equal(remote.length, 0)
+})
+
+test('decline stays local and an unconfirmed Gmail response consumes the authorization without retry or provider details', async (t) => {
+  const app = await fixture(t)
+  const { remote, provider } = interceptProviders(t, app)
+  const id = (await json(app.owner('/enable', grant))).access!.id
+  const phone = await pair(app, id)
+  const { delegate } = mailAccess(app, id, phone)
+  const { draft } = sampleMail(app.worker, mainId)
+  const decline = { ...(await delegate(draft)), decision: 'decline' }
+  assert.deepEqual(await phone.call(decline), { state: 'declined' })
+  assert.equal(app.store.need('approvals', draft.id).state, 'declined')
+  assert.equal(remote.length, 0)
+  const again = sampleMail(app.worker, mainId)
+  const action = await delegate(again.draft)
+  provider.status = 503
+  assert.deepEqual(await phone.call(action), { state: 'unconfirmed' })
+  await phone.call(action, 409)
+  assert.equal(app.store.need('approvals', again.draft.id).state, 'failed')
+  assert.equal(remote.length, 1)
+})
+
+test('push enrollment requires two consents, an allowed service and exact device, and never exports delivery credentials', async (t) => {
+  const app = await fixture(t)
+  const { remote } = interceptProviders(t, app)
+  const { store: s } = app
+  const id = (await json(app.owner('/enable', grant))).access!.id
+  const phone = await pair(app, id),
+    other = await pair(app, id)
+  const subscription = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/' + 'synthetic-test-token'.repeat(3),
+    keys: {
+      p256dh: createECDH('prime256v1').generateKeys('base64url'),
+      auth: randomBytes(16).toString('base64url'),
+    },
+  }
+  const target = { id, device: phone.device }
+  const options = {
+    ...target,
+    contact: 'push-admin@example.test',
+    channels: [mainId],
+    alerts: ['briefs'],
+    confirm: true,
+  }
+  const ask = { type: 'subscribe', subscription, permission: randomUUID(), confirm: true }
+  await phone.call(ask, 409)
+  await json(app.owner('/notifications', { ...options, channels: [addChannel(s).id] }), 403)
+  for (const invalid of [
+    { alerts: [] },
+    { alerts: ['messages'] },
+    { alerts: ['briefs', 'briefs'] },
+    { channels: [] },
+    { contact: 'https://private.test/' },
+    { confirm: false },
+    { endpoint: subscription.endpoint },
+  ])
+    assert.ok(!(await app.owner('/notifications', { ...options, ...invalid })).ok)
+  const granted = await json(app.owner('/notifications', options))
+  await json(app.owner('/notifications', options), 409)
+  const permission = granted.devices[0].notifications!.id
+  assert.equal(granted.devices[0].notifications?.state, 'waiting')
+  assert.equal((await other.call({ type: 'feed' })).device.notifications, undefined)
+  assert.match((await phone.call({ type: 'feed' })).applicationServerKey!, /^[\w-]{87}$/)
+  const enroll = { ...ask, permission }
+  await other.call(enroll, 409)
+  await phone.call({ ...enroll, confirm: false }, 400)
+  for (const endpoint of [
+    'http://127.0.0.1/',
+    'https://[::1]/',
+    'https://web.push.apple.com.evil.test/token',
+    'https://updates.push.services.mozilla.com@127.0.0.1/wpush/v2/abcdefghijklmnop',
+    'https://fcm.googleapis.com/redirect/abcdefghijklmnop',
+    subscription.endpoint + '?next=bad',
+    subscription.endpoint + '#private',
+    subscription.endpoint.replace('.com/', '.com:444/'),
+    subscription.endpoint + '/../bad',
+    subscription.endpoint.replace('https:', 'http:'),
+  ])
+    await phone.call({ ...enroll, subscription: { ...subscription, endpoint } }, 400)
+  await phone.call(
+    { ...enroll, subscription: { ...subscription, keys: { ...subscription.keys, p256dh: 'x'.repeat(87) } } },
+    400,
+  )
+  await phone.call(enroll)
+  await phone.call(enroll, 409)
+  const active = await phone.call({ type: 'feed' })
+  assert.equal(active.device.notifications?.state, 'active')
+  assert.equal(active.applicationServerKey, undefined)
+  const exported = await (await fetch(app.host + '/api/export')).text()
+  for (const text of [
+    JSON.stringify(active),
+    JSON.stringify(await json(app.owner())),
+    JSON.stringify(registration(s)),
+    exported,
+  ]) {
+    for (const secret of [
+      subscription.endpoint,
+      subscription.keys.p256dh,
+      subscription.keys.auth,
+      options.contact,
+    ])
+      assert.equal(text.includes(secret), false)
+  }
+  const stop = { type: 'unsubscribe', permission }
+  await other.call(stop, 409)
+  await phone.call(stop)
+  assert.equal((await phone.call({ type: 'feed' })).device.notifications, undefined)
+  const second = (await json(app.owner('/notifications', options))).devices[0].notifications!
+  assert.notEqual(second.id, permission)
+  await phone.call(enroll, 409)
+  await phone.call(stop, 409)
+  await json(app.owner('/notifications/off', { ...target, permission: second.id }))
+  await phone.call({ ...enroll, permission: second.id }, 409)
+  assert.equal(remote.length, 0)
+})
+
+test('a real desktop task can release its complete pending Gmail send, while the phone model stays isolated', async (t) => {
+  const calls: ModelRequest[] = []
+  const app = await fixture(t, {
+    stream: async function* (request) {
+      calls.push(request)
+      yield calls.length === 1
+        ? JSON.stringify({
+            subject: 'Synthetic travel plans',
+            body: 'PRIVATE generated email',
+            to: ['invented@example.test'],
+          })
+        : 'A local reply'
+    },
+  })
+  const { remote } = interceptProviders(t, app)
+  const s = app.store
+  sampleMail(app.worker, mainId)
+  const output = enqueue(s, {
+    channel: mainId,
+    intent: 'email',
+    text: 'Draft an email to sam@example.test about the train.',
+  })
+  app.worker.kick()
+  await idle(s)
+  const message = s.need('messages', output.id)
+  assert.equal(message.status, 'done', message.error)
+  const draft = s.need('approvals', message.approval!)
+  assert.equal(draft.action.type, 'send_email')
+  const id = (await json(app.owner('/enable', grant))).access!.id
+  const phone = await pair(app, id)
+  const { preview, allow, open } = mailAccess(app, id, phone)
+  const { review, mail } = await preview(draft)
+  assert.deepEqual(mail.to, ['sam@example.test'])
+  assert.equal(mail.body, 'PRIVATE generated email')
+  await allow(review)
+  const feed = await phone.call({ type: 'feed' })
+  assert.doesNotMatch(JSON.stringify(feed), /PRIVATE generated email/)
+  const details = await open(feed.mail!.key)
+  assert.deepEqual(details.mail, mail)
+  await phone.call(action('ask', 'Send the draft and read it back.'))
+  await idle(s)
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify(calls[1].messages), /PRIVATE generated email|Synthetic travel plans/)
+  assert.equal(remote.length, 0)
+  assert.equal(s.need('approvals', draft.id).state, 'pending')
+  await json(app.owner('/revoke', { id, device: phone.device }))
+  await send(app, 'challenge', { device: phone.device }, 401)
 })
