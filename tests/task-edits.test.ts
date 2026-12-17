@@ -88,6 +88,26 @@ test('a completion report updates the linked task and never saves the calendar o
   assert.equal(s.all('approvals').length, 0)
 })
 
+test('a completion report cannot turn into a request to start work during recovery', async (t) => {
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (request) {
+    if (request.tools) yield 'Marked complete.'
+    else yield '{"changes":[{"id":"1","action":"start"}]}'
+  })
+  const form = suggestion(s)
+  const m = enqueue(s, { channel, text: 'I completed the intake form' }, { desktopChat: true })
+  w.kick()
+  await idle(s)
+  assert.equal(calls.length, 2)
+  assert.match(s.need('messages', m.id).text, /unchanged/)
+  assert.equal(s.need('tasks', form.id).status, 'suggested')
+  assert.equal(s.all('jobs').length, 1)
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test('check-ins are already linked to tasks and cannot be imported as a new list', (t) => {
   const s = workspace(t)
   const form = suggestion(s)

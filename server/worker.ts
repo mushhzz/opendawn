@@ -915,7 +915,7 @@ export class Worker {
           signal.throwIfAborted()
           text += chunk
           if (text.length > 900000) throw new AppError('The response was too long. Try a smaller request.')
-          if (Date.now() - last > (file ? 900 : 100) && !json && !deferSources && !tools?.update_schedule) {
+          if (Date.now() - last > (file ? 900 : 100) && !json && !deferSources && !params.tools?.length) {
             last = Date.now()
             s.patch(
               'messages',
@@ -928,7 +928,7 @@ export class Worker {
         }
       signal.throwIfAborted()
       const called = params.tools?.find((t) => t.call !== undefined)
-      if (!called && !text.trim() && !tools?.update_schedule)
+      if (!called && !text.trim() && !tools?.update_schedule && !tools?.selection)
         throw new AppError('The selected model did not return any text.')
       if (structured)
         for (const usage of structured.usage) s.countUsage(j.model, usage.input, usage.output, usage.duration)
@@ -939,13 +939,24 @@ export class Worker {
           text.length + (called ? JSON.stringify(called.call).length : 0),
           Date.now() - start,
         )
-      // Only publish the verified schedule receipt. A model can otherwise
-      // announce a successful change without issuing a tool call.
-      if (called || tools?.update_schedule) {
-        const apply = called
-          ? tools?.[called.definition.name as keyof NonNullable<typeof tools>]
+      // Only publish the app's receipt for a task or schedule operation.
+      // A model can announce success even when no tool call took place.
+      const selection = tools?.selection
+      if (selection && !called && !/^(?:none|no change)[.!]?$/i.test(text.trim())) {
+        this.activity(j, 'Checking the task request')
+        await selection.recover(stream, signal)
+        signal.throwIfAborted()
+      }
+      if (selection && !selection.current()) {
+        this.finish(j, { text: 'The request or model changed. I left your tasks unchanged.' })
+        return
+      }
+      const action = called || selection?.tool
+      if (action || tools?.update_schedule) {
+        const apply = action
+          ? tools?.[action.definition.name as keyof NonNullable<typeof tools>]
           : tools?.update_schedule
-        if (!apply) throw new AppError('That tool is unavailable.')
+        if (typeof apply !== 'function') throw new AppError('That tool is unavailable.')
         s.atomic(() => this.finish(j, apply(s, j)))
         return
       }

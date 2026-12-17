@@ -49,8 +49,14 @@ function row(
   }
 }
 
-async function local(t: TestContext) {
-  const app = await appFixture(t, streamModel)
+async function local(t: TestContext, omitTaskCalls = false) {
+  const app = await appFixture(t, async function* (request) {
+    if (omitTaskCalls && request.tools?.some((t) => ['save_tasks', 'update_tasks'].includes(t.definition.name))) {
+      yield 'Already done.'
+      return
+    }
+    yield* streamModel(request)
+  })
   const { store: s, worker: w } = app
   const model = { provider: 'openai' as const, model: name! }
   s.meta('preferences', { ...s.settings, timezone: 'Australia/Melbourne', prepare: true, model })
@@ -68,32 +74,42 @@ async function local(t: TestContext) {
   return { ...app, s, w, kit: w.kit, p, run, send }
 }
 
-test('local model saves a suggested list and completes only the named task in place', options, async (t) => {
-  const { s, send } = await local(t)
-  const before = s.all('tasks').length
-  s.addMessage({ channel, role: 'user', text: 'suggested tasks?' })
-  s.addMessage({
-    channel,
-    role: 'assistant',
-    text: [
-      'Here are three tasks for today:',
-      '* **Review inventory**: Check the stock levels.',
-      '* **Complete the intake form**: Submit it before lunch.',
-      '* **Confirm dinner**: Check the reservation.',
-    ].join('\n'),
-  })
-  const saved = await send('make the tasks')
-  assert.equal(saved.plan?.length, 3, saved.text)
-  const tasks = () => saved.plan!.map((id) => s.need('tasks', id))
-  assert.ok(tasks().every((task) => task.status === 'later'))
-  const form = tasks().find((task) => /intake form/i.test(task.title))!
-  assert.ok(form)
-  const update = await send('i completed the intake form')
-  assert.deepEqual(update.plan, [form.id], update.text)
-  for (const task of tasks()) assert.equal(task.status, task.id === form.id ? 'done' : 'later')
-  assert.equal(s.all('tasks').length, before + 3)
-  assert.equal(s.all('approvals').length, 0)
-})
+for (const missing of [false, true])
+  test(
+    'local model saves a suggested list and completes only the named task in place' +
+      (missing ? ' after omitted native calls' : ''),
+    options,
+    async (t) => {
+      const { s, send, calls } = await local(t, missing)
+      const before = s.all('tasks').length
+      s.addMessage({ channel, role: 'user', text: 'suggested tasks?' })
+      s.addMessage({
+        channel,
+        role: 'assistant',
+        text: [
+          'Here are three tasks for today:',
+          '* **Review inventory**: Check the stock levels.',
+          '* **Complete the intake form**: Submit it before lunch.',
+          '* **Confirm dinner**: Check the reservation.',
+        ].join('\n'),
+      })
+      const saved = await send('make the tasks')
+      assert.equal(saved.plan?.length, 3, saved.text)
+      const tasks = () => saved.plan!.map((id) => s.need('tasks', id))
+      assert.ok(tasks().every((task) => task.status === 'later'))
+      const form = tasks().find((task) => /intake form/i.test(task.title))!
+      assert.ok(form)
+      const update = await send('i completed the intake form')
+      assert.deepEqual(update.plan, [form.id], update.text)
+      for (const task of tasks()) assert.equal(task.status, task.id === form.id ? 'done' : 'later')
+      assert.equal(s.all('tasks').length, before + 3)
+      assert.equal(s.all('approvals').length, 0)
+      if (missing) {
+        assert.equal(calls.filter((r) => r.responseFormat === 'json').length, 2)
+        assert.doesNotMatch([saved.text, update.text].join(' '), /Already done/)
+      }
+    },
+  )
 
 test('local model checks Reminders without altering the previous email schedule', options, async (t) => {
   const { s, kit, send, calls } = await local(t)

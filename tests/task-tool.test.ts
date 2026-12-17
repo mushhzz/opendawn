@@ -35,6 +35,84 @@ test('a model can select suggestions, save without running, and retry without du
   assert.equal(s.all('jobs').length, 2)
 })
 
+test('a missed task call retries only its arguments and never streams an unverified success', async (t) => {
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (request) {
+    assert.doesNotMatch(JSON.stringify(request.messages), /secret earlier topic|Already saved/)
+    const selection = JSON.parse(request.messages[0].content)
+    assert.equal(request.messages.length, 1)
+    if (request.tools) {
+      yield 'Already saved.'
+      assert.ok(!s.all('messages').some((m) => m.text.includes('Already saved')))
+      return
+    }
+    assert.equal(request.responseFormat, 'json')
+    assert.equal(request.jsonSchema?.additionalProperties, false)
+    if (selection.request === 'make the tasks') {
+      assert.equal(selection.choices[0].length, 3)
+      yield '{"ids":["1","2","3"]}'
+    } else {
+      assert.equal(selection.choices.length, 1)
+      assert.match(selection.choices[0].title, /Prepare agenda/)
+      yield '{"changes":[{"id":"1","action":"complete"}]}'
+    }
+  })
+  const send = async (text: string) => {
+    const m = enqueue(s, { channel, text }, { desktopChat: true })
+    w.kick()
+    await idle(s)
+    return s.need('messages', m.id)
+  }
+  s.addMessage({ channel, role: 'assistant', text: '- A secret earlier topic.' })
+  s.addMessage({ channel, role: 'assistant', text: list })
+  const saved = await send('make the tasks')
+  assert.equal(saved.plan?.length, 3)
+  const updated = await send('I finished the agenda')
+  assert.deepEqual(updated.plan, [saved.plan![1]])
+  assert.deepEqual(
+    saved.plan!.map((id) => s.need('tasks', id).status),
+    ['later', 'done', 'later'],
+  )
+  assert.equal(calls.length, 4)
+  assert.equal(s.all('approvals').length, 0)
+})
+
+test('recovery leaves the list untouched after a refusal, invalid response or changed request', async (t) => {
+  let scenario = ''
+  let previous = ''
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (request) {
+    if (request.tools) {
+      yield scenario === 'refusal' ? 'NONE' : 'I saved everything.'
+      return
+    }
+    if (scenario === 'interrupted') s.addMessage({ channel, role: 'user', text: 'Actually stop' })
+    if (scenario === 'edited') s.patch('messages', previous, { text: '- Something different', edited: true })
+    if (scenario === 'model') s.meta('preferences', { ...s.settings, model: { provider: 'codex', model: '' } })
+    if (scenario === 'incomplete') throw new Error('Disconnected during retry')
+    yield scenario === 'bad' ? '{"ids":["1"],"action":"start"}' : scenario === 'no choice' ? '{}' : '{"ids":["1"]}'
+  })
+  const before = s.all('tasks').length
+  for (scenario of ['refusal', 'bad', 'no choice', 'incomplete', 'interrupted', 'edited', 'model']) {
+    const held = calls.length
+    previous = s.addMessage({ channel, role: 'assistant', text: list + '\n' + scenario }).id
+    const m = enqueue(s, { channel, text: 'make the tasks' }, { desktopChat: true })
+    w.kick()
+    await idle(s)
+    const answer = s.need('messages', m.id)
+    assert.equal(answer.plan, undefined, scenario)
+    assert.match(answer.text, /unchanged|No tasks were saved/, scenario)
+    assert.equal(calls.length, held + (scenario === 'refusal' ? 1 : 2))
+    assert.equal(s.all('tasks').length, before)
+  }
+})
+
 test('unknown IDs, ordinary answers and noninteractive prompts cannot save tasks', async (t) => {
   const {
     store: s,

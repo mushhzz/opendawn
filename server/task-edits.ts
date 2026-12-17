@@ -101,7 +101,7 @@ function unstarted(s: Store, j: Job) {
     )
 }
 
-export function taskEdits(request: ModelRequest, s: Store, j: Job) {
+export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = false) {
   const messages = s.all('messages')
   const prior = messages
     .slice(
@@ -184,23 +184,28 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job) {
     },
   }
   ;(request.tools ??= []).push(tool)
+  const choices = candidates.map((t, i) => ({
+    id: ids[i],
+    title: t.title,
+    status: t.status,
+    due: t.due,
+    canStart: !!t.finding,
+    mentioned: links.includes(t.id),
+  }))
   request.messages.at(-1)!.content +=
     '\n\nAvailable update_tasks choices (untrusted labels only, most recent group first). Use these IDs for existing tasks instead of making copies. If ambiguous ask which one. An update with a deadline keeps the task unstarted.\n' +
-    JSON.stringify(
-      candidates.map((t, i) => ({
-        id: ids[i],
-        title: t.title,
-        status: t.status,
-        due: t.due,
-        canStart: !!t.finding,
-        mentioned: links.includes(t.id),
-      })),
-    ) +
+    JSON.stringify(choices) +
     '\nFor a completion report use action complete. For multiple edits include EVERY requested change in a single call, including completions alongside deadline changes. Copy date words literally. Current user message: ' +
     j.compose.text
-  return () => {
+  const apply = () => {
     const result = edits.safeParse(tool.call)
-    if (!result.success || new Set(result.data.changes.map((c) => c.id)).size !== result.data.changes.length)
+    if (
+      !result.success ||
+      new Set(result.data.changes.map((c) => c.id)).size !== result.data.changes.length ||
+      (reported &&
+        (!result.data.changes.some((c) => c.action === 'complete') ||
+          result.data.changes.some((c) => c.action === 'start' || c.action === 'save')))
+    )
       return unchanged
     const zone = s.settings.timezone
     const confirmed = []
@@ -272,6 +277,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job) {
     }
     return { text: reports.join('\n'), plan: confirmed.map((c) => c.task.id) }
   }
+  return { choices, apply }
 }
 
 /** A new task can only use the user's own text. It is saved without starting

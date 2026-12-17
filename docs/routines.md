@@ -2,6 +2,12 @@
 
 Open **Tasks** to see active requests, decisions, suggestions and resolved work. Use its plus menu to save an idea for later, schedule work or start from a connected source. Open a task to see its thread, linked work, activity and decision cards. A request such as “Create a three-slide deck on a garden workshop and draft an email to lee@example.com inviting them to it” can produce two linked tasks. Each has its own retry and review. Use **Add to chat → Start a goal** to put several outputs in one [reviewed plan](goals.md) with shared sources and a check. The ordinary task splitter recognizes small, explicit lists of deliverables. It deliberately avoids guessing how to split quoted text or conditional requests.
 
+## Save or finish tasks in chat
+
+After a local model suggests a list, try “Make the tasks” or “Save the first and last for later.” OpenDawn uses the latest eligible list in that chat. You can also name an earlier list. The saved tasks stay unstarted. To report progress, try “I finished the intake form.” Check the linked task in the reply to see what changed.
+
+For a direct save or completion report, OpenDawn gives the local model the current request and the available choices. If the model skips the tool call, OpenDawn can ask it once for the arguments alone. The app checks the selection before applying a change. A changed request, stale task or invalid choice can leave the list unchanged. No email is sent by saving or finishing a task.
+
 ## Try a routine
 
 | Message | What happens |
