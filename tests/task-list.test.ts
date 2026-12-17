@@ -499,6 +499,15 @@ test('an unrelated activity rules out a priority list even if the model recommen
   selection.topic = 'moving house'
   assert.equal((await send('What’s the most urgent part of moving house?')).taskList, undefined)
   assert.match(calls[0].system, /extract topic/)
+  selection.view = 'open'
+  selection.intent = 'list'
+  assert.equal((await send('Show my tasks')).taskList?.total, 3)
+  selection.view = 'next'
+  selection.intent = 'recommend'
+  const changedTopic = await send('What’s the most urgent part of moving house?')
+  assert.equal(changedTopic.taskFocus, undefined)
+  assert.equal(changedTopic.taskStartOffered, undefined)
+  assert.equal(changedTopic.text, 'Unrelated chat.')
   assert.deepEqual(reads, [])
 })
 
@@ -681,6 +690,7 @@ test('ranges, deferrals, conditional and negative starts cannot be converted int
     await send('Tell me about #1')
     const r = await send(text)
     assert.doesNotMatch(r.text, /Started/, text)
+    assert.equal(r.taskStartOffered, undefined, text)
     assert.deepEqual(s.all('tasks'), before, text)
     assert.deepEqual(reads, [], text)
   }

@@ -331,7 +331,11 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
   const previous = prior?.list
   const route = listRoute(s, j, raw, previous)
   if (!route || !currentTaskRequest(s, j)) return
-  const checkTopic = route === 'indirect' && !/\b(?:i|me|my|mine|us|our|suggestions?)\b/i.test(raw)
+  // A recent list can bias the selector towards its own rows even when
+  // the person changed topics. Ask for the subject before choosing a view.
+  const checkTopic =
+    (route === 'indirect' && !/\b(?:i|me|my|mine|us|our|suggestions?)\b/i.test(raw)) ||
+    (!!previous && j.model.provider === 'openai' && raw.length <= 220)
   const content = JSON.stringify({ request: raw, previousView: previous?.view })
   async function select(format: 'json' | 'tool') {
     const r: ModelRequest = {
@@ -353,6 +357,7 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
               ...(checkTopic
                 ? [
                     'First extract topic. Copy the specific activity, subject or project mentioned in the question (e.g. "moving house", "building a website"). For any such topic use intent advice and view none. Use an empty topic string only for general workload, urgency or time, e.g. "What needs doing today?".',
+                    'Task views, position references, deadlines and pagination like “Show more” have no specific topic. A previous view never overrides a change of subject.',
                   ]
                 : []),
               'Return JSON only. Choose intent before view. list = retrieve or count existing local tasks, recommend = prioritise existing work.',

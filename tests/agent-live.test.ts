@@ -121,6 +121,10 @@ test(
     const advice = await send('What’s the most urgent part of moving house?')
     assert.equal(advice.taskList, undefined)
     assert.equal(advice.text, 'Ordinary answer.')
+    assert.equal((await send('Show my open tasks')).taskList?.total, 3)
+    const changedTopic = await send('What’s the most urgent part of moving house?')
+    assert.equal(changedTopic.taskFocus, undefined, changedTopic.text)
+    assert.equal(changedTopic.text, 'Ordinary answer.')
     w.stream = stream
     const list = await send('Show my suggested tasks')
     assert.equal(list.taskList?.total, 3)

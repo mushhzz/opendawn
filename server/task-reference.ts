@@ -180,11 +180,15 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
         ? describeTask(tasks[0], indexes[0], s.settings.timezone)
         : status(tasks, s.settings.timezone),
     )
+  // A refusal or hypothetical must not renew a one-word start offer.
   if (
-    /^(?:what|which|when|where|who|why|how|explain|describe|is|are|should|did|do i|have i|can i)\b/i.test(q) ||
     /\b(?:if|unless|never|not|without|don't|didn't|haven't|isn't|can't|won't|wouldn't|shouldn't|couldn't|almost|nearly|partially|maybe|suppose|pretend|example|wish)\b/i.test(
       q,
-    ) ||
+    )
+  )
+    return reply({ text: 'I left your tasks unchanged.', plan: tasks.map((t) => t.id) })
+  if (
+    /^(?:what|which|when|where|who|why|how|explain|describe|is|are|should|did|do i|have i|can i)\b/i.test(q) ||
     (q.endsWith('?') && !/^(?:(?:can|could|would|will) you|please)\b/i.test(q))
   )
     return read()
