@@ -91,7 +91,11 @@ test(
             '</style></head><body><main id="root"></main><script type="module" src="/ui.js"></script></body></html>',
         })
       if (req.url() === origin + '/ui.js') return route.fulfill({ contentType: 'text/javascript', body: frame.js })
-      if (req.url() !== origin + '/api/web-search' || req.method() !== 'POST' || req.headers()['x-opendawn'] !== '1') {
+      if (
+        req.url() !== origin + '/api/web-search' ||
+        req.method() !== 'POST' ||
+        req.headers()['x-opendawn'] !== '1'
+      ) {
         issues.push('Unexpected network request ' + req.url())
         return route.abort()
       }
@@ -673,7 +677,9 @@ test(
           assert.equal(await sitesBox.inputValue(), 'https://en.wikipedia.org/wiki/Acacia')
           await sitesBox.fill((await sitesBox.inputValue()) + '\n' + sites[5])
           await activate('Search results')
+          assert.ok(await page.locator('.ws-input textarea').evaluate((el) => el === document.activeElement))
           await activate('Compare sites (2)')
+          await sitesBox.waitFor()
           await inspect('two-sites')
           await activate('Review sites')
           await activate('Start reading')

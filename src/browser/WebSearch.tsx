@@ -76,6 +76,7 @@ export function WebSearch({
   const group = useRef<string | undefined>(undefined)
   const select = useRef<HTMLButtonElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  const returnFocus = useRef<'select' | 'field' | null>(null)
   const list = useRef<HTMLOListElement>(null)
   const active = useRef<AbortController | null>(null)
   const disclosure = useId()
@@ -92,7 +93,14 @@ export function WebSearch({
     if (!el) return
     el.style.height = 'auto'
     el.style.height = el.scrollHeight + 'px'
-  }, [query, research, comparing])
+    // Restore focus in the same commit as the results. A later animation
+    // frame could steal Enter from a button the user has already focused.
+    if (returnFocus.current) {
+      const target = returnFocus.current === 'select' ? select.current || el : el
+      returnFocus.current = null
+      target.focus()
+    }
+  }, [query, research, comparing, tab])
 
   function abort() {
     active.current?.abort()
@@ -193,8 +201,8 @@ export function WebSearch({
             initialTab
               ? close
               : () => {
+                  returnFocus.current = 'field'
                   setTab(false)
-                  requestAnimationFrame(() => field.current?.focus())
                 }
           }
         />
@@ -210,8 +218,8 @@ export function WebSearch({
           close={close}
           back={(question) => {
             setRequest(question)
+            returnFocus.current = 'field'
             setComparing(false)
-            requestAnimationFrame(() => field.current?.focus())
           }}
         />
       ) : research && response?.offer && onResearch ? (
@@ -229,8 +237,8 @@ export function WebSearch({
               setResponse({ results: response.results, consumed: true })
             }
             setRequest(initialRequest || question !== query.trim() ? question : undefined)
+            returnFocus.current = 'select'
             setResearch(false)
-            requestAnimationFrame(() => (select.current || field.current)?.focus())
           }}
         />
       ) : (
