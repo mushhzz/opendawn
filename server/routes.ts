@@ -9,6 +9,7 @@ import { registerMcpImports } from './connectors/mcp-routes.ts'
 import { registerWorkConnections } from './connectors/work-routes.ts'
 import { registerGoals, cancelGoal } from './goals/state.ts'
 import { registerQuiet } from './quiet.ts'
+import { registerWorkflows } from './workflows/index.ts'
 import { registerChatMemory } from './memory/routes.ts'
 import { suggestMail } from './mail-suggestions.ts'
 import { searchRouter } from './browser/search.ts'
@@ -276,6 +277,7 @@ export function routes(app: Express, w: Worker) {
   })
   registerGoals(api, w, (token) => webSearch.consumeResearch(token))
   registerQuiet(api, s, kit)
+  registerWorkflows(api, s)
   registerChatMemory(api, s)
   api.post('/messages', (req, res) => {
     const { typed, ...c } = v.message.parse(req.body)

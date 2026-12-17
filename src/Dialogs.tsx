@@ -37,6 +37,7 @@ import {
   copyText,
 } from './ui.tsx'
 import { RoutineDialog, ChannelChooser } from './RoutineDialog.tsx'
+import { WorkflowDialog } from './workflows/WorkflowDialog.tsx'
 import { Plugins, Sources, Source, Review } from './plugins/index.tsx'
 import { VoiceChat, VoiceMessage } from './voice/index.tsx'
 import { InboxDialog } from './Inbox.tsx'
@@ -730,6 +731,8 @@ export function Dialogs() {
       return <SessionDialog initial={o.title} />
     case 'routine':
       return <RoutineDialog key={o.id} {...o} />
+    case 'workflows':
+      return <WorkflowDialog key={o.channel} {...o} />
     case 'past':
       return <PastDialog id={o.id} query={o.query} />
     case 'search':

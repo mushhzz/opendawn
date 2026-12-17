@@ -754,6 +754,17 @@ function LaunchCard({ m }: { m: Message }) {
       ],
       past: ['Past chats', Quotes, () => open({ name: 'past' })],
       memory: ['Review memory', Brain, () => open({ name: 'settings', section: 'Memory' })],
+      workflows: [
+        link.type === 'workflows' && link.teach
+          ? 'Teach a workflow'
+          : link.type === 'workflows' && link.id
+            ? 'Run workflow'
+            : 'Workflows',
+        ListChecks,
+        () =>
+          link.type === 'workflows' &&
+          open({ name: 'workflows', channel: m.channel, id: link.id, teach: link.teach }),
+      ],
       import: ['Import a copy', FileText, () => open({ name: 'import' })],
       plugins: [
         link.type === 'plugins' && link.title ? 'Open ' + link.title : 'Browse plugins',

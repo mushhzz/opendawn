@@ -26,6 +26,7 @@ import {
   SquaresFour,
   Target,
   Waveform,
+  TreeStructure,
   X,
 } from '@phosphor-icons/react'
 import { type Attachment, type Task, isRunning, type Compose } from '../shared/app.ts'
@@ -597,6 +598,11 @@ export function Composer({ task, compact = false }: { task?: Task; compact?: boo
               }}
             >
               Start a goal
+            </Item>
+          )}
+          {!task && targetChannel.kind !== 'session' && (
+            <Item icon={TreeStructure} onClick={() => open({ name: 'workflows', channel: targetChannel.id })}>
+              Workflows
             </Item>
           )}
           <Item

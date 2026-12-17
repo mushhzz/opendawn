@@ -17,6 +17,7 @@ import { followUp, validateSelection, reuseUploads } from './followup.ts'
 import { assertHandoff } from './projects/handoff.ts'
 import type { Projects } from './projects/index.ts'
 import { shortcut, shortcutMessage } from './shortcuts.ts'
+import { workflowShortcut } from './workflows/chat.ts'
 import { shouldPlan } from './goals/plan.ts'
 import { isRemote, sameModel } from '../shared/goals.ts'
 import { ruleWindow, explainWindow } from '../shared/rules.ts'
@@ -696,6 +697,10 @@ export function enqueue(
       !threadOnly &&
       plainChat(store, c),
     )
+    if (desktopChat && input) {
+      const card = workflowShortcut(store, c)
+      if (card) return finish(shortcutMessage(store, c, input, card))
+    }
     const scoped = desktopChat && opts.chatConnections ? pluginScope(c.text, opts.chatConnections()) : undefined
     if (desktopChat && !scoped && input) {
       const suggestion = suggestChatMemory(store, input)

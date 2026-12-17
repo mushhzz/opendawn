@@ -101,6 +101,7 @@ export interface EvidenceChange {
   outgoing?: boolean
 }
 export type ChatLink =
+  | import('./workflows.ts').WorkflowLink
   | import('./projects.ts').ProjectHandoffLink
   | { type: 'web'; query: string; request: string }
   | { type: 'invoices' }

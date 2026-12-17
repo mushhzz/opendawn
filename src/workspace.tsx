@@ -76,6 +76,7 @@ export type Overlay =
   | { name: 'source'; id: string }
   | { name: 'sources'; id?: string }
   | { name: 'routine'; id?: string; history?: boolean }
+  | { name: 'workflows'; channel: string; id?: string; teach?: boolean; message?: string }
   | {
       name: 'review'
       id?: string
