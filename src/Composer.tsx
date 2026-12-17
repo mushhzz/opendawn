@@ -240,6 +240,8 @@ export function Composer({ task, compact = false }: { task?: Task; compact?: boo
       action: () => set({ text: '', skill: n.id }),
     })),
   ].filter((c) => c.title.toLowerCase().includes(draft.text.slice(1).toLowerCase()))
+  // WebKit can refocus the previous value while a successful send clears the draft.
+  const showCommands = commands && draft.text.startsWith('/') && !draft.text.includes('\n') && choices.length > 0
   async function upload(files: File[]) {
     if (!files.length || uploading) return
     if (draft.files.length + files.length > 8) {
@@ -386,7 +388,7 @@ export function Composer({ task, compact = false }: { task?: Task; compact?: boo
   }
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return
-    if (commands && choices.length) {
+    if (showCommands) {
       if (e.key === 'Escape') {
         e.preventDefault()
         setCommands(false)
@@ -442,7 +444,7 @@ export function Composer({ task, compact = false }: { task?: Task; compact?: boo
           e.currentTarget.value = ''
         }}
       />
-      {commands && choices.length > 0 && (
+      {showCommands && (
         <div className="menu commands" role="listbox">
           {choices.map((c, i) => (
             <button

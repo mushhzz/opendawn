@@ -154,7 +154,7 @@ async function render(name, width, height, path = '/', action = null, colorSchem
           ? '.make-hero'
           : path.startsWith('/make/')
             ? '.paper-content h1, .slide-page, .sheet-scroll, .file-chart canvas, .board, .dp-stage iframe'
-            : /^(?:new-channel|search|routine|web-search|voice|phone-voice|record|phone-record|invoices|phone-invoices|past)$/.test(
+            : /^(?:new-channel|search|web-search|voice|phone-voice|record|phone-record|invoices|phone-invoices|past)$/.test(
                   name,
                 )
               ? '[role=dialog]'
@@ -260,7 +260,10 @@ try {
   await render('phone-oauth', 320, 720, '/', oauth, 'dark')
   await render('oauth-provider', 1200, 800, '/', async (page) => {
     await oauth(page)
-    await page.locator('.dp-grid').getByRole('button', { name: /Linear/ }).click()
+    await page
+      .locator('.dp-grid')
+      .getByRole('button', { name: /Linear/ })
+      .click()
     await page.getByRole('link', { name: 'Continue with Linear' }).waitFor()
   })
   await render('models', 1440, 810, '/', settings('Models'))
@@ -271,6 +274,8 @@ try {
   await render('routine', 1200, 800, '/', async (p) => {
     await click(p, 'Add to chat')
     await p.getByRole('menuitem', { name: 'Schedule a task' }).click()
+    await p.waitForFunction(() => document.querySelector('.chat .composer textarea')?.value === 'Schedule ')
+    if (await p.getByRole('dialog').count()) throw Error('Scheduling should start in chat.')
   })
   await render('web-search', 1200, 800, '/', async (p) => {
     await click(p, 'Add to chat')

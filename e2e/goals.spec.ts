@@ -162,6 +162,8 @@ test('a multi-site research plan passes only the selected pricing excerpts into 
       page,
       '/goal Compare pricing from ' + sites.join(' ') + ' and write a report with citations.',
     )
+    await expect(page.locator('.chat .composer textarea')).toHaveValue('')
+    await expect(page.locator('.chat .commands')).toHaveCount(0)
     const card = page.locator('.chat .goal-card')
     await button(card, 'Review plan').click()
     const editor = page.getByRole('dialog', { name: 'Review plan' })
