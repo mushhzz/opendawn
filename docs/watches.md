@@ -17,7 +17,8 @@ If the original Gmail account also has send access, choose **Review Gmail reply*
 
 ## Choosing the source
 
-- Attach one connected source in chat, or quote a same-channel reply that cites it. With history enabled, the immediately preceding visible assistant reply can supply a single source for up to 30 minutes. A reviewed Gmail send can also identify the conversation. The connector verifies the original sent message.
+- Choose **Add to chat → Add from connected apps**, open the message or PR and choose **Use in chat**. You can type the request before or after attaching the source. **Summarize** and **Draft reply** insert their own prompts.
+- You can also quote a same-channel reply that cites one source. With history enabled, the immediately preceding visible assistant reply can supply a single source for up to 30 minutes. A reviewed Gmail send can also identify the conversation. The connector verifies the original sent message.
 - With one Gmail account, an exact email address in the instruction can identify a single conversation. This lookup checks at most eight matching messages from the last 30 days. It stops on ambiguity or incomplete coverage. A role such as “the supplier” needs one clear external participant in the selected thread.
 - For GitHub, include a PR number and name the connected repository when needed. An exact GitHub PR link also works. The repository must allow background checks. The connector can see the title, status, draft flag, labels, description and update time. A timestamp alone cannot identify a new commit, review or comment.
 - If the source or the request is unclear, no watch starts. Attach the exact message or PR and repeat the request. A local model proposes the intent, and the server checks its trigger, target, requested output and deadline against your words. The model cannot select arbitrary connector IDs or change the watch’s permissions.

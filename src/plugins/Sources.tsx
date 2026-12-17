@@ -91,7 +91,7 @@ function SourceContent({ item }: { item: SourceItem }) {
   const connector = connectors.find((c) => c.id === item.connectorId)
   const url = linkFor(item)
   const body = item.tool ? item.tool.description : item.body || item.snippet
-  function useInChat(text: string) {
+  function useInChat(text?: string) {
     compose({ channel: channel.id, sourceId: item.id, text, focus: true })
     go({ view: 'chat', channel: channel.id })
   }
@@ -243,9 +243,12 @@ function SourceContent({ item }: { item: SourceItem }) {
           </button>
         )}
         <button
-          className="btn primary"
+          className="btn"
           onClick={() => useInChat('Summarize this source and highlight anything I should act on.')}
         >
+          Summarize
+        </button>
+        <button className="btn primary" onClick={() => useInChat()}>
           <ChatCircleText />
           Use in chat
         </button>
