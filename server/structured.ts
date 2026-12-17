@@ -14,8 +14,8 @@ import {
   briefReference,
   isStandaloneLocalDeck,
 } from './structured/slides.ts'
-import { FormatError, readObject, type GeneratedFile } from './structured/validate.ts'
-import { ModelError } from './providers/wire.ts'
+import { FormatError, readObject, supportsFileRepair, type GeneratedFile } from './structured/validate.ts'
+import { InvalidModelJson, ModelError } from './providers/wire.ts'
 import type { SourceItem } from '../shared/connectors.ts'
 import { AppError, type Job, short } from './store.ts'
 import { actionType } from './intent.ts'
@@ -98,6 +98,7 @@ export async function generateStructured(
   source?: string,
 ) {
   const usage: { input: number; output: number; duration: number }[] = []
+  const local = supportsFileRepair(request.config)
   // The local Qwen 3.5 runtime sometimes escapes subsequent keys inside a
   // note string with the extended schema. Keep JSON mode and validate all
   // required slide and note fields here, including on a bounded retry.
@@ -108,16 +109,14 @@ export async function generateStructured(
       ? { ...request, jsonSchema: undefined }
       : request
   const focus =
-    noteDeck && fields.length === 1 && previous && request.config.provider === 'ollama'
+    noteDeck && fields.length === 1 && previous && local
       ? noteReference(previous, fields[0], job.compose.text)
       : source && job.reference && !previous && job.compose.kind === 'slides'
         ? figureReference(source, job.compose.text)
         : undefined
   const reference =
     focus?.prompt ??
-    (request.config.provider === 'ollama' && isStandaloneLocalDeck(job, previous)
-      ? briefReference(job.compose.text, noteDeck)
-      : undefined)
+    (local && isStandaloneLocalDeck(job, previous) ? briefReference(job.compose.text, noteDeck) : undefined)
   if (reference) {
     base = {
       ...base,
@@ -144,12 +143,7 @@ export async function generateStructured(
       return { ...file, usage }
     } catch (error) {
       current.signal?.throwIfAborted()
-      if (
-        attempt === 1 &&
-        error instanceof FormatError &&
-        request.config.provider === 'ollama' &&
-        isStandaloneLocalDeck(job, previous)
-      ) {
+      if (attempt === 1 && error instanceof FormatError && local && isStandaloneLocalDeck(job, previous)) {
         // Preserve JSON, provider and cancellation failures. Only a valid
         // draft can fall back to complete, checked source statements.
         const draft = readObject(raw)
@@ -160,8 +154,11 @@ export async function generateStructured(
       }
       const malformed =
         error instanceof FormatError ||
-        (error instanceof ModelError && /valid JSON|empty response/.test(error.message))
-      if (!malformed || attempt > 0 || request.config.provider !== 'ollama') throw error
+        error instanceof InvalidModelJson ||
+        (request.config.provider === 'ollama' &&
+          error instanceof ModelError &&
+          /valid JSON|empty response/.test(error.message))
+      if (!malformed || attempt > 0 || !local) throw error
       const correction =
         (job.compose.kind === 'slides' && insertion(job.compose.text, previous)
           ? 'Generate only the new slide again. '

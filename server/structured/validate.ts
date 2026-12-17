@@ -1,4 +1,10 @@
 import { AppError } from '../store.ts'
+import type { ModelConfig } from '../../shared/providers.ts'
+
+// The local API's unnamed default can change between requests. Only retry
+// with a specific selection on that adapter. Ollama retains its own default.
+export const supportsFileRepair = (config: ModelConfig) =>
+  config.provider === 'ollama' || (config.provider === 'openai' && !!config.model)
 
 export class FormatError extends AppError {}
 

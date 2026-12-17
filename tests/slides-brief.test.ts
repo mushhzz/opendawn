@@ -94,6 +94,32 @@ test('a second unsound local draft falls back to complete user statements and ge
   assert.ok(pages.every((page) => !page.notes))
 })
 
+test('a named loopback model keeps each supplied role and time, including a single-note edit', async () => {
+  const job = task()
+  job.model = { provider: 'openai', model: 'qwen4-test' }
+  assert.throws(() => read(job, incorrect), /together on slide 2/)
+  const generated = run(job, { ...incorrect, slide3: 'Roles | Sam guides visitors and Lena checks tickets' })
+  const file = await generated.result
+  assert.equal(generated.calls.length, 2)
+  assert.equal(file.body, read(job, schedule).body)
+  for (const call of generated.calls) {
+    assert.deepEqual(call.config, job.model)
+    assert.ok(call.jsonSchema)
+    assert.match(call.messages.at(-1)!.content, /Source fields from this brief/)
+    assert.doesNotMatch(call.system, /Lena|9:15 am/)
+  }
+  const edit = task('Rewrite the speaker note for slide 2. Keep it short.')
+  edit.model = job.model
+  const misplaced = run(edit, { note2: 'Entry ends at 9:15 am. Tours begin at 11 am.' }, file.body)
+  await assert.rejects(misplaced.result, /Retain every schedule entry/)
+  assert.equal(misplaced.calls.length, 2)
+  assert.match(misplaced.calls[0].messages.at(-1)!.content, /Target slide 2/)
+  const withSource = { ...job, reference: { id: 'original', version: 1 } }
+  const attached = run(withSource, { ...incorrect, slide2: 'No points' })
+  await assert.rejects(attached.result, /one and eight points/)
+  assert.doesNotMatch(attached.calls[0].messages.at(-1)!.content, /Source fields from this brief/)
+})
+
 test('unrecognized source instructions, invalid JSON, attachments, revisions and hosted jobs never trigger local reconstruction', async () => {
   const incomplete = { ...schedule, slide2: 'No points' }
   const external = task()

@@ -4,7 +4,7 @@ import type { ArtifactKind } from '../shared/app.ts'
 import { csvRows, slideParts, withSpeakerNotes } from '../shared/formats.ts'
 import { DEFAULT_MODEL, type ModelRequest } from '../shared/providers.ts'
 import { entity, type Job } from '../server/store.ts'
-import { ModelError } from '../server/providers/wire.ts'
+import { InvalidModelJson, ModelError, ModelOutputLimit } from '../server/providers/wire.ts'
 import { figureReference } from '../server/structured/slides.ts'
 import {
   generateStructured,
@@ -286,6 +286,48 @@ test('a conversion must show requested figures from the pinned file, with one lo
   assert.equal(figureReference('Budget: $10\nBudget: $20', 'Show the budget.'), undefined)
   assert.equal(figureReference('Budget: $10–$20', 'Show the budget.'), undefined)
   assert.equal(figureReference('Budget: $10 million', 'Show the budget.'), undefined)
+})
+
+test('a named local API model can repair a completed file, never a provider failure or a cancelled request', async () => {
+  const j = job('slides', 'Turn that proposal into three slides. Include the budget.')
+  j.model = { provider: 'openai', model: 'qwen4-test' }
+  j.reference = { id: 'proposal', version: 2 }
+  for (const failure of [
+    'missing budget',
+    new InvalidModelJson('Malformed object'),
+    new ModelError('Connection failed'),
+    new ModelError('The server did not return valid JSON.'),
+    new ModelOutputLimit('Token limit'),
+    'cancel',
+  ]) {
+    const controller = new AbortController()
+    const calls: ModelRequest[] = []
+    const run = generateStructured(
+      j,
+      async function* (input) {
+        calls.push(input)
+        if (calls.length === 1) {
+          if (failure instanceof Error) throw failure
+          if (failure === 'cancel') controller.abort()
+          yield raw(deck)
+        } else yield raw({ ...deck, slide2: 'Costs | Budget $895' })
+      },
+      { ...request(j), signal: controller.signal },
+      undefined,
+      'Budget: $895',
+    )
+    if (failure === 'missing budget' || failure instanceof InvalidModelJson) {
+      const result = await run
+      assert.match(result.body, /\$895/)
+      assert.equal(result.usage.length, 2)
+      assert.equal(calls.length, 2)
+      assert.deepEqual(calls[1].config, j.model)
+      assert.match(calls[1].messages.at(-1)!.content, /\$895/)
+    } else {
+      await assert.rejects(run, failure instanceof Error ? failure : { name: 'AbortError' })
+      assert.equal(calls.length, 1)
+    }
+  }
 })
 
 test('failure retry is bounded and never replays CLIs, HTTP errors or cancellation', async () => {

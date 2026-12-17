@@ -8,7 +8,7 @@ import {
 } from '../../shared/formats.ts'
 import { amountNames, countWords } from '../number-words.ts'
 import { AppError, short, type Job } from '../store.ts'
-import { label, requireFormat, type GeneratedFile } from './validate.ts'
+import { label, requireFormat, supportsFileRepair, type GeneratedFile } from './validate.ts'
 
 const countNames = amountNames.slice(0, 25)
 
@@ -51,7 +51,7 @@ export function isStandaloneLocalDeck(job: Job, previous?: string) {
   return (
     job.mode === 'artifact' &&
     c.kind === 'slides' &&
-    job.model.provider === 'ollama' &&
+    supportsFileRepair(job.model) &&
     previous === undefined &&
     !job.version &&
     !job.reference &&
