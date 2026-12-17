@@ -1,4 +1,5 @@
 import { GoalCardView } from './goals/GoalCard.tsx'
+import { Preparation } from './Preparation.tsx'
 import { FollowMenu, FollowNote, CheckBacks, WatchReceipt } from './CheckBacks.tsx'
 import { matchingRule } from '../shared/rules.ts'
 import { SidebarToggle, TasksMark, PhoneMenu } from './controls.tsx'
@@ -618,7 +619,7 @@ function BriefBody({ m }: { m: Message }) {
                   ) : (
                     <strong>{item.title}</strong>
                   )}
-                  {m.brief?.intro && task?.status === 'suggested' && task.finding && (
+                  {m.brief?.intro && task?.status === 'suggested' && task.finding && !task.finding.needsCheck && (
                     <button
                       type="button"
                       className="brief-start"
@@ -655,6 +656,7 @@ function BriefBody({ m }: { m: Message }) {
         </div>
       )}
       {m.brief.intro && m.brief.calendar && <RichText text={m.brief.calendar} sources={m.sources} />}
+      {m.brief.intro && <Preparation message={m} />}
     </>
   )
 }

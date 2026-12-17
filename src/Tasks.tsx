@@ -1,4 +1,5 @@
 import { SidebarToggle } from './controls.tsx'
+import { Preparation } from './Preparation.tsx'
 import { useState, type ReactNode } from 'react'
 import {
   Archive,
@@ -647,6 +648,7 @@ export function Tasks() {
           </>
         ) : (
           <>
+            {tab === 'Suggested' && !filter && <Preparation />}
             {Object.entries(groups).map(([title, items]) => (
               <TaskGroup
                 key={title}

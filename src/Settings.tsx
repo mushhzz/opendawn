@@ -42,6 +42,7 @@ import { PluginMark } from './plugins/Marks.tsx'
 import { iconFor, accessLabel, availablePlugins, connected } from './plugins/registry.ts'
 import { MacTools } from './mac-tools/MacTools.tsx'
 import { MacPreferences } from './mac-tools/MacPreferences.tsx'
+import { preparationInfo, preparationLabel } from './Preparation.tsx'
 import { HostSettings } from './host/HostSettings.tsx'
 import { CompanionSettings } from './companion/Settings.tsx'
 import { BrowserPrivacy } from './browser/BrowserPrivacy.tsx'
@@ -69,7 +70,7 @@ const sections: Record<Section, { icon: Icon; terms: string }> = {
   Notifications: {
     icon: Bell,
     terms:
-      'brief reminders schedules check-ins background follow up commitments promises quiet hours sound timezone time zone',
+      'brief reminders schedules check-ins background prepare drafts ahead email replies agendas follow up commitments promises quiet hours sound timezone time zone',
   },
   Usage: { icon: Gauge, terms: 'requests limits models activity consumption' },
   Account: {
@@ -749,15 +750,8 @@ function Notifications() {
           onChange={(background) => patch({ background })}
         />
       </Row>
-      <Row
-        title="Prepare drafts ahead of time"
-        info="During a scheduled brief or check-in, prepare up to two email replies or meeting agendas from your connected apps. Drafts stay in your workspace for review."
-      >
-        <Switch
-          label="Prepare drafts ahead of time"
-          value={p.prepare}
-          onChange={(prepare) => patch({ prepare })}
-        />
+      <Row title={preparationLabel} info={preparationInfo}>
+        <Switch label={preparationLabel} value={p.prepare} onChange={(prepare) => patch({ prepare })} />
       </Row>
       <Row
         title="Include sent Gmail in local briefs"

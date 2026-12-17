@@ -31,7 +31,7 @@ The defaults are a morning brief at 7:30 am, quiet hours from 11 pm to 7:30 am, 
 - Quiet hours defer briefs and check-ins. An ordinary reminder or an explicitly timed routine can still run. Check-ins also wait for five minutes after activity in chat. A check with no important change stays in schedule history.
 - Check-ins consider upcoming timed events, imminent reminders and priority wording in connected records. These are limited heuristics. Look at the source before relying on a summary.
 - **Later** postpones an approval. It can return in the next brief or an eligible check-in after 30 minutes. Other unattended decisions can return after 24 hours. Each unchanged decision is resurfaced once. Up to four outstanding items are shown per pass.
-- **Prepare drafts ahead of time** starts off. If enabled, a scheduled brief or check-in may prepare up to two replies or meeting agendas. Each outgoing action still requires review. Changing the selected model changes where future model requests run.
+- **Prepare drafts ahead of time** starts off. Turn it on at **Tasks → Suggested**, on a relevant local check-in in chat or in **Settings → Notifications**. This is a workspace preference for future checks. Enabling it does not start a draft for the message in front of you. Choose **Start** for that. A scheduled brief or check-in may start work on up to two tasks. A local model can prepare a meeting agenda or up to three separately reviewed email drafts for one task. Each writer receives its own sender’s message. Each outgoing action needs approval. Changing the selected model changes where future model requests run.
 
 ## Follow up on a conversation
 
