@@ -421,3 +421,83 @@ test('a scheduled check can recheck a watch suggestion from a different page wit
   await read()
   assert.equal(calls.filter((u) => u.searchParams.has('fields')).length, count)
 })
+
+test('Gmail can use the entire allowance with an empty local inbox, including after a restart', async (t) => {
+  const { s, j, kit, read, publish, calls, reopen, messages } = provider(t, 45)
+  kit.connectInbox()
+  const checked = new Set<string>()
+  for (let pass = 0; pass < 3; pass++) {
+    if (pass === 1) {
+      reopen()
+      for (let n = 1; n <= 3; n++) messages.unshift(message(100 + n, ['INBOX'], now + n * 1000))
+    }
+    const start = calls.length
+    const scan = await read(now + pass * 60_000)
+    assert.deepEqual(scan.errors, [])
+    const rows = candidates(s, j, scan.items, now)
+    for (const row of rows) checked.add(row.id)
+    if (pass === 1) assert.equal(rows.filter((r) => Date.parse(r.date) > now).length, 3)
+    assert.ok(scan.items.length <= 20)
+    assert.equal(calls.slice(start).filter((u) => u.pathname.endsWith('/messages')).length, pass ? 2 : 1)
+    assert.equal(publish(scan), pass === 2)
+    assert.equal(checked.size, [16, 35, 48][pass])
+  }
+  assert.deepEqual(candidates(s, j, (await read(now + 300_000)).items, now), [])
+})
+
+test('a newer thread observation prevents an older page reviving work across a restart', async (t) => {
+  const { s, j, read, publish, messages, reopen } = provider(t, 19)
+  messages[7] = message(7, ['INBOX'], now - 5000)
+  messages[7].snippet = 'All settled, no action is required.'
+  messages[17].threadId = messages[7].threadId
+  messages[17].snippet = 'Please approve the invoice.'
+  assert.equal(publish(await read()), false)
+  reopen()
+  const old = await read(now + 1000)
+  assert.equal(
+    old.items.some((i) => i.threadId === messages[7].threadId),
+    false,
+  )
+  assert.equal(
+    old.items.some((i) => i.title === 'Nightjar 18'),
+    true,
+  )
+  assert.equal(publish(old), true)
+  assert.doesNotMatch(
+    JSON.stringify(s.getMeta('mailCoverage', {})),
+    /settled|invoice|Nightjar|thread7|private|google-id/,
+  )
+  messages.unshift({ ...message(88, ['INBOX'], now + 10_000), threadId: messages[7].threadId })
+  const later = await read(now + 20_000)
+  assert.equal(candidates(s, j, later.items, now)[0].title, 'Nightjar 88')
+})
+
+test('a continuation reads only outstanding frozen cursors and cannot advance past an uncommitted page', async (t) => {
+  const { s, j, kit, calls, read, publish } = provider(t, 37, 2)
+  kit.connectInbox()
+  const first = await read()
+  const start = calls.length
+  const more = await first.more!(signal)
+  assert.ok(more.items.length)
+  assert.ok(more.items.every((i) => i.connectorId === 'google-id'))
+  assert.ok(
+    calls
+      .slice(start)
+      .every((u) => u.searchParams.has('pageToken') || u.searchParams.get('format') === 'metadata'),
+  )
+  const third = await more.more!(signal)
+  assert.equal(third.more, undefined)
+  const rows = [...first.items, ...more.items, ...third.items]
+  assert.equal(new Set(rows.map((i) => i.id)).size, 39)
+  assert.equal(more.commit(rows), false)
+  assert.equal(third.commit(rows), false)
+  assert.equal((await read()).items.length, first.items.length)
+  s.atomic(() => {
+    reconcile(s, j, rows, rows, [], now, new Set())
+    assert.equal(first.commit(rows, true), true)
+    assert.equal(more.commit(rows, true), true)
+    assert.equal(third.commit(rows), true)
+  })
+  assert.equal(publish(await read()), true)
+  assert.doesNotMatch(JSON.stringify(s.getMeta('mailCoverage', {})), /Nightjar|private|Jacaranda|google-id/)
+})

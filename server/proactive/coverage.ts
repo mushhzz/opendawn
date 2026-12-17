@@ -7,7 +7,7 @@ import { DAY, validMailBoundary, validMailCursor } from '../connectors/time.ts'
 import { forBrief } from '../inbox.ts'
 import { workBriefPolicy, workAttention } from '../memory/work.ts'
 import type { Job, Store } from '../store.ts'
-import { eligible, hash, revision } from './assess.ts'
+import { eligible, hash, revision, thread } from './assess.ts'
 
 // The assessor takes 24 records across all sources. Keep room for other kinds,
 // and reserve a fresh poll even when every selected account has a backlog.
@@ -29,11 +29,15 @@ interface Ledger {
   positions: Record<string, Position>
   turns: Record<string, number>
   observed?: true
+  through?: Record<string, number>
 }
 export interface MailCoverage extends SearchResult {
   /** Call in the publication transaction, including for successful empty pages.
    * False means some mail is still outstanding. Never commit a failed assessment. */
-  commit(assessed: readonly SourceItem[]): boolean
+  commit(assessed: readonly SourceItem[], continuing?: boolean): boolean
+  /** Fetch only the current pass's unfinished, frozen pages. No fresh poll,
+   * new mailbox, sent access, or preparation refresh can be added here. */
+  more?: (signal: AbortSignal) => Promise<MailCoverage>
 }
 
 const ledger = (s: Store) => s.getMeta<Ledger>(storage, { positions: {}, turns: {} })
@@ -123,6 +127,19 @@ export async function mailCoverage(
   now = Date.now(),
   windowMs = mailWindow,
 ): Promise<MailCoverage> {
+  return readBatch(s, kit, j, signal, includeSent, now, windowMs)
+}
+
+async function readBatch(
+  s: Store,
+  kit: Connectors,
+  j: Job,
+  signal: AbortSignal,
+  includeSent: boolean,
+  now: number,
+  windowMs: number,
+  continuation?: Map<string, Position>,
+): Promise<MailCoverage> {
   signal.throwIfAborted()
   check(Number.isSafeInteger(windowMs) && windowMs > 0 && windowMs <= mailWindow, 'Invalid recent mail window.')
   const daily = j.mode === 'brief' || j.mode === 'checkin'
@@ -136,6 +153,7 @@ export async function mailCoverage(
   // Empty or promotion-only pages can legitimately advance without history.
   if (previous.observed && !Object.keys(observed).length) {
     previous.positions = {}
+    delete previous.through
     delete previous.observed
     s.meta(storage, previous)
   }
@@ -145,12 +163,20 @@ export async function mailCoverage(
   const includeOutgoing = Boolean(daily && includeSent && settings.sentMailBriefs)
   const turn = hash(channel, includeOutgoing)
   const start = previous.turns[turn] || 0
-  const selected = rotate(accounts, start, poll)
-  const share = (budget: number, index: number) =>
-    Math.floor(budget / selected.length) + Number(index < budget % selected.length)
+  const selected = (continuation ? accounts : rotate(accounts, start, poll)).flatMap((account) => {
+    const access = grant(account)
+    const sent = account.kind === 'google' && includeOutgoing
+    const key = hash(channel, access, sent, windowMs)
+    const saved = continuation ? continuation.get(key) : previous.positions[key]
+    const prior = saved && valid(saved, now, windowMs) ? saved : undefined
+    if (continuation && !prior?.page) return []
+    return [{ account, key, access, sent, prior }]
+  })
+  const share = (budget: number, index: number, count: number) =>
+    Math.floor(budget / count) + Number(index < budget % count)
   const suggested = s.all('tasks').filter((t) => t.channel === channel && t.status === 'suggested')
   const pending =
-    settings.prepare && daily && j.scheduled && j.routine
+    !continuation && settings.prepare && daily && j.scheduled && j.routine
       ? workBriefPolicy(s, channel, j.model).rank(
           preparationRefs(suggested, accounts, now - windowMs, now),
           ({ task }) => task.finding!.sources,
@@ -162,41 +188,49 @@ export async function mailCoverage(
       .filter((t) => j.mode === 'brief' || t.due)
       .flatMap((t) => t.finding?.sources.filter((i) => i.kind === 'mail').map((i) => i.connectorId) || []),
   )
-  const reads = await Promise.all(
-    selected.map(async (account, index) => {
-      const id = account.id
-      const access = grant(account)
-      const sent = account.kind === 'google' && includeOutgoing
-      const key = hash(channel, access, sent, windowMs)
-      const saved = previous.positions[key]
-      const prior = saved && valid(saved, now, windowMs) ? saved : undefined
-      const page = prior?.page
-      const read = (limit: number, stop?: MailBoundary, cursor?: string, until = now + 1) =>
-        readPage(kit, {
-          connectorId: id,
-          includeSent: sent,
-          timeZone: settings.timezone,
-          from: new Date(until - 1 - windowMs).toISOString(),
-          until: new Date(until).toISOString(),
-          limit,
-          signal,
-          mailPage: {
-            cursor,
-            stop,
-            keep: cursor ? 0 : active.has(id) ? limit : 1,
-            allowed: sent ? () => !!s.settings.sentMailBriefs : undefined,
-          },
-        })
-      const [older, fresh] = await Promise.all([
-        read(share(batch - reserve, index), prior?.stop, page?.cursor, page?.until),
-        page ? read(share(poll, index), page.head) : undefined,
-      ])
-      return { id, key, access, sent, prior, older, fresh }
-    }),
-  )
-  signal.throwIfAborted()
-
   const live = () => new Set(kit.list().filter(available).map(grant))
+  const polling = selected.filter((p) => p.prior?.page && !continuation)
+  const load = async (plan: (typeof selected)[number], limit: number) => {
+    const { account, key, access, sent, prior } = plan
+    const id = account.id
+    const page = prior?.page
+    const read = (limit: number, stop?: MailBoundary, cursor?: string, until = now + 1) =>
+      readPage(kit, {
+        connectorId: id,
+        includeSent: sent,
+        timeZone: settings.timezone,
+        from: new Date(until - 1 - windowMs).toISOString(),
+        until: new Date(until).toISOString(),
+        limit,
+        signal,
+        mailPage: {
+          cursor,
+          stop,
+          keep: cursor ? 0 : active.has(id) ? limit : 1,
+          allowed: sent ? () => !!s.settings.sentMailBriefs : undefined,
+        },
+      })
+    const current = s.workspaceId === workspace && live().has(access) && (!sent || s.settings.sentMailBriefs)
+    const [older, fresh] = current
+      ? await Promise.all([
+          read(limit, prior?.stop, page?.cursor, page?.until),
+          page && !continuation ? read(share(poll, polling.indexOf(plan), polling.length), page.head) : undefined,
+        ])
+      : ([{ items: [], errors: [], truncated: true } as SearchResult, undefined] as const)
+    return { id, key, access, sent, prior, older, fresh }
+  }
+  // Let small sources return their spare places to busy mailboxes. Every
+  // account still gets at least its fair share, even if the folder is full.
+  const busy = selected.filter((p) => p.prior?.page)
+  const later = busy.length ? busy : selected.filter((p) => p.account.kind !== 'folder')
+  const first = selected.filter((p) => !later.includes(p))
+  const budget = batch - reserve
+  const early = await Promise.all(first.map((p) => load(p, share(budget, selected.indexOf(p), selected.length))))
+  signal.throwIfAborted()
+  const left = budget - early.reduce((n, r) => n + r.older.items.length, 0)
+  const rest = await Promise.all(later.map((p, index) => load(p, share(left, index, later.length))))
+  signal.throwIfAborted()
+  const reads = [...early, ...rest]
   const present = new Set(
     reads.flatMap(({ older, fresh }) => [...older.items, ...(fresh?.items || [])].map((i) => i.id)),
   )
@@ -236,7 +270,9 @@ export async function mailCoverage(
   signal.throwIfAborted()
   const current = live()
   const allowSent = s.settings.sentMailBriefs
-  const result: SearchResult = { items: [], errors: [], truncated: accounts.length > selected.length }
+  let incomplete = (continuation?.size ?? accounts.length) > selected.length
+  const result: SearchResult = { items: [], errors: [], truncated: incomplete }
+  const remaining = new Map<string, Position>()
   const changes = reads.map(({ id, key, access, sent, prior, older, fresh }) => {
     const allowed = current.has(access) && (!sent || allowSent)
     const errors = [...older.errors, ...(fresh?.errors || [])]
@@ -245,6 +281,7 @@ export async function mailCoverage(
     if (next && (!validMailCursor(next) || recent.includes(hash(next))))
       errors.push({ connectorId: id, message: 'The mailbox returned an invalid or repeated page.' })
     const failed = !allowed || errors.length > 0 || (older.truncated && !next && !older.mailPage?.limited)
+    incomplete ||= failed || !!older.mailPage?.limited || !!fresh?.truncated
     result.errors.push(...errors)
     result.truncated ||= failed || older.truncated || !!fresh?.truncated
     const rows = allowed
@@ -256,7 +293,17 @@ export async function mailCoverage(
             (!prior?.page || Date.parse(i.date) >= now - windowMs),
         )
       : []
-    const items = forBrief(s, [...new Map(rows.map((row) => [row.id, row])).values()], now)
+    // A later reply can be on the previous page, even when the model
+    // correctly created no task for it. Do not revive the older request.
+    const threadKey = (row: SourceItem) => hash(key, thread(row))
+    const items = forBrief(s, [...new Map(rows.map((row) => [row.id, row])).values()], now).filter(
+      (row) => !row.threadId || Date.parse(row.date) >= (previous.through?.[threadKey(row)] ?? 0),
+    )
+    const through = items.flatMap((i) =>
+      i.threadId && eligible(i, now) && Number.isFinite(Date.parse(i.date))
+        ? [[threadKey(i), Date.parse(i.date)] as const]
+        : [],
+    )
     result.items.push(...items)
     const needed = items
       .filter((i) => eligible(i, now) && observed[hash(channel, id, i.id)] !== revision(i))
@@ -275,18 +322,20 @@ export async function mailCoverage(
         ? { cursor: next, until: prior?.page?.until ?? now + 1, head, recent: [...recent, hash(next)].slice(-8) }
         : undefined,
     }
-    return { key, position, failed, needed }
+    if (!failed && position.page) remaining.set(key, position)
+    return { key, position, failed, needed, through }
   })
   for (const value of extra) {
     if (!value || !value.current()) continue
     result.errors.push(...value.errors)
     result.truncated ||= !!value.errors.length
+    incomplete ||= !!value.errors.length
     if (value.item) result.items.push(...forBrief(s, [value.item], now))
   }
 
   // A rejected/expired provider token must not poison every future read,
   // even if this failed pass never reaches worker publication.
-  const invalid = changes.filter((c) => c.failed && previous.positions[c.key])
+  const invalid = changes.filter((c) => !continuation && c.failed && previous.positions[c.key])
   if (invalid.length && s.workspaceId === workspace) {
     const state = ledger(s)
     for (const { key } of invalid)
@@ -297,24 +346,36 @@ export async function mailCoverage(
 
   return {
     ...result,
-    commit(assessed) {
+    ...(remaining.size &&
+      !result.errors.length && {
+        more: (nextSignal: AbortSignal) =>
+          readBatch(s, kit, j, nextSignal, includeOutgoing, now, windowMs, remaining),
+      }),
+    commit(assessed, continuing = false) {
       signal.throwIfAborted()
       if (s.workspaceId !== workspace) return false
       const state = ledger(s)
       const grants = live()
       const sent = s.settings.sentMailBriefs
       const done = new Set(assessed.filter((i) => i.kind === 'mail').map(revision))
-      let complete = !result.truncated
-      for (const { key, position, failed, needed } of changes) {
+      let complete = !incomplete && (continuing || !result.truncated)
+      for (const { key, position, failed, needed, through } of changes) {
         if (
           failed ||
           !grants.has(position.grant) ||
           (position.sent && !sent) ||
           !needed.every((stamp) => done.has(stamp)) ||
-          JSON.stringify(state.positions[key]) !== JSON.stringify(previous.positions[key])
+          JSON.stringify(state.positions[key]) !==
+            JSON.stringify(continuation?.get(key) ?? previous.positions[key])
         ) {
           complete = false
           continue
+        }
+        for (const [id, at] of through) {
+          const dates = (state.through ??= {})
+          if ((dates[id] ?? 0) >= at) continue
+          delete dates[id]
+          dates[id] = at
         }
         delete state.positions[key]
         if (position.page || position.stop) state.positions[key] = position
@@ -324,9 +385,18 @@ export async function mailCoverage(
           .filter(([, p]) => grants.has(p.grant) && (!p.sent || sent))
           .slice(-128),
       )
-      if (!Object.keys(state.positions).length) delete state.observed
-      else if (!state.observed && Object.keys(s.getMeta('observations', {})).length) state.observed = true
-      if (accounts.length > selected.length) state.turns[turn] = (start + selected.length) % accounts.length
+      if (state.through)
+        state.through = Object.fromEntries(
+          Object.entries(state.through)
+            .filter(([, at]) => at >= now - mailWindow)
+            .slice(-4096),
+        )
+      if (!Object.keys(state.positions).length) {
+        delete state.observed
+        delete state.through
+      } else if (!state.observed && Object.keys(s.getMeta('observations', {})).length) state.observed = true
+      if (!continuation && accounts.length > selected.length)
+        state.turns[turn] = (start + selected.length) % accounts.length
       if (missing.length > refresh.length)
         state.turns[prepTurn] = ((previous.turns[prepTurn] || 0) + refresh.length) % missing.length
       state.turns = Object.fromEntries(Object.entries(state.turns).slice(-64))

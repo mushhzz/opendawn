@@ -14,8 +14,9 @@ import { addChannel, appFixture, folder, idle, job, workspace } from './harness.
 
 const now = Date.parse('2026-12-16T22:00:00Z')
 const signal = new AbortController().signal
-function addMail(dir: string, number: number, date = now - 60_000) {
-  const title = number === 15 ? 'Blocked decision' : 'Receipt ' + number
+function addMail(dir: string, number: number, date = now - 60_000, request = false) {
+  const title =
+    number === 15 ? 'Blocked decision' : request ? 'Nightjar shipping address ' + number : 'Receipt ' + number
   writeFileSync(
     join(dir, 'client-private-' + number + '.eml'),
     [
@@ -25,7 +26,9 @@ function addMail(dir: string, number: number, date = now - 60_000) {
       'Subject: ' + title,
       'Content-Type: text/plain; charset=utf-8',
       '',
-      'Order confirmation for the Nightjar shipping team.',
+      request
+        ? 'Please confirm the Nightjar shipping address before the courier leaves today.'
+        : 'Order confirmation for the Nightjar shipping team.',
     ].join('\r\n'),
   )
   return title
@@ -296,7 +299,7 @@ test('a brief on another page links earlier mail without replaying triage or sta
     if (opts?.mailPage?.recheck) reads.push(opts.mailPage.recheck)
     return recent(opts)
   }
-  for (let n = 1; n <= 52; n++) addMail(w.kit.inboxPath, n, Date.now() - n * 60_000)
+  for (let n = 1; n <= 52; n++) addMail(w.kit.inboxPath, n, Date.now() - n * 60_000, true)
   const first = await run('checkin')
   const task = s.all('tasks').find((t) => t.finding)!
   assert.ok(first.sourceWarning)
@@ -363,7 +366,7 @@ test('a read-only watch followed by a different page prepares the original local
     if (options?.mailPage?.recheck) refreshes.push(options.mailPage.recheck)
     return recent(options)
   }
-  for (let n = 1; n <= 52; n++) addMail(w.kit.inboxPath, n, Date.now() - n * 60_000)
+  for (let n = 1; n <= 52; n++) addMail(w.kit.inboxPath, n, Date.now() - n * 60_000, true)
   await run(watch.id)
   const task = s.all('tasks').find((t) => t.finding)!
   assert.equal(task.finding?.sources[0].title, picked)
