@@ -44,7 +44,7 @@ import { agendaRequest, lookupWindow, nextEvent } from './calendar-query.ts'
 import { generatedTitle, version, writeArtifact } from './files.ts'
 import { prepare, planAction, actionPrompt } from './reviews.ts'
 import { agenda, structuredFormat, generateStructured, structuredGuide } from './structured.ts'
-import { deferUntil, pendingFollowUps, markFollowUps } from './attention.ts'
+import { routineDue, recordCheck, pendingFollowUps, markFollowUps } from './attention.ts'
 import { nextDue, zoned } from './time.ts'
 
 import { formats } from './output-formats.ts'
@@ -129,34 +129,8 @@ export class Worker {
       for (const r of s.all('routines')) {
         if (!r.enabled || r.deletedAt || !r.next) continue
         if (s.get('channels', r.channel)?.archived) continue
-        if (r.next > now) {
-          // The first local check can use the existing default routine as
-          // soon as a real connection is available. Keep custom times intact.
-          if (
-            r.id !== 'checkin' ||
-            r.kind !== 'checkin' ||
-            r.last ||
-            r.schedule.type !== 'checkin' ||
-            r.schedule.times.join() !== '08:00,11:00,14:00,17:00,20:00' ||
-            isRemote(settings.model) ||
-            !this.kit
-              .list()
-              .some(
-                (c) =>
-                  !c.builtin &&
-                  c.sources.some((k) => k !== 'tool') &&
-                  (!c.work || c.work.briefs) &&
-                  (!c.apple || c.appleStatus === 'connected'),
-              )
-          )
-            continue
-        }
         try {
-          const wait = deferUntil(s, r, now)
-          if (wait) {
-            if (wait !== r.next) s.patch('routines', r.id, { next: wait })
-            continue
-          }
+          if (!routineDue(s, this.kit, r, now)) continue
           s.atomic(() => {
             const next = nextDue(r.schedule, settings.timezone, now)
             s.patch('routines', r.id, { last: now, next, enabled: next !== null })
@@ -195,6 +169,7 @@ export class Worker {
     if (!s.settings.background && !manual) return
     if (s.liveJobs().some((j) => j.routine === r.id)) return
     return s.atomic(() => {
+      recordCheck(s, this.kit, r, manual)
       if (manual) s.patch('routines', r.id, { last: Date.now() })
       if (r.kind === 'reminder') {
         return s.addMessage({

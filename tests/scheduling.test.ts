@@ -136,6 +136,71 @@ test('quiet hours span midnight and DST, check-ins wait for a pause and explicit
   assert.equal(deferUntil(s, check, now + 4 * 60000), undefined)
   assert.equal(deferUntil(s, { ...check, kind: 'reminder' }, stamp('2026-10-04T00:15')), undefined)
 })
+test('the first connected check survives quiet hours and a restart, and Run now satisfies it once', async (t) => {
+  const evening = stamp('2026-12-16T23:30')
+  t.mock.timers.enable({ apis: ['Date'], now: evening })
+  const dir = folder(t)
+  const regular = stamp('2026-12-17T08:00')
+  const wake = stamp('2026-12-17T07:30')
+  let app = await application({ dir, worker: false })
+  try {
+    const s = app.store
+    s.meta('preferences', { ...s.settings, timezone: zone })
+    s.patch('routines', 'brief', { enabled: false })
+    s.patch('routines', 'checkin', { next: regular })
+    // The built-in inbox and sample records cannot trigger an extra run.
+    const examples = app.worker.kit.connectInbox(true)
+    app.worker.tick(evening)
+    assert.equal(s.need('routines', 'checkin').next, regular)
+    app.worker.kit.disconnect(examples.id)
+    app.worker.kit.connectFolder(folder(t))
+    app.worker.tick(evening)
+    assert.equal(s.need('routines', 'checkin').next, wake)
+    assert.equal(s.all('jobs').length, 0)
+    await app.close()
+    app = await application({ dir, worker: false })
+    app.worker.tick(wake - 1)
+    assert.equal(app.store.all('jobs').length, 0)
+    assert.equal(app.store.need('routines', 'checkin').next, wake)
+    const result = app.worker.runRoutine(app.store.need('routines', 'checkin'))
+    assert.ok(result)
+    app.worker.kick()
+    await idle(app.store)
+    assert.equal(app.store.need('routines', 'checkin').next, regular)
+    await app.close()
+    app = await application({ dir, worker: false })
+    app.worker.tick(wake)
+    assert.equal(app.store.all('jobs').length, 1)
+    app.worker.tick(regular)
+    await idle(app.store)
+    assert.equal(app.store.all('jobs').length, 2)
+    assert.equal(app.store.need('routines', 'checkin').next, stamp('2026-12-17T11:00'))
+  } finally {
+    await app.close()
+  }
+})
+
+test('upgrading a connected workspace with a prior check does not add a new run', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const app = await application({ dir: folder(t), worker: false })
+  try {
+    const { store: s, worker: w } = app
+    s.meta('preferences', { ...s.settings, timezone: zone })
+    s.patch('routines', 'brief', { enabled: false })
+    const next = stamp('2026-12-17T08:00')
+    w.kit.connectFolder(folder(t))
+    s.patch('routines', 'checkin', { last: now + 1000, next })
+    w.tick(now + 2000)
+    assert.equal(s.all('jobs').length, 0)
+    assert.equal(s.need('routines', 'checkin').next, next)
+    w.tick(next)
+    await idle(s)
+    assert.equal(s.all('jobs').length, 1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a due reminder fires exactly once across restarts and after a pause', async (t) => {
   const dir = folder(t)
   let app = await application({ dir, worker: false })

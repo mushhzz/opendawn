@@ -41,6 +41,7 @@ export function nextDue(schedule: Schedule, zone: string, after = Date.now()): n
   return null
 }
 export const allDays = [0, 1, 2, 3, 4, 5, 6]
+export const defaultCheckTimes = ['08:00', '11:00', '14:00', '17:00', '20:00']
 export function calendarWindow(zone: string, now = Date.now(), days = 1) {
   const today = zoned(now, zone).toPlainDate()
   return { from: today.toString(), until: today.add({ days }).toString(), timeZone: zone }

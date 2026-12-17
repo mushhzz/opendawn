@@ -400,6 +400,56 @@ test('first check uses the existing local routine, waits for idle, and leaves cu
   assert.equal(s.all('routines').length, 2)
 })
 
+test('a check before the first eligible connection does not consume the first local pass', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { worker: w, store: s, findings } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  const disabled = { ...account, work: { target: 'inbox', briefs: false } }
+  w.kit.list = () => [disabled]
+  s.patch('routines', 'checkin', { next: now })
+  w.tick(now)
+  await idle(s)
+  assert.equal(s.need('routines', 'checkin').last, now)
+  assert.equal(findings().length, 0)
+  const next = s.need('routines', 'checkin').next
+  w.tick(now + 1)
+  assert.equal(s.all('jobs').length, 1)
+  w.kit.list = () => [account]
+  w.tick(now + 2)
+  await idle(s)
+  assert.equal(findings().length, 1)
+  assert.equal(s.need('routines', 'checkin').next, next)
+  w.tick(now + 3)
+  await idle(s)
+  assert.equal(s.all('jobs').length, 2)
+  assert.equal(s.all('routines').length, 2)
+})
+
+test('a pending early check loses its time slot if the model goes online or the source disconnects', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { worker: w, store: s } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  const settings = s.settings
+  const regular = s.need('routines', 'checkin').next
+  s.meta('lastInteraction', now)
+  w.tick(now)
+  assert.equal(s.need('routines', 'checkin').next, now + 300000)
+  s.meta('preferences', { ...settings, model: { provider: 'codex', model: '' } })
+  w.tick(now + 300001)
+  assert.equal(s.all('jobs').length, 0)
+  assert.equal(s.need('routines', 'checkin').next, regular)
+  s.meta('preferences', settings)
+  s.meta('lastInteraction', now + 300002)
+  w.tick(now + 300002)
+  w.kit.list = () => []
+  w.tick(now + 600003)
+  assert.equal(s.all('jobs').length, 0)
+  assert.equal(s.need('routines', 'checkin').next, regular)
+  w.kit.list = () => [account]
+  w.tick(now + 600004)
+  await idle(s)
+  assert.equal(s.all('jobs').length, 1)
+  assert.equal(s.all('jobs')[0].model.provider, settings.model.provider)
+})
+
 test('a recurring inbox watch shares observations with check-ins, reads mail metadata only and keeps its cadence', async (t) => {
   const { worker: w, store: s, findings, run } = await fixture(t, [finish], [])
   const { createRoutine } = await import('../server/intent.ts')

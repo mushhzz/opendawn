@@ -24,7 +24,7 @@ import type { ConnectorProposal } from '../shared/connectors.ts'
 import type { ModelConfig } from '../shared/providers.ts'
 import { mainId } from '../shared/app.ts'
 import { DEFAULT_MODEL } from '../shared/providers.ts'
-import { nextDue, allDays } from './time.ts'
+import { nextDue, allDays, defaultCheckTimes } from './time.ts'
 
 export interface Job extends Entity {
   allowChatTools?: boolean
@@ -434,7 +434,7 @@ export class Store {
         kind: 'checkin',
         title: 'Check-in',
         prompt: 'Look for important changes in connected apps. Only interrupt me if something needs my attention.',
-        schedule: { type: 'checkin', times: ['08:00', '11:00', '14:00', '17:00', '20:00'] },
+        schedule: { type: 'checkin', times: defaultCheckTimes },
       },
     ]
     for (const r of builtins)
