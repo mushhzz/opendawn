@@ -6,6 +6,9 @@ export class ModelError extends Error {
 /** The backend completed a response, but it was not a JSON object. */
 export class InvalidModelJson extends ModelError {}
 
+/** The provider stopped at the token budget. Partial tool arguments are unusable. */
+export class ModelOutputLimit extends ModelError {}
+
 export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }

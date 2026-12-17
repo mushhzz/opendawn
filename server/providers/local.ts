@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DEFAULT_MODEL, type ModelInfo, type ModelRequest, type ProviderStatus } from '../../shared/providers.ts'
-import { events, lines, ModelError, object, packet, parseImage, validName } from './wire.ts'
+import { events, lines, ModelError, ModelOutputLimit, object, packet, parseImage, validName } from './wire.ts'
 
 type LocalId = 'ollama' | 'openai'
 type Pin = ModelRequest['localEndpoint']
@@ -320,7 +320,7 @@ export async function localStatus(id: LocalId, includeDetails = false): Promise<
 
 function answerLimit(reason: unknown) {
   if (reason === 'length' || reason === 'max_tokens') {
-    throw new ModelError('The model reached its output limit. Try requesting a shorter response.')
+    throw new ModelOutputLimit('The model reached its output limit. Try requesting a shorter response.')
   }
 }
 

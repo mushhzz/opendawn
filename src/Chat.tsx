@@ -878,19 +878,19 @@ function TaskListCard({ m }: { m: Message }) {
   const { data, go, mutate } = useApp()
   const list = m.taskList
   const focus = m.taskFocus
-  const rows = focus ? [focus] : list?.rows
+  const rows = list?.rows ?? (focus ? [focus] : undefined)
   if (!rows?.length) return null
   const latest = data.messages.findLast((row) => row.channel === m.channel && !row.internal)?.id === m.id
   return (
     <div
       className="message-card chat-task-list"
       role="group"
-      aria-label={focus ? 'Task details' : 'Tasks in this chat'}
+      aria-label={list ? 'Tasks in this chat' : 'Task details'}
     >
       <ol>
         {rows.map(({ id, updatedAt }, index) => {
           const t = data.tasks.find((t) => t.id === id && t.channel === m.channel && t.status !== 'archived')
-          const number = <span className="list-position">{focus?.position ?? index + 1}</span>
+          const number = <span className="list-position">{list ? index + 1 : focus?.position}</span>
           if (!t || !taskVisible(data, t))
             return (
               <li key={id}>
@@ -913,7 +913,8 @@ function TaskListCard({ m }: { m: Message }) {
           ]
             .filter(Boolean)
             .join(' · ')
-          const evidence = focus && t.updatedAt === updatedAt && t.finding
+          const evidence =
+            focus?.id === id && focus.updatedAt === updatedAt && t.updatedAt === updatedAt && t.finding
           return (
             <li key={id}>
               {number}

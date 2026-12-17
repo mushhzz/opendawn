@@ -4,13 +4,15 @@ Open **Tasks** to see active requests, decisions, suggestions and resolved work.
 
 ## Find and act on tasks in chat
 
-With a local model, type “What needs my attention?” or “Show my suggested tasks.” OpenDawn shows up to six numbered tasks in the current chat. You can also ask for important tasks, tasks waiting for review or input, tasks saved for later, completed tasks, overdue tasks or tasks due today. Date-only deadlines last through the end of the day in your workspace time zone.
+With a local model, type “What needs my attention?”, “How many tasks do I have?” or “Show my suggested tasks” in desktop chat. OpenDawn shows the total and up to six numbered tasks from that conversation. You can also ask for important tasks, tasks waiting for review or input, tasks saved for later, completed tasks, overdue tasks or tasks due today. Date-only deadlines last through the end of the day in your workspace time zone.
 
 The model chooses the view from your question. OpenDawn gets the rows from your workspace without sending task titles or mail to the model for that choice. The list skips starter examples, routines, archived work and suggestions whose sources are no longer available. It shows saved work without checking your inbox again. For a fresh check that includes your calendar, ask “What needs my attention today?”
 
 Select **Show more tasks** or type “Show more” for the next page. Each page starts at 1. If the order or contents change between pages, OpenDawn starts from the top. A moved or deleted task leaves a gap in its old list.
 
-Ask “Which should I tackle first?” to see the highest-ranked available task on the current page. Ask “Why did you flag #2?” to see its status, any deadline and the saved excerpt for a source-linked suggestion. OpenDawn shows the earlier evidence without refreshing your mailbox. A follow-up like “Go ahead and start it” refers to the row you just inspected. A different conversation or a change to that row breaks the reference.
+You can start with “What should I do first?” OpenDawn shows the list and recommends an available task. If you were just discussing something else, name your tasks explicitly so a short follow-up stays on topic. Once you have a list, “Which should I tackle first?” picks the highest-ranked available task on that page. The order reflects any enabled work priorities, important flags, requests for review and deadlines.
+
+Ask “Why did you flag #2?” to see its status, any deadline and the saved excerpt for a source-linked suggestion. OpenDawn shows the earlier evidence without refreshing your mailbox. A follow-up like “Go ahead and start it” refers to the recommendation or the row you just inspected. A different conversation or a change to that row breaks the reference.
 
 Try “Mark #1 done”, “Save the second one for later” or “Move the deadline for #3 to Friday.” For a linked suggestion, choose **Start** or type “Start the second one.” OpenDawn prepares the original task and checks its linked sources. You review any draft before sending. If a row changed, ask for the list again. A group edit requires every selected row to be available and unstarted.
 

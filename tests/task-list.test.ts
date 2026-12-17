@@ -4,6 +4,7 @@ import { mainId as channel, type TaskView } from '../shared/app.ts'
 import { enqueue, newTask } from '../server/intent.ts'
 import { Inbox } from '../server/inbox.ts'
 import { nextTaskPage, taskPage } from '../server/task-list.ts'
+import { ModelOutputLimit } from '../server/providers/wire.ts'
 import { addChannel, appFixture, idle, job, workspace } from './harness.ts'
 import { mailAccount, suggestedTask } from './task-list-fixture.ts'
 
@@ -13,6 +14,8 @@ async function fixture(t: TestContext, count = 3) {
     actions: ['complete'],
     changes: [{ id: '2', action: 'complete' }],
     skip: false,
+    truncated: false,
+    intent: 'list',
     beforeCall: () => {},
     duringEdit: () => {},
   }
@@ -24,14 +27,16 @@ async function fixture(t: TestContext, count = 3) {
     const tool = r.tools?.[0]
     if (tool?.definition.name === 'list_tasks') {
       selection.beforeCall()
+      if (selection.truncated) throw new ModelOutputLimit('The local tool call was truncated')
       if (selection.skip) yield 'There is nothing in the list.'
       else tool.call = { view: selection.view }
     } else if (tool?.definition.name === 'update_tasks') {
       selection.duringEdit()
       if (selection.skip) yield 'Done!'
       else tool.call = { changes: selection.changes }
-    } else if (r.jsonSchema && r.system.includes('one view field')) yield JSON.stringify({ view: selection.view })
-    else if (r.jsonSchema && r.system.includes('actions array'))
+    } else if (r.jsonSchema && r.system.includes('Choose intent before view')) {
+      yield JSON.stringify({ intent: selection.intent, view: selection.view })
+    } else if (r.jsonSchema && r.system.includes('actions array'))
       yield JSON.stringify({ actions: selection.actions })
     else if (r.jsonSchema && r.system.includes('JSON arguments'))
       yield JSON.stringify({ changes: selection.changes })
@@ -95,6 +100,64 @@ test('the local list tool selects a view without receiving tasks, history, mail 
   assert.deepEqual(s.all('tasks'), before)
   assert.deepEqual(reads, [])
   assert.equal(s.all('approvals').length, 0)
+})
+
+test('a first question about priorities shows a real page, focuses one row and binds a follow-up', async (t) => {
+  const { s, items, send, calls, selection, reads } = await fixture(t)
+  selection.view = 'next'
+  selection.intent = 'recommend'
+  const first = await send('What should I do first?')
+  assert.equal(first.taskList?.total, 3)
+  assert.equal(first.taskListOrigin, undefined)
+  assert.deepEqual(first.taskFocus, { ...first.taskList!.rows[0], position: 1 })
+  assert.match(first.text, /start with #1.*important/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].responseFormat, 'json')
+  assert.equal(calls[0].tools, undefined)
+  assert.doesNotMatch(JSON.stringify([calls, first]), /Oriole|Alpine|Cedar|Casey|mail-1/)
+  assert.deepEqual(reads, [])
+  selection.actions = ['start']
+  selection.changes = [{ id: '1', action: 'start' }]
+  const started = await send('Go ahead and start it')
+  assert.deepEqual(started.plan, [items[0].task.id])
+  assert.deepEqual(reads, [items[0].row.id])
+  assert.equal(s.need('tasks', items[1].task.id).status, 'suggested')
+})
+
+test('ambiguous personal questions stay with the current discussion and explicit counts still work', async (t) => {
+  const { s, calls, send, selection, reads } = await fixture(t)
+  s.addMessage({ channel, role: 'assistant', text: 'The first step to fix a tap is to turn off the water.' })
+  assert.equal((await send('What should I do first?')).taskList, undefined)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].responseFormat, undefined)
+  selection.truncated = true
+  const count = await send('How many tasks do I have?')
+  assert.equal(count.taskList?.total, 3)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].responseFormat, 'json')
+  assert.equal(calls[2].messages.length, 1)
+  assert.doesNotMatch(JSON.stringify(calls[2]), /turn off the water|Oriole/)
+  assert.deepEqual(reads, [])
+})
+
+test('advice, new ideas and named tasks cannot open a page on a conflicting view selection', async (t) => {
+  const { s, calls, selection, send, reads } = await fixture(t)
+  s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'fixture' } })
+  const before = s.all('tasks')
+  for (const [intent, question] of [
+    ['new', 'Give me a list of tasks for a trip'],
+    ['advice', 'Is a task list useful?'],
+    ['named', 'Is the Cedar task done?'],
+  ]) {
+    selection.intent = intent
+    const n = calls.length
+    const out = await send(question)
+    assert.equal(calls[n].responseFormat, 'json')
+    assert.equal(out.taskList, undefined)
+    assert.equal(out.text, 'Unrelated chat.')
+  }
+  assert.deepEqual(s.all('tasks'), before)
+  assert.deepEqual(reads, [])
 })
 
 test('why, what next and start it stay bound to the inspected position without copying mail into chat', async (t) => {

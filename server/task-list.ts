@@ -15,6 +15,7 @@ import type { Connectors } from './connectors/index.ts'
 import { needsSources } from './lookup.ts'
 import { workPriorities } from './memory/work.ts'
 import { requestText } from './plugin-targets.ts'
+import { InvalidModelJson, ModelOutputLimit } from './providers/wire.ts'
 import { dueTime, hash } from './proactive/assess.ts'
 import { availableFindings } from './proactive/evidence.ts'
 import { AppError, type Job, type Store } from './store.ts'
@@ -192,46 +193,92 @@ export function nextTaskPage(s: Store, kit: Pick<Connectors, 'list'>, id: string
 
 const choice = z.strictObject({ view: z.enum([...taskViews, 'more', 'next', 'none']) })
 const parameters = z.toJSONSchema(choice, { target: 'draft-7' })
+const classification = z.strictObject({
+  intent: z.enum(['list', 'recommend', 'new', 'advice', 'named', 'other']),
+  view: choice.shape.view,
+})
+const jsonSchema = z.toJSONSchema(classification, { target: 'draft-7' })
 const description = [
-  'Read existing OpenDawn tasks in this chat. Choose open for general attention, outstanding work, priorities or to-do lists.',
-  'suggested means tasks already proposed or picked up by the assistant, including a short query like “suggested tasks?”.',
-  'review means waiting for input or review. important means explicitly marked important. later means saved for later.',
-  'today and overdue filter by deadline. done means resolved. more means the next page of an existing list.',
-  'next recommends one existing task to tackle first. Use next for “What should I do first?” or “Which is most urgent?” after a list.',
-  'Choose none for new ideas, examples, advice, a specific named task, edits, hypothetical or unrelated requests.',
+  'Choose a list_tasks view for the current request alone. This reads the user’s existing OpenDawn tasks in this chat.',
+  'First decide whether the user wants a count, list or ranking of work already tracked here. They need not say “task”.',
+  'Use none for everything else, including one named task, personal advice, status reports, new suggestions, edits, an external app, explanations and plans for a particular project or topic.',
+  'open = overall workload, priorities, outstanding work, what the user still needs to do.',
+  'suggested = existing suggestions or things the assistant picked up. review = waiting for the user to review or provide input.',
+  'important = explicitly marked important. later = saved for later. today = due today. overdue = past deadline. done = completed tasks as a group.',
+  'next = pick a task to tackle first or the most urgent thing to do. more = next page only if previousView exists.',
+  'Examples: “What’s left for me?” → open. “Is my booking task done?” → none. “What should I do first?” → next.',
+  '“What should I do first to move house?” → none. “List my priorities for the launch” → none. “Are we done?” → none.',
 ].join(' ')
 
-// Broad topic hint only. The model chooses whether and which view to show.
-// Never send it the tasks, previous conversation or any connector content.
-function listTopic(text: string, previous?: TaskList) {
+// Only a typed, stand-alone question can consult the task list. Broad
+// questions about personal work can use the same selector even when they
+// contain no task vocabulary. Leave follow-ups on another topic in chat.
+function listRoute(s: Store, j: Job, text: string, previous?: TaskList) {
   if (
+    !text ||
     text.length > 800 ||
     requestText(text) !== text ||
-    /^(?:how|why|explain|describe|teach|suppose|imagine|if|pretend)\b/i.test(text) ||
-    /\b(?:this week|last week|past week|yesterday|scheduled tasks|remind me|show me how)\b/i.test(text)
-  )
-    return false
-  if (
-    previous &&
-    /\b(?:more|rest|others|next|remaining|most urgent|most important|first|tackle|focus on|prioriti[sz]e)\b/i.test(
-      text,
-    ) &&
-    /^(?:what|which|where|should|is|any|and|more|show|next|tell|give|can|could|please|the rest)\b/i.test(text)
-  )
-    return true
-  return (
-    /\b(?:tasks?|to[- ]?dos?|attention|priorit(?:y|ies)|action items?|pending|outstanding|overdue|on my (?:plate|list)|picked up|deal with|flagged|waiting (?:for|on) me|due today|my backlog)\b/i.test(
-      text,
-    ) &&
-    (/^(?:what|which|anything|something|any|show|pull|list|check|give|tell|bring|display|read|see|find|are|is|do|have|i(?:['’]d| want| need)|can|could|would|will|please|where|when|got)\b/i.test(
+    /^(?:how (?!many\b|much\b)|why\b|explain\b|describe\b|teach\b|suppose\b|imagine\b|if\b|pretend\b|what if\b)/i.test(
       text,
     ) ||
-      !/\s/.test(text) ||
-      text.split(/\s+/).length <= 4) &&
-    !/^(?:(?:can|could|would|will) you |please )*(?:make|create|add|edit|save|start|keep|move|mark|change|update|complete|finish|draft|prepare|put|record|capture|turn|suggest|brainstorm|queue|remove|delete)\b/i.test(
+    /\b(?:this week|last week|past week|yesterday|scheduled tasks|remind me|show me how)\b/i.test(text) ||
+    /^(?:(?:can|could|would|will) you |please )*(?:make|create|add|edit|save|start|keep|move|mark|change|update|complete|finish|draft|prepare|put|record|capture|turn|suggest|brainstorm|queue|remove|delete)\b/i.test(
       text,
     )
   )
+    return
+
+  const asks =
+    text.endsWith('?') ||
+    /^(?:what|which|anything|something|any|show|pull|list|check|give|tell|bring|display|read|see|find|are|is|do|have|i(?:['’]d| want| need)|can|could|would|will|please|where|when|got|how many|how much|help me)\b/i.test(
+      text,
+    )
+  const topic =
+    /\b(?:tasks?|to[- ]?dos?|attention|priorit(?:y|ies)|action items?|pending|outstanding|overdue|on my (?:plate|list)|picked up|deal with|flagged|waiting (?:for|on) me|due today|my backlog|workload)\b/i.test(
+      text,
+    )
+  if (topic && (asks || text.split(/\s+/).length <= 4)) return 'direct'
+  if (previous && (asks || /^(?:and|more|next|the rest)\b/i.test(text))) return 'direct'
+
+  if (
+    !asks ||
+    text.length > 220 ||
+    !/\b(?:i|me|my|mine|us|our|suggestions?)\b/i.test(text) ||
+    /\b(?:new|more|other|another|different|some) suggestions?\b/i.test(text) ||
+    /\b(?:this|that|them|these|those|it)\b/i.test(text)
+  )
+    return
+  if (
+    !s
+      .all('tasks')
+      .some(
+        (t) =>
+          t.channel === j.compose.channel &&
+          !t.routine &&
+          t.status !== 'archived' &&
+          (t.status !== 'suggested' || t.finding),
+      )
+  )
+    return
+  const messages = s.all('messages')
+  const prior = messages
+    .slice(
+      0,
+      messages.findIndex((m) => m.id === j.input),
+    )
+    .findLast(
+      (m) => m.channel === j.compose.channel && !m.internal && !m.introduction && !m.onboarding && !m.suggestion,
+    )
+  if (
+    prior &&
+    !prior.plan &&
+    !prior.brief &&
+    !prior.task &&
+    !prior.command &&
+    j.createdAt - prior.createdAt < 5 * 60_000
+  )
+    return
+  return 'indirect'
 }
 
 export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: Stream, signal: AbortSignal) {
@@ -258,67 +305,90 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
   const raw = j.compose.text.trim()
   const prior = latestList(s, j.compose.channel, j.input)
   const previous = prior?.list
-  if (!listTopic(raw, previous) || !currentTaskRequest(s, j)) return
-  const system =
-    'Classify this request. Call list_tasks once with the best view. Never answer the question yourself.'
+  const route = listRoute(s, j, raw, previous)
+  if (!route || !currentTaskRequest(s, j)) return
   const content = JSON.stringify({ request: raw, previousView: previous?.view })
-  const request: ModelRequest = {
-    config: j.model,
-    signal,
-    thinking: false,
-    maxTokens: 100,
-    system,
-    messages: [{ role: 'user', content }],
-    tools: [{ definition: { name: 'list_tasks', description, parameters } }],
-  }
-  async function select(r: ModelRequest) {
+  async function select(format: 'json' | 'tool') {
+    const r: ModelRequest = {
+      config: j.model,
+      signal,
+      thinking: false,
+      maxTokens: 100,
+      messages: [{ role: 'user', content }],
+      ...(format === 'tool'
+        ? {
+            system:
+              'Classify this request. Call list_tasks once with the best view, including none. Never answer the question yourself.',
+            tools: [{ definition: { name: 'list_tasks', description, parameters } }],
+          }
+        : {
+            responseFormat: 'json',
+            jsonSchema,
+            system: [
+              'Return JSON only. Choose intent before view. list = retrieve or count existing local tasks, recommend = prioritise existing work.',
+              'new = generate fresh ideas or suggestions. advice = instructions or evaluation. named = a specific task identified by name.',
+              'other = anything else. Use view none unless intent is list or recommend.',
+              description,
+            ].join(' '),
+          }),
+    }
     const start = Date.now()
     let output = ''
-    for await (const chunk of stream(r)) {
-      signal.throwIfAborted()
-      output += chunk
-      if (output.length > 1024) return
-    }
-    signal.throwIfAborted()
-    const call = r.tools?.[0].call
-    s.countUsage(
-      j.model,
-      r.system.length + content.length,
-      output.length + JSON.stringify(call ?? {}).length,
-      Date.now() - start,
-    )
-    if (r.tools) return call
     try {
-      return JSON.parse(output)
-    } catch {
-      return
+      for await (const chunk of stream(r)) {
+        signal.throwIfAborted()
+        output += chunk
+        if (output.length > 1024) return
+      }
+      signal.throwIfAborted()
+      if (r.tools) return choice.safeParse(r.tools[0].call).data
+      const result = classification.safeParse(JSON.parse(output)).data
+      if (!result) return
+      if (result.intent !== 'list' && result.intent !== 'recommend') return { view: 'none' as const }
+      return { view: result.view }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(
+        error instanceof SyntaxError ||
+        error instanceof InvalidModelJson ||
+        error instanceof ModelOutputLimit
+      ))
+        throw error
+    } finally {
+      s.countUsage(
+        j.model,
+        r.system.length + content.length,
+        output.length + JSON.stringify(r.tools?.[0].call ?? {}).length,
+        Date.now() - start,
+      )
     }
   }
-  let call = await select(request)
-  if (call === undefined && currentTaskRequest(s, j)) {
-    call = await select({
-      ...request,
-      tools: undefined,
-      responseFormat: 'json',
-      jsonSchema: parameters,
-      system: 'Classify the request. Return only JSON with one view field. ' + description,
-    })
-  }
+  // A constrained view is faster and more reliable for local OpenAI-compatible
+  // models that otherwise write an answer instead of finishing a tool call.
+  // For indirect questions, an uncertain classification leaves chat alone.
+  const json = route === 'indirect' || j.model.provider === 'openai'
+  let selected = await select(json ? 'json' : 'tool')
+  if (!selected && route === 'direct' && currentTaskRequest(s, j)) selected = await select(json ? 'tool' : 'json')
   signal.throwIfAborted()
   if (!currentTaskRequest(s, j))
     return { text: 'The request or model changed. Ask again for the current list.', command: true }
-  const parsed = choice.safeParse(call)
-  if (!parsed.success)
+  if (!selected) {
+    if (route === 'indirect') return
     return {
       text: 'I couldn’t verify which task list to show. Ask for open, suggested or overdue tasks.',
       command: true,
     }
-  if (parsed.data.view === 'none') return
+  }
+  if (selected.view === 'none') return
   if (previous && latestList(s, j.compose.channel, j.input)?.messageId !== prior?.messageId)
     return { text: 'The list changed. Ask for a fresh list.', command: true }
-  if (parsed.data.view === 'next') {
-    if (!previous) return taskPage(s, kit, j, 'open')
-    const tasks = previous.rows.flatMap(({ id, updatedAt }, n) => {
+  if (selected.view === 'next') {
+    // A first-turn recommendation shows the actual page as well. The next
+    // "start it" and "why #2?" both refer to rows the person could see.
+    const page = prior ? undefined : taskPage(s, kit, j, 'open')
+    const rows = previous?.rows ?? page?.taskList?.rows
+    if (!rows?.length) return page ?? { text: 'There are no tasks on this page.', command: true }
+    const tasks = rows.flatMap(({ id, updatedAt }, n) => {
       const t = s.get('tasks', id)
       return t &&
         t.channel === j.compose.channel &&
@@ -336,17 +406,20 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
     )
     const first = tasks.find(({ t }) => !t.finding || allowed.has(t.id))
     if (!first)
-      return {
-        text: 'I couldn’t verify an open task to recommend on this page. Ask for your current open tasks.',
-        command: true,
-      }
-    return { ...describeTask(first.t, first.position, s.settings.timezone, true), taskListOrigin: prior.id }
+      return (
+        page ?? {
+          text: 'I couldn’t verify an open task to recommend on this page. Ask for your current open tasks.',
+          command: true,
+        }
+      )
+    const pick = describeTask(first.t, first.position, s.settings.timezone, true)
+    return page ? { ...page, ...pick, text: page.text + ' ' + pick.text } : { ...pick, taskListOrigin: prior?.id }
   }
-  if (parsed.data.view === 'more') {
+  if (selected.view === 'more') {
     if (!previous) return
     if (previous.offset + previous.rows.length >= previous.total)
       return { text: 'That was the last page of this list.', command: true }
     return taskPage(s, kit, j, previous.view, previous)
   }
-  return taskPage(s, kit, j, parsed.data.view)
+  return taskPage(s, kit, j, selected.view)
 }

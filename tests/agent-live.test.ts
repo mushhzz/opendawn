@@ -75,6 +75,41 @@ async function local(t: TestContext, omitTaskCalls = false) {
   return { ...app, s, w, kit: w.kit, p, run, send }
 }
 
+test('local model distinguishes a first priority, task counts and requests for new ideas', options, async (t) => {
+  const { s, send, kit, calls, w } = await local(t)
+  const items = [1, 2, 3].map((n) => suggestedTask(s, n))
+  const before = s.all('tasks')
+  kit.list = () => [mailAccount]
+  kit.recent = kit.detail = async () => {
+    throw Error('No inbox access for task questions.')
+  }
+  const pick = await send('What should I do first?')
+  assert.equal(pick.taskFocus?.id, items[0].task.id, pick.text)
+  assert.equal(pick.taskList?.total, 3)
+  const count = await send('How many tasks do I have?')
+  assert.equal(count.taskList?.total, 3, count.text)
+  const pending = await send('What do I still need to action?')
+  assert.equal(pending.taskList?.total, 3, pending.text)
+  assert.doesNotMatch(JSON.stringify(calls), /Oriole|Cedar|Alpine|Casey|mail-1/)
+  // Keep real selection, without spending time generating unrelated answers.
+  const stream = w.stream
+  w.stream = async function* (request) {
+    if (request.jsonSchema || request.tools) yield* stream(request)
+    else yield 'Ordinary answer.'
+  }
+  for (const question of [
+    'Can you suggest a few tasks for my new employee?',
+    'What should I do first to repair my tap?',
+    'How many tasks can a CPU run at once?',
+  ]) {
+    const answer = await send(question)
+    assert.equal(answer.taskList, undefined, question)
+    assert.equal(answer.taskFocus, undefined, question)
+  }
+  assert.deepEqual(s.all('tasks'), before)
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test(
   'local model retrieves real suggestions, saves by position and prepares only the requested reply',
   options,

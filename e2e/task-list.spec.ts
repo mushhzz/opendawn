@@ -34,6 +34,41 @@ test('earlier suggestions are linked separately without stale quotes or a start 
   await expect(group).not.toContainText('Moved private title')
 })
 
+test('a first-turn recommendation shows only its own evidence among the numbered tasks', async ({
+  page,
+  opendawn,
+}) => {
+  await page.setViewportSize({ width: 375, height: 840 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const { store: s, worker: w } = opendawn.instance
+  const items = Array.from({ length: 7 }, (_, n) => suggestedTask(s, n + 1))
+  w.kit.list = () => [mailAccount]
+  w.stream = async function* (r) {
+    if (r.system.includes('Choose intent before view')) yield '{"intent":"recommend","view":"next"}'
+    else yield 'Unexpected turn'
+  }
+  await sendMessage(page, 'What should I do first?')
+  const card = page.getByRole('group', { name: 'Tasks in this chat' })
+  const rows = card.getByRole('listitem')
+  await expect(rows).toHaveCount(6)
+  await expect(card.locator('.list-position')).toHaveText(['1', '2', '3', '4', '5', '6'])
+  await expect(card.locator('.task-evidence')).toHaveCount(1)
+  await expect(rows.first()).toContainText(items[0].row.snippet)
+  await expect(card).not.toContainText(items[1].row.snippet)
+  await expect(button(card, 'Show more tasks')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  const audit = await new AxeBuilder({ page })
+    .include('.chat-task-list')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze()
+  expect(audit.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+  await sendMessage(page, 'Why did you flag #2?')
+  const focus = page.getByRole('group', { name: 'Task details' })
+  await expect(focus).toContainText(items[1].row.snippet)
+  await expect(focus).not.toContainText(items[0].row.snippet)
+})
+
 for (const width of [1280, 375]) {
   test('numbered task links, changes and paging stay in chat at ' + width, async ({ page, opendawn }) => {
     await page.setViewportSize({ width, height: 850 })
