@@ -67,13 +67,13 @@ Try “Create a four-slide workshop briefing with a short speaker note per slide
 
 For a short event schedule, give the topic first. Use separate sentences for the guest count, timed activities and team assignments. For example, “Create a three-slide deck for the gallery opening. Include a speaker note per slide. There are 24 visitors in four groups. Entry starts at 9:15 am, tours begin at 11 am. Lena guides visitors and Sam checks tickets. Use no additional event facts.”
 
-Local Ollama can retry a draft once. For a new, self-contained schedule of two to eight slides, Make can keep each time with its activity and each person with their task by quoting the supplied statements. If the second draft still mixes them up and the whole schedule fits, Make can assemble the slides and notes directly from those statements. This recovery is unavailable for existing versions, attachments and linked sources. For an ordinary new deck with a blank subtitle, Make can use the first few slide headings as a cover outline.
+Ollama and named models on the local OpenAI-compatible server can retry a malformed draft once. For a new, self-contained schedule of two to eight slides, Make can keep each time with its activity and each person with their task by quoting the supplied statements. If the second draft still mixes them up and the whole schedule fits, Make can assemble the slides and notes directly from those statements. This recovery is unavailable for existing versions, attachments and linked sources. For an ordinary new deck with a blank subtitle, Make can use the first few slide headings as a cover outline.
 
 In **Edit**, use the **Speaker notes** field below the slide. The **Notes** button shows or hides this area. Moving or duplicating a slide carries its notes with it. Ask “Add speaker notes to every slide” or “Rewrite the speaker note for slide 2” to revise the notes while keeping the visible slide text. Model-generated decks and full-deck note requests support up to 24 slides.
 
 **Present** hides the notes. Both PowerPoint and Markdown downloads include them, so remove anything you don’t want recipients to read. PowerPoint stores each note in its speaker notes area. If a long slide continues across multiple pages, the first page carries its notes. Markdown keeps each note at the end of its slide in a comment such as `<!-- speaker notes: Bring the sample tray. -->`. An editable copy of a PowerPoint file restores the notes to their slides as plain text.
 
-Run `OPENDAWN_TEST_SLIDE_NOTES=1 node --test tests/slide-notes-live.test.ts` with Ollama and the default Qwen model installed to exercise the local generation, PowerPoint round trip and single-note revision.
+Run `OPENDAWN_TEST_SLIDE_NOTES=1 node --env-file-if-exists=.env --test tests/slide-notes-live.test.ts` to exercise local generation, the PowerPoint round trip and a single-note revision. The test uses the default Ollama model unless you set `OPENDAWN_TEST_AGENT_MODEL` to a model ID from your local OpenAI-compatible server.
 
 ## Working with formulas
 

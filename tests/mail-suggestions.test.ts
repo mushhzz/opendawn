@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mainId } from '../shared/app.ts'
-import { DEFAULT_MODEL } from '../shared/providers.ts'
 import { suggestedBody, suggestMail } from '../server/mail-suggestions.ts'
 import { prepare } from '../server/reviews.ts'
 import { entity } from '../server/store.ts'
-import { streamModel } from '../server/providers/index.ts'
+import { liveStream, useLiveModel } from './live-model.ts'
 import { appFixture } from './harness.ts'
 
 const body =
@@ -131,14 +130,14 @@ test('a changed approval, second click and cancelled model cannot win a race wit
 })
 
 test(
-  'installed Ollama can shorten and personalize a pending message while retaining its concrete details',
+  'the local model can shorten and personalize a pending message while retaining its concrete details',
   {
     skip: process.env.OPENDAWN_TEST_MAIL !== '1',
     timeout: 140000,
   },
   async (t) => {
-    const { store: s, worker: w } = await appFixture(t, streamModel)
-    s.meta('preferences', { model: DEFAULT_MODEL })
+    const { store: s, worker: w } = await appFixture(t, liveStream)
+    useLiveModel(s)
     const a = prepare(s, w.kit, mainId, undefined, mail)
     for (const mode of ['shorten', 'personalize']) {
       const op = {

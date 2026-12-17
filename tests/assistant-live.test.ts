@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 import { application, listen } from '../server/app.ts'
 import { folder, idle } from './harness.ts'
 import { version } from '../server/files.ts'
-import { streamModel } from '../server/providers/index.ts'
+import { liveStream, useLiveModel } from './live-model.ts'
 import { mainId } from '../shared/app.ts'
 import { slideParts } from '../shared/formats.ts'
 import { inboxExamples } from '../server/workspace.ts'
@@ -20,15 +20,9 @@ test(
   async (t) => {
     const dir = folder(t)
     const debug = Boolean(process.env.OPENDAWN_TEST_ASSISTANT_DEBUG)
-    const app = await application({
-      dir,
-      worker: false,
-      stream: async function* (request) {
-        assert.equal(request.config.provider, 'ollama')
-        yield* streamModel(request)
-      },
-    })
+    const app = await application({ dir, worker: false, stream: liveStream })
     t.after(() => app.close())
+    useLiveModel(app.store)
     const origin = await listen(app.server)
     const browser = await chromium.launch({ headless: true })
     t.after(() => browser.close())
@@ -84,6 +78,8 @@ test(
       assert.equal(revised.artifact, file.artifact)
       assert.match(version(s, file.artifact).body, /895/)
       const deck = await send('Turn that proposal into a 3-slide deck. Include the updated budget number.')
+      assert.equal(deck.goal, undefined)
+      assert.deepEqual(s.jobForMessage(deck.id)?.reference, { id: file.artifact, version: 2 })
       assert.ok(deck.artifact)
       assert.notEqual(deck.artifact, file.artifact)
       const body = version(s, deck.artifact).body

@@ -6,13 +6,13 @@ import { test } from 'node:test'
 import { application } from '../server/app.ts'
 import { enqueue } from '../server/intent.ts'
 import { entity } from '../server/store.ts'
-import { streamModel } from '../server/providers/index.ts'
+import { liveStream, useLiveModel } from './live-model.ts'
 import { version } from '../server/files.ts'
 import { csvRows, slideParts } from '../shared/formats.ts'
 import { mainId, type ArtifactKind, type Message } from '../shared/app.ts'
 
 test(
-  'local Ollama produces usable files through the real Make queue and version store',
+  'the local model produces usable files through the real Make queue and version store',
   {
     skip: process.env.OPENDAWN_TEST_STRUCTURED !== '1',
     timeout: 300_000,
@@ -24,9 +24,8 @@ test(
       dir: directory,
       worker: false,
       stream: async function* (request) {
-        assert.equal(request.config.provider, 'ollama')
         if (debug) console.log('Prompt', request.messages.at(-1)?.content.slice(-900))
-        for await (const part of streamModel(request)) {
+        for await (const part of liveStream(request)) {
           if (debug) console.log('Generated', part.slice(0, 1800))
           yield part
         }
@@ -40,6 +39,7 @@ test(
       }
     })
     const { store, worker } = instance
+    useLiveModel(store)
     store.put('notes', {
       ...entity(),
       kind: 'memory',

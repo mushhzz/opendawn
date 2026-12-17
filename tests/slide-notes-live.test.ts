@@ -1,29 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mainId } from '../shared/app.ts'
-import { DEFAULT_MODEL } from '../shared/providers.ts'
 import { editableSlides } from '../shared/formats.ts'
 import { enqueue } from '../server/intent.ts'
-import { streamModel } from '../server/providers/index.ts'
+import { liveStream, useLiveModel } from './live-model.ts'
 import { inspectAttachment, version } from '../server/files.ts'
 import { editableFile } from '../server/files/import.ts'
 import { slides } from '../server/files/slides.ts'
 import { appFixture, idle } from './harness.ts'
 
 test(
-  'local Qwen creates a speaker-ready briefing and revises a single note through Make',
+  'the local model creates a speaker-ready briefing and revises a single note through Make',
   {
     skip: process.env.OPENDAWN_TEST_SLIDE_NOTES !== '1',
     timeout: 150_000,
   },
   async (t) => {
     const { store, worker } = await appFixture(t, async function* (request) {
-      assert.equal(request.config.provider, 'ollama')
-      assert.equal(request.config.model, DEFAULT_MODEL.model)
       const debug = process.env.OPENDAWN_TEST_STRUCTURED_DEBUG === '1'
       if (debug) console.log('Briefing prompt', request.messages.at(-1)?.content.slice(-1800))
       let generated = ''
-      for await (const chunk of streamModel({
+      for await (const chunk of liveStream({
         ...request,
         signal: AbortSignal.any([t.signal, ...(request.signal ? [request.signal] : [])]),
       })) {
@@ -32,7 +29,7 @@ test(
       }
       if (debug) console.log('Generated briefing', generated.slice(0, 4000))
     })
-    store.meta('preferences', { ...store.settings, model: DEFAULT_MODEL, notifications: false, sounds: false })
+    useLiveModel(store)
     const make = async (text: string, artifact?: string) => {
       const reply = enqueue(store, { channel: mainId, kind: 'slides', text, artifact })
       worker.kick()

@@ -18,6 +18,7 @@
     "test": "node --test --test-concurrency=2 'tests/*.test.ts'",
     "test:e2e": "playwright test",
     "test:webkit": "OPENDAWN_BROWSER=webkit playwright test",
+    "test:assistant": "OPENDAWN_LOCAL_ONLY=1 OPENDAWN_TEST_MAIL=1 OPENDAWN_TEST_GOALS=1 OPENDAWN_TEST_ASSISTANT=1 OPENDAWN_TEST_STRUCTURED=1 OPENDAWN_TEST_SLIDE_NOTES=1 node --env-file-if-exists=.env --test --test-concurrency=1 'tests/agent*-live.test.ts' tests/assistant-live.test.ts tests/goals-live.test.ts tests/mail-suggestions.test.ts tests/slide-notes-live.test.ts tests/structured-live.test.ts",
     "test:local": "OPENDAWN_TEST_MAIL=1 OPENDAWN_TEST_GOALS=1 OPENDAWN_TEST_ASSISTANT=1 OPENDAWN_TEST_OLLAMA=1 OPENDAWN_TEST_STRUCTURED=1 OPENDAWN_TEST_SLIDE_NOTES=1 OPENDAWN_TEST_WEB_FILES=1 OPENDAWN_TEST_SPEECH=1 npm test",
     "verify": "npm run build && npm test && npm run test:e2e && npm run test:webkit && npm run qa:visual -- --axe",
     "qa:visual": "node scripts/visual-check.mjs"

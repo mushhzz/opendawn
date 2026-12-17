@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { appFixture, idle } from './harness.ts'
 import { enqueue } from '../server/intent.ts'
 import { version } from '../server/files.ts'
-import { streamModel } from '../server/providers/index.ts'
+import { liveStream, useLiveModel } from './live-model.ts'
 import { loadGoal, runCommand } from '../server/goals/state.ts'
 import { mainId } from '../shared/app.ts'
 import { slideParts } from '../shared/formats.ts'
@@ -16,15 +16,15 @@ const options = { skip: process.env.OPENDAWN_TEST_GOALS !== '1', timeout: 420000
 async function goal(t: TestContext, text: string) {
   const debug = process.env.OPENDAWN_TEST_GOAL_DEBUG === '1'
   const app = await appFixture(t, async function* (params) {
-    assert.equal(params.config.provider, 'ollama')
     let answer = ''
-    for await (const chunk of streamModel(params)) {
+    for await (const chunk of liveStream(params)) {
       answer += chunk
       yield chunk
     }
     if (debug) console.log('Response', answer.slice(0, 2500))
   })
   const { store: s, worker: w } = app
+  useLiveModel(s)
   const m = enqueue(s, { channel: mainId, text: '/goal ' + text })
   w.kick()
   await idle(s, 125000)

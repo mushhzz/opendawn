@@ -101,6 +101,7 @@ Defaults work without a paid account, API key or cloud database. See [.env.examp
 | `npm run check` | Strict TypeScript for client, service, test fixtures and browser tests |
 | `npm run verify` | Build, offline tests, Chromium and WebKit end-to-end checks, rendered screens and axe |
 | `npm run test:local` | Offline tests plus live local goals, text, image, speech, file and assistant flows with the installed models |
+| `OPENDAWN_TEST_AGENT_MODEL='your-local-model' npm run test:assistant` | After a build, run the chat, tool, inbox, memory, file and draft tests sequentially on a named model at your local OpenAI-compatible endpoint. Uses disposable accounts and workspaces. |
 | `OPENDAWN_TEST_AGENT_MODEL='your-local-model' node --env-file-if-exists=.env --test tests/agent-live.test.ts` | Test chat task edits, schedule safety, first-connection triage, isolated drafts and cross-service searches with a named local model and simulated accounts. |
 | `OPENDAWN_TEST_WEB=1 npm run test:local` | Also exercise the explicitly approved public example.com research flow |
 | `OPENDAWN_TEST_RESEARCH=1 node --test tests/research-search-live.test.ts` | Review Wikipedia search excerpts and create a report through local Qwen |
