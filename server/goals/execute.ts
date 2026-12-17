@@ -1,5 +1,13 @@
 import { ZodError } from 'zod'
-import { goalCount, goalCreditLimit, stepTitle, type GoalStep, type GoalCard } from '../../shared/goals.ts'
+import {
+  goalCount,
+  goalCreditLimit,
+  stepTitle,
+  isRemote,
+  sameModel,
+  type GoalStep,
+  type GoalCard,
+} from '../../shared/goals.ts'
 import type { Message } from '../../shared/app.ts'
 import { AppError, errorText, short, type Job } from '../store.ts'
 import { assertTabDestinations, attributeDocument } from '../research-file.ts'
@@ -10,8 +18,9 @@ import { emailRecipients } from '../recipients.ts'
 import type { Worker, Stream } from '../worker.ts'
 import { collect, inspectResults, produce, type Generated } from './produce.ts'
 import { gather, assertConnections } from './material.ts'
-import { blockGoal, ensureCurrent, loadGoal, queue, cancelGoal } from './state.ts'
-import { preparePlan, planFormat, planGuide } from './plan.ts'
+import { blockGoal, ensureCurrent, loadGoal, queue, cancelGoal, goalLifetime } from './state.ts'
+import { activeChannel } from '../memory/scope.ts'
+import { preparePlan, planFormat, planGuide, chatPlanFormat, chatPlanGuide } from './plan.ts'
 
 function info(error: unknown) {
   if (error instanceof ZodError)
@@ -53,11 +62,11 @@ async function draft(w: Worker, j: Job, card: GoalCard, signal: AbortSignal) {
       jobStream(w, j, card, signal),
       {
         config: j.model,
-        system: planGuide,
+        system: j.directGoal ? chatPlanGuide : planGuide,
         signal,
         thinking: false,
         responseFormat: 'json',
-        jsonSchema: planFormat,
+        jsonSchema: j.directGoal ? chatPlanFormat : planFormat,
         maxTokens: 1000,
         messages: [
           {
@@ -73,23 +82,54 @@ async function draft(w: Worker, j: Job, card: GoalCard, signal: AbortSignal) {
       },
       15000,
     )
-    proposal = preparePlan(j.compose.text, raw)
+    proposal = preparePlan(j.compose.text, raw, j.directGoal)
   } catch (e) {
     signal.throwIfAborted()
     proposal = preparePlan(j.compose.text)
     detail = 'I used a local outline because the model could not plan this request. ' + short(info(e), 220)
   }
   s.atomic(() => {
-    ensureCurrent(s, j, card.revision, signal)
+    const current = ensureCurrent(s, j, card.revision, signal)
+    const input = j.input && s.get('messages', j.input)
+    const startLocal =
+      proposal.automatic &&
+      current.j.directGoal &&
+      card.revision === 1 &&
+      !isRemote(j.model) &&
+      sameModel(j.model, s.settings.model) &&
+      sameModel(card.model, j.model) &&
+      !card.reviewer &&
+      !card.notes?.length &&
+      !card.instructions?.length &&
+      !j.research &&
+      !j.goalRecords &&
+      !j.compose.attachments?.length &&
+      activeChannel(s, j.compose.channel) &&
+      current.task.status === 'queued' &&
+      input &&
+      input.role === 'user' &&
+      input.task === j.task &&
+      !input.edited &&
+      !input.internal &&
+      input.channel === j.compose.channel &&
+      input.text === j.compose.text
     const goal: GoalCard = {
       ...card,
-      ...proposal,
+      title: proposal.title,
+      steps: proposal.steps,
       revision: card.revision + 1,
       phase: 'ready',
-      detail,
+      detail: detail || (j.directGoal && !startLocal ? 'Check these steps before I continue.' : undefined),
       estimatedCalls: goalCount(proposal.steps),
     }
-    s.patch('jobs', j.id, { state: 'finished' })
+    if (startLocal) {
+      goal.phase = 'running'
+      goal.expiresAt = Date.now() + goalLifetime
+      s.patch('tasks', current.task.id, { title: proposal.title })
+      queue(s, j, goal, 'Starting the requested local work', { directGoal: undefined })
+      return
+    }
+    s.patch('jobs', j.id, { state: 'finished', directGoal: undefined })
     s.patch('messages', j.output, { goal, status: 'done', text: '', activity: undefined })
     s.step(j.task, 'Your plan is ready to edit.', { title: proposal.title, status: 'input' })
   })

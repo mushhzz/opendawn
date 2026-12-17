@@ -30,6 +30,8 @@ export interface Job extends Entity {
   allowChatTools?: boolean
   /** Only a typed desktop turn can request a conditional watch. */
   watchRequest?: boolean
+  /** Server-only permission for an ordinary typed, self-contained local job. */
+  directGoal?: boolean
   /** Candidate destinations from the user's current, plain desktop message. */
   pluginScope?: import('./plugin-targets.ts').PluginScope
   compose: Compose

@@ -7,7 +7,7 @@ import { appFixture, addChannel, idle, folder } from './harness.ts'
 import { enqueue } from '../server/intent.ts'
 import { entity } from '../server/store.ts'
 import { attach, version, writeArtifact } from '../server/files.ts'
-import { confirmSteps, preparePlan, shouldPlan } from '../server/goals/plan.ts'
+import { confirmSteps, preparePlan, shouldPlan, localOutputs } from '../server/goals/plan.ts'
 import { expireGoals, loadGoal, runCommand } from '../server/goals/state.ts'
 import { removeArtifact } from '../server/workspace.ts'
 import { stepDrafts, goalCreditLimit, type StepDraft, type StepKind } from '../shared/goals.ts'
@@ -27,6 +27,16 @@ const outline = JSON.stringify({
   steps: [step('document')],
 })
 const mail = JSON.stringify({ subject: 'Venue update', body: 'The building is available.' })
+const compound =
+  'Compare the venues for an event. The park fits everyone. The lobby is too small. Write a report and draft an email to team@example.org with the recommendation.'
+const combined = {
+  intent: 'create',
+  title: 'Event venues',
+  web: false,
+  sources: false,
+  query: '',
+  steps: [step('analysis'), step('document'), step('email')],
+}
 const noPages = () => undefined
 const page: BrowserReading = {
   title: 'Venue',
@@ -107,6 +117,82 @@ test('explicit goals plan only safe outputs, ordinary single tasks, questions an
     preparePlan('Draft an email', JSON.stringify({ title: 'untrusted', steps: [{ kind: 'send' }] })),
   )
 })
+test('plain local chat carries the result into each requested output and stops at an unsent draft', async (t) => {
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (request) {
+    const keys = Object.keys(request.jsonSchema?.properties || {})
+    if (keys.includes('steps')) yield JSON.stringify(combined)
+    else if (keys.includes('subject')) yield mail
+    else yield '# Capacity memo\n\nThe park has room for the group.'
+  })
+  s.addMessage({ channel: mainId, role: 'user', text: 'UNRELATED-PRIVATE-EXCERPT' })
+  const input = { channel: mainId, text: compound, idempotencyKey: randomUUID() }
+  const result = enqueue(s, input, { desktopChat: true })
+  assert.equal(result.goal?.phase, 'planning')
+  assert.equal(enqueue(s, input, { desktopChat: true }).id, result.id)
+  w.kick()
+  await idle(s)
+  const { card, task, j } = loadGoal(s, result.id)
+  assert.equal(card.phase, 'complete', card.detail)
+  assert.deepEqual(
+    card.steps.map((s) => s.kind),
+    ['analysis', 'document', 'email', 'check'],
+  )
+  assert.equal(j.directGoal, undefined)
+  assert.equal(task.status, 'input')
+  assert.equal(s.all('artifacts').length, 1)
+  assert.equal(s.all('approvals').length, 1)
+  const [review] = s.all('approvals')
+  assert.equal(review.state, 'pending')
+  assert.ok(review.action.type === 'draft_email')
+  assert.deepEqual(review.action.to, ['team@example.org'])
+  assert.doesNotMatch(JSON.stringify(calls), /UNRELATED-PRIVATE-EXCERPT/)
+  assert.match(calls.at(-1)!.messages[0].content, /park has room/)
+})
+
+test('only the local work requested in a direct desktop message can skip plan review', async (t) => {
+  for (const text of [
+    'How do I create a deck and a report?',
+    'Read my inbox and write a memo and a report and create slides.',
+    'Do not create a report and slides.',
+    'Do not write a memo and create a report and slides.',
+    'Write a memo and create slides if the client accepts.',
+    'Write a document about “make slides and draft an email”.',
+    'Please make a report and slides and publish them.',
+    'I need a memo and a presentation. Ask me first.',
+  ])
+    assert.equal(localOutputs(text), undefined, text)
+  for (const extra of [
+    { intent: 'review' },
+    { query: 'from:example.org' },
+    { web: true },
+    { sources: true },
+    { steps: [step('document')] },
+    { steps: [...combined.steps, step('sheet')] },
+  ]) {
+    assert.equal(preparePlan(compound, JSON.stringify({ ...combined, ...extra }), true).automatic, false)
+  }
+  const { store: s, worker: w } = await appFixture(t, async function* () {
+    yield JSON.stringify(combined)
+  })
+  const explicit = enqueue(s, { channel: mainId, text: '/goal ' + compound }, { desktopChat: true })
+  const plain = enqueue(s, { channel: mainId, text: compound })
+  assert.equal(s.jobForMessage(plain.id)?.directGoal, undefined)
+  const switched = enqueue(s, { channel: mainId, text: compound }, { desktopChat: true })
+  s.meta('preferences', { ...s.settings, model: remote })
+  const online = enqueue(s, { channel: mainId, text: compound }, { desktopChat: true })
+  assert.equal(s.jobForMessage(online.id)?.directGoal, undefined)
+  for (const m of [plain, online]) s.stopJob(s.jobForMessage(m.id)!)
+  w.kick()
+  await idle(s)
+  for (const m of [explicit, switched]) assert.equal(loadGoal(s, m.id).card.phase, 'ready')
+  assert.equal(s.all('artifacts').length, 0)
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test('the planner sees no file bytes, global chat, app data or web results. The approved work retains source scope and only creates an unsent draft', async (t) => {
   const app = await appFixture(t, async function* (request) {
     const keys = Object.keys(request.jsonSchema?.properties || {})

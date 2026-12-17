@@ -2,6 +2,16 @@
 
 A goal is one task with an editable plan, several outputs and a final check. Use it when the work depends on the same evidence. The task and its chat card stay in sync, even after closing the browser. Keep the computer and the local service running.
 
+## Ask for the results in chat
+
+With a local model selected, try this in ordinary desktop chat.
+
+> Compare the courtyard and the library for our spring workshop. The courtyard fits everyone and includes lunch. The library is too small. Write a report and draft an email to team@example.org summarizing the recommendation.
+
+OpenDawn can start the work in chat when the message is self-contained and the planner agrees on the requested outputs. Watch the steps, pause or add instructions on the card. The report appears in Make and the email stays in a separate review. Nothing is sent automatically.
+
+This path accepts two to four distinct output types and can include a comparison. It uses only the current message and the results of earlier steps. Requests for independent tasks can still split into separate cards. If the plan adds work, needs other inputs or is uncertain, check the proposed steps first. Use `/goal` to always review the plan or choose sources, guidance and a reviewer before starting.
+
 ## Try a comparison without connecting anything
 
 Open **Everything → Add to chat → Start a goal** or paste this in the composer.
@@ -35,7 +45,7 @@ A plan can have one to seven output steps. Choose an analysis, document, present
 - **Pause goal** stops the active step. **Add instructions** steers the remaining work. Resume from the last saved step. A completed file stays in Make. Earlier evidence is tied to the saved version, even if you subsequently edit the file.
 - **Needs your input** explains a failed or interrupted step. Check the source, model or permissions. Review changed guidance, or continue without it. Reconnect a source only if you intend to use it. A newly created connection cannot silently replace an approved connection.
 - The host saves the file and its progress together. A result arriving after a pause, cancellation or change of plan is discarded. A restart can resume local work. Interrupted hosted generation needs another decision. A late or uncertain external action is never submitted automatically.
-- A run has a 24-hour window from starting the reviewed work. The limit is 20 model requests per goal, including planning, retries, corrections and model checks. Calculations and built-in checks can use fewer than the estimate. Expand the request count for the model names and history.
+- A run has a 24-hour window from starting work. The limit is 20 model requests per goal, including planning, retries, corrections and model checks. Calculations and built-in checks can use fewer than the estimate. Expand the request count for the model names and history.
 - **Cancel goal** ends the run and clears its working source copies. Check existing results, messages, saved drafts and source references separately. Cancellation does not erase them.
 
 ## How to read a check

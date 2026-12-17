@@ -19,7 +19,7 @@ import { confirmSteps, draftSchema } from './plan.ts'
 import { settings, id } from '../schema.ts'
 
 export const goalLifetime = 24 * 60 * 60 * 1000
-export function createGoal(s: Store, c: Compose, input: Message, task: Task) {
+export function createGoal(s: Store, c: Compose, input: Message, task: Task, direct = false) {
   const model = s.settings.model
   const goal: GoalCard = {
     title: task.title,
@@ -46,6 +46,7 @@ export function createGoal(s: Store, c: Compose, input: Message, task: Task) {
     ...entity(),
     state: 'queued',
     mode: 'goal',
+    directGoal: direct || undefined,
     compose: { channel: c.channel, text: c.text, attachments: c.attachments, intent: 'goal' },
     model,
     task: task.id,

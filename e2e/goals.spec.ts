@@ -14,7 +14,10 @@ async function inspect(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready)
   expect(await target.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   if (process.env.OPENDAWN_GOAL_SHOTS && page.context().browser()?.browserType().name() === 'chromium')
-    await page.screenshot({ path: join(process.env.OPENDAWN_GOAL_SHOTS, 'goal-' + name + '.png'), caret: 'initial' })
+    await page.screenshot({
+      path: join(process.env.OPENDAWN_GOAL_SHOTS, 'goal-' + name + '.png'),
+      caret: 'initial',
+    })
   if (process.env.OPENDAWN_GOAL_AXE) {
     const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(results.violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
@@ -22,7 +25,7 @@ async function inspect(page: Page, name: string) {
 }
 function respond(
   app: { instance: { worker: Worker }; log: ModelRequest[] },
-  options: { web?: boolean; apps?: boolean; slow?: boolean } = {},
+  options: { web?: boolean; apps?: boolean; slow?: boolean; mail?: boolean } = {},
 ) {
   let held = options.slow
   app.instance.worker.stream = async function* (req) {
@@ -30,6 +33,7 @@ function respond(
     const keys = Object.keys(req.jsonSchema?.properties || {})
     if (keys.includes('steps'))
       yield JSON.stringify({
+        ...(keys.includes('intent') && { intent: 'create' }),
         title: options.web ? 'Studio pricing comparison' : 'Spring workshop',
         web: !!options.web,
         sources: !!options.apps,
@@ -37,6 +41,7 @@ function respond(
         steps: [
           { kind: 'analysis', instruction: 'Compare the options and explain the trade-offs.' },
           { kind: 'document', instruction: 'Write a short recommendation for the team.' },
+          ...(options.mail ? [{ kind: 'email', instruction: 'Draft a short note.' }] : []),
         ],
       })
     else if (keys.includes('outcome')) yield JSON.stringify({ outcome: 'pass', findings: [] })
@@ -61,6 +66,27 @@ function respond(
     }
   }
 }
+test('a local report and draft requested in chat complete inline', async ({ page, opendawn }) => {
+  respond(opendawn, { mail: true })
+  await sendMessage(
+    page,
+    'Compare the courtyard and the library for our spring workshop. The courtyard fits everyone and includes lunch. The library is too small. Write a report and draft an email to team@example.org summarizing the recommendation.',
+  )
+  const card = page.locator('.chat .goal-card')
+  await expect(card).toContainText('Ready for review')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button(card, 'Review plan')).toHaveCount(0)
+  await expect(card.locator('.goal-file')).toHaveCount(1)
+  const state = await opendawn.api()
+  expect(state.artifacts).toHaveLength(1)
+  expect(state.approvals).toHaveLength(1)
+  expect(state.approvals[0]).toMatchObject({
+    state: 'pending',
+    action: { type: 'draft_email', to: ['team@example.org'] },
+  })
+  await inspect(page, 'direct')
+})
+
 test('review an editable goal, choose models, inspect completed files and review an unsent draft', async ({
   page,
   opendawn,

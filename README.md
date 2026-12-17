@@ -48,7 +48,7 @@ The packaged app includes its own Node runtime, speech model, browser engine and
 4. In **Make**, start from a template or describe a file. Try “Make a four-slide briefing on a community garden launch. Include speaker notes.” Edit the file, add a comment, compare versions and download the one you want.
 5. Try “Every Friday at 3 pm, list what I committed to this week.” Inspect the next run in **Tasks → Scheduled**. Pause or remove it there if it was just a test.
 
-For a longer job, use **Add to chat → Start a goal** or type `/goal`. Try “Compare two workshops for 40 people. A has 32 seats at $49 each. B has 45 seats at $56 each. Make two slides and draft an email to robin@example.org.” Review the proposed steps and choose a model to check the results. [Follow the worked example](docs/goals.md) before using real addresses.
+With a local model, ask for related results directly in desktop chat. Try “Compare two workshops for 40 people. A has 32 seats at $49 each. B has 45 seats at $56 each. Make two slides and draft an email to robin@example.org.” A self-contained job can start inline and leave the email unsent for review. Use **Add to chat → Start a goal** or type `/goal` to review the steps first, choose sources or assign a reviewer. [Follow the worked example](docs/goals.md) before using real addresses.
 
 For a research report, try “Research solar eclipses and write a short report.” Open **Search the web**, check the search terms and choose **Select pages**. Review the destinations, read them, then choose which excerpts to share. **Document** saves a report in Make with its sources.
 

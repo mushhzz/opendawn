@@ -77,6 +77,36 @@ export function shouldPlan(c: Compose) {
   return needs.length >= 2 && material && /\b(?:and|also|then|finally|plus)\b|[,;\n]/i.test(text)
 }
 
+/** Additional route for a self-contained request that the independent task
+ * splitter could not represent. The text bounds which files can be created.
+ * The planner supplies their order and instructions, never extra permissions. */
+export function localOutputs(input: string) {
+  const text = input.trim()
+  if (
+    text.length > 4000 ||
+    text.startsWith('/') ||
+    positiveText(text) !== text ||
+    skipAuto.test(text) ||
+    connections.test(text) ||
+    research.test(text) ||
+    /\b(?:if|unless|hypothetical|example of|pretend|instead|maybe|might|should i|could i|can i|show me how|review (?:a |the )?plan|ask me first|permission|before (?:doing|starting)|wait for|previous|earlier|last chat|attached|uploaded|selected (?:file|page)|online|browse|latest|today['’]s|web search|use a tool|mcp|send|post|publish|upload|book|delete|unsubscribe|pay|sign in|run (?:a |this )?(?:command|script))\b/i.test(
+      text,
+    )
+  )
+    return
+  const request = text.replace(/“[^”]*”|"[^"]*"|`[^`]*`|^>.*$/gim, ' ')
+  if (
+    !/\b(?:write|make|prepare|draft|produce|give me|create|compose|build|put together|generate|design|deliver|turn|need|want)\b/i.test(
+      request,
+    )
+  )
+    return
+  const kinds = requested(request)
+  const concrete = kinds.filter((kind) => kind !== 'analysis')
+  if (concrete.length < 2 || concrete.length > 4) return
+  return kinds
+}
+
 export const planGuide = [
   'Propose a short work plan, not the work itself. Reply with one JSON object only.',
   'Use {"title":"short topic","web":false,"sources":false,"query":"","steps":[{"kind":"document","instruction":"how to create the requested output"}]}.',
@@ -107,6 +137,12 @@ export const draftSchema = z
   .strict()
 export const planFormat = z.toJSONSchema(planSchema, { target: 'draft-7' })
 delete planFormat.$schema
+const chatPlan = planSchema.extend({ intent: z.enum(['create', 'review']) })
+export const chatPlanFormat = z.toJSONSchema(chatPlan, { target: 'draft-7' })
+delete chatPlanFormat.$schema
+export const chatPlanGuide =
+  planGuide +
+  ' For ordinary chat also include "intent". Choose "create" only if the owner wants all of these outputs made now and the message provides sufficient instructions. Choose "review" for questions about the process, quotations, examples, possible future work, missing inputs, requests for a plan or permission, or any ambiguity.'
 
 export function confirmSteps(drafts: StepDraft[]): GoalStep[] {
   if (drafts.length < 1 || drafts.length > goalStepLimit + 2)
@@ -139,8 +175,8 @@ export function confirmSteps(drafts: StepDraft[]): GoalStep[] {
   return steps
 }
 
-export function preparePlan(objective: string, raw?: string) {
-  const model = raw ? planSchema.parse(readObject(raw)) : undefined
+export function preparePlan(objective: string, raw?: string, direct = false) {
+  const model = raw ? (direct ? chatPlan : planSchema).parse(readObject(raw)) : undefined
   const affirmative = positiveText(objective)
   const needs = requested(affirmative)
   const outputs: StepDraft[] = []
@@ -196,5 +232,22 @@ export function preparePlan(objective: string, raw?: string) {
     inputs.push({ kind: 'web', instruction: stepDrafts.web })
   if (connections.test(affirmative))
     inputs.push({ kind: 'sources', instruction: model?.query?.replace(/[\r\n\t]+/g, ' ').trim() || '' })
-  return { title: short(model?.title || objective, 80), steps: confirmSteps([...inputs, ...outputs]) }
+  const steps = confirmSteps([...inputs, ...outputs])
+  const allowed = direct && localOutputs(objective)
+  const automatic = !!(
+    allowed &&
+    model &&
+    'intent' in model &&
+    model.intent === 'create' &&
+    !model.web &&
+    !model.sources &&
+    !model.query &&
+    !inputs.length &&
+    model.steps.length === outputs.length &&
+    model.steps.every((step) => allowed.includes(step.kind)) &&
+    outputs.every((step) => allowed.some((kind) => step.kind === kind)) &&
+    new Set(outputs.map((step) => step.kind)).size === outputs.length &&
+    allowed.every((kind) => kind === 'analysis' || model.steps.some((step) => step.kind === kind))
+  )
+  return { title: short(model?.title || objective, 80), steps, automatic }
 }

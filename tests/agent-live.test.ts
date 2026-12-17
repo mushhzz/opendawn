@@ -62,6 +62,23 @@ async function local(t: TestContext) {
   return { ...app, s, w, kit: w.kit, p, run }
 }
 
+test('local model completes a report and a separate unsent email from ordinary chat', options, async (t) => {
+  const { s, run } = await local(t)
+  const text =
+    'Compare the courtyard and the library for our spring workshop. The courtyard fits everyone and includes lunch. The library is too small. Write a report and draft an email to team@example.org summarizing the recommendation.'
+  const message = enqueue(s, { channel, text }, { desktopChat: true })
+  const done = await run(message.id)
+  assert.equal(done.goal?.phase, 'complete', done.goal?.detail)
+  assert.equal(s.all('artifacts').length, 1)
+  const reviews = s.all('approvals')
+  assert.equal(reviews.length, 1)
+  const [{ action, state }] = reviews
+  assert.equal(state, 'pending')
+  assert.ok(action.type === 'draft_email')
+  assert.deepEqual(action.to, ['team@example.org'])
+  assert.match(action.body, /courtyard/i)
+})
+
 async function mailbox(t: TestContext, rows: SourceItem[]) {
   const { kit, s, w, run, calls } = await local(t)
   const reads: string[] = []

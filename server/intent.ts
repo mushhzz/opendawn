@@ -18,7 +18,7 @@ import { assertHandoff } from './projects/handoff.ts'
 import type { Projects } from './projects/index.ts'
 import { shortcut, shortcutMessage } from './shortcuts.ts'
 import { workflowShortcut } from './workflows/chat.ts'
-import { shouldPlan } from './goals/plan.ts'
+import { shouldPlan, localOutputs } from './goals/plan.ts'
 import { watchCandidate } from './watches/model.ts'
 import { isRemote, sameModel } from '../shared/goals.ts'
 import { ruleWindow, explainWindow } from '../shared/rules.ts'
@@ -811,6 +811,10 @@ export function enqueue(
           return child.task
         })
         return finish(store.patch('messages', summary.id, { plan: ids }))
+      }
+      if (desktopChat && !isRemote(store.settings.model) && localOutputs(c.text)) {
+        const task = newTask(store, c, 'queued', 'Planning the requested outputs')
+        return finish(createGoal(store, c, input, task, true))
       }
     }
     const reference =
