@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Connector, ConnectorAction, GmailReply, SourceItem } from '../../shared/connectors.ts'
 import { check, ConnectorError } from './common.ts'
 import { parseMessage, replyHeaders } from './mail.ts'
+import type { DisplayMail } from './mail-view.ts'
 
 export const unavailableReply =
   'Open the latest message in Gmail and request a fresh reply. This draft stays local.'
@@ -38,25 +39,33 @@ type Original = {
 }
 type GmailItem = SourceItem & { [original]?: Original | null }
 
-export async function gmailDetail(item: SourceItem, raw: Buffer, eligible: boolean): Promise<GmailItem> {
+export async function gmailDetail(
+  item: SourceItem,
+  raw: Buffer,
+  eligible: boolean,
+  display?: DisplayMail,
+): Promise<GmailItem> {
   let origin: Original | null = null
-  const mail = await parseMessage(raw, item.date, (headers) => {
-    if (!eligible || !item.threadId || item.sentByMe) return
-    try {
-      const parsed = replyHeaders(headers)
-      if (parsed.sender.toLowerCase() === item.source.toLowerCase()) return
-      origin = {
-        key: item.id,
-        account: item.source,
-        connectorId: item.connectorId,
-        threadId: item.threadId,
-        receivedAt: item.date,
-        revision: createHash('sha256').update(raw).digest('base64url'),
-        headers: parsed,
+  const mail = await parseMessage(raw, item.date, {
+    display,
+    readHeaders(headers) {
+      if (!eligible || !item.threadId || item.sentByMe) return
+      try {
+        const parsed = replyHeaders(headers)
+        if (parsed.sender.toLowerCase() === item.source.toLowerCase()) return
+        origin = {
+          key: item.id,
+          account: item.source,
+          connectorId: item.connectorId,
+          threadId: item.threadId,
+          receivedAt: item.date,
+          revision: createHash('sha256').update(raw).digest('base64url'),
+          headers: parsed,
+        }
+      } catch {
+        // Safe to read and write a local draft, even when an RFC header is absent or ambiguous.
       }
-    } catch {
-      // Safe to read and write a local draft, even when an RFC header is absent or ambiguous.
-    }
+    },
   })
   return { ...item, ...mail, date: item.date, [original]: origin }
 }

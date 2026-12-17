@@ -1,5 +1,6 @@
 import PostalMime, { addressParser, decodeWords, type Address, type Header } from 'postal-mime'
 import type { ConnectorAction, SourceItem } from '../../shared/connectors.ts'
+import type { DisplayMail } from './mail-view.ts'
 import { check, clip, compact, plain, singleLine, snippet } from './common.ts'
 
 function address(value: Address): string {
@@ -10,7 +11,7 @@ function address(value: Address): string {
 export async function parseMessage(
   data: Buffer,
   fallback: string,
-  readHeaders?: (headers: Header[]) => void,
+  { readHeaders, display }: { readHeaders?: (headers: Header[]) => void; display?: DisplayMail } = {},
 ): Promise<Pick<SourceItem, 'title' | 'body' | 'snippet' | 'date' | 'from' | 'to'>> {
   const mail = await PostalMime.parse(data, {
     maxNestingDepth: 24,
@@ -20,6 +21,7 @@ export async function parseMessage(
     maxForwardedAddresses: 128,
   })
   readHeaders?.(mail.headers)
+  if (mail.html) display?.(mail.html, mail.attachments)
   const body = (mail.text || plain(mail.html || '')).replace(/\r\n?/g, '\n').trim()
   const date = Date.parse(mail.date || '')
   return {

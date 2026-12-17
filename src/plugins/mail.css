@@ -1,0 +1,164 @@
+.dp-mail-modes {
+  display: flex;
+  margin-inline: auto 6px;
+  padding: 3px;
+  background: var(--field);
+  border-radius: 10px;
+}
+.dp-mail-modes button {
+  padding: 4px 11px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 7px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dp-mail-modes button:hover {
+  color: var(--ink);
+}
+.dp-mail-modes button[aria-pressed='true'] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--dp-pill);
+}
+.dp-mail-privacy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  margin-top: 10px;
+  font-size: 13px;
+}
+.dp-link + .dp-mail-privacy {
+  margin-inline-start: 16px;
+}
+.dp-mail-body {
+  border-top: 1px solid var(--soft-line);
+  margin-top: 18px;
+  padding-top: 20px;
+  font-size: 15px;
+  font-synthesis: style;
+  line-height: 1.6;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.dp-mail-body :is(p, pre, blockquote, ul, ol, .mail-table) {
+  margin-block: 0 1em;
+}
+.dp-mail-body :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.3;
+  margin-block: 1.25em 0.5em;
+  letter-spacing: -0.02em;
+  font-size: 1.06em;
+}
+.dp-mail-body h1 {
+  font-size: 1.5em;
+}
+.dp-mail-body h2 {
+  font-size: 1.3em;
+}
+.dp-mail-body h3 {
+  font-size: 1.15em;
+}
+.dp-mail-body :first-child {
+  margin-block-start: 0;
+}
+.dp-mail-body :last-child {
+  margin-block-end: 0;
+}
+.dp-mail-body :is(strong, b, th) {
+  font-weight: 650;
+}
+.dp-mail-body :is(ul, ol) {
+  padding-inline-start: 1.6em;
+}
+.dp-mail-body li + li {
+  margin-top: 0.35em;
+}
+.dp-mail-body li > :is(ul, ol) {
+  margin-top: 0.35em;
+}
+.dp-mail-body blockquote {
+  border-inline-start: 3px solid var(--line-strong);
+  margin-inline: 0;
+  padding-inline-start: 1em;
+  color: var(--muted);
+}
+.dp-mail-body hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin-block: 1.25em;
+}
+.dp-mail-body pre {
+  white-space: pre-wrap;
+  font-size: 0.9em;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--field);
+}
+.dp-mail-body img {
+  display: inline-block;
+  vertical-align: middle;
+  height: auto;
+  max-width: 100%;
+}
+.dp-mail-body .mail-alt {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.dp-mail-body .mail-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.dp-mail-body table {
+  border-collapse: collapse;
+  max-width: 100%;
+  font-size: inherit;
+  color: inherit;
+}
+.dp-mail-body table[role='presentation'] {
+  width: 100%;
+}
+.dp-mail-body table:not([role='presentation']) > :is(thead, tbody, tfoot) > tr > :is(td, th),
+.dp-mail-body table:not([role='presentation']) > tr > :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: start;
+}
+.dp-mail-body th {
+  background: var(--panel);
+}
+@media (max-width: 460px) {
+  .dp-sources .dp-sources-head:has(.dp-mail-modes) h2 {
+    display: none;
+  }
+  .dp-mail-modes {
+    margin-inline: auto;
+  }
+  .dp-mail-modes button {
+    padding: 6px 9px;
+  }
+  .dp-mail-body blockquote {
+    padding-inline-start: 0.6em;
+  }
+  .dp-sources:has(.dp-mail-modes) .dp-source-actions {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .dp-sources:has(.dp-mail-modes) .dp-source-actions .btn {
+    flex: 1 0 auto;
+    min-height: 38px;
+    font-size: 14px;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .dp-sources:has(.dp-mail-modes) .dp-source-actions .btn {
+    font-size: 13px;
+    padding-inline: 6px;
+  }
+  .dp-sources:has(.dp-mail-modes) .dp-source-actions .btn svg {
+    display: none;
+  }
+}

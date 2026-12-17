@@ -33,6 +33,8 @@ import { Microsoft } from './microsoft.ts'
 import { Google, googleId } from './google.ts'
 import { GoogleAuth } from './google-auth.ts'
 import { GmailInbox } from './gmail-inbox.ts'
+import { mailView, type DisplayMail } from './mail-view.ts'
+import type { MailView } from '../../shared/mail-view.ts'
 import { canReply, changedReply, disconnectedReply, GmailReplyBlocked, issuedReply } from './gmail-reply.ts'
 import { Mcp, mcpOrigins } from './mcp.ts'
 import type { McpImport, McpScan, McpSignInRequest } from '../../shared/mcp.ts'
@@ -440,11 +442,22 @@ export class Connectors {
     return result
   }
 
+  /** Only the source reader receives the separate presentation. Searches, watches,
+   * model reads and reply validation keep using ordinary plain-text items. */
+  async displayDetail(itemId: string, signal: AbortSignal) {
+    let view: MailView | undefined
+    const item = await this.detail(itemId, signal, false, undefined, (html, files) => {
+      view = mailView(html, files)
+    })
+    return { item, mailView: view }
+  }
+
   async detail(
     itemId: string,
     signal?: AbortSignal,
     background = false,
     expectedKind?: SourceKind,
+    display?: DisplayMail,
   ): Promise<SourceItem> {
     const [id, kind, key] = this.#store.parseId(itemId)
     check(expectedKind === undefined || kind === expectedKind, 'The selected source has the wrong type.', 'denied')
@@ -460,16 +473,16 @@ export class Connectors {
     let item: SourceItem
     switch (connector.kind) {
       case 'folder':
-        item = await this.#folders.detail(connector, kind, key, active)
+        item = await this.#folders.detail(connector, kind, key, active, display)
         break
       case 'google':
-        item = await this.#google.detail(connector, kind, key, active)
+        item = await this.#google.detail(connector, kind, key, active, display)
         break
       case 'apple':
         item = await this.#apple.detail(connector, key, active, this.timeZone?.())
         break
       case 'microsoft':
-        item = await this.#microsoft.detail(connector, kind, key, active, this.timeZone?.())
+        item = await this.#microsoft.detail(connector, kind, key, active, this.timeZone?.(), display)
         break
       case 'mcp':
         item = this.#mcp.detail(connector, key)

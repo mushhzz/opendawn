@@ -72,7 +72,7 @@ export function snippet(value: string): string {
   return clip(compact(value), 320)
 }
 
-/** HTML from sources is untrusted and is never rendered. Keep only a plain text approximation. */
+/** Plain text for model context and search. The desktop mail reader has a separate, restricted view. */
 export function plain(value: string): string {
   return value
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')

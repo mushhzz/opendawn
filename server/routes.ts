@@ -772,10 +772,10 @@ export function routes(app: Express, w: Worker) {
   })
   api.post('/sources/detail', async (req, res) => {
     const signal = sourceSignal(res)
-    const item = await kit.detail(z.string().max(16384).parse(req.body.id), signal)
+    const { item, mailView } = await kit.displayDetail(z.string().max(16384).parse(req.body.id), signal)
     signal.throwIfAborted()
     observeWatches(s, [item])
-    res.json(item)
+    res.json({ ...item, mailView })
   })
   api.post('/approvals', (req, res) => {
     const d = z.object({ channel: v.id, action: reviewSchema }).parse(req.body)

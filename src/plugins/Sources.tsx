@@ -10,16 +10,19 @@ import {
   Copy,
   MagnifyingGlass,
   PlugsConnected,
+  ShieldCheck,
   WarningCircle,
   X,
 } from '@phosphor-icons/react'
 import type { SearchResult, SourceItem, SourceKind } from '../../shared/connectors.ts'
+import type { SourceDetail } from '../../shared/mail-view.ts'
 import { copyText, Empty, IconButton, Modal } from '../ui.tsx'
 import { request, useApp } from '../workspace.tsx'
 import { kindLabels, linkFor, sourceDate } from './registry.ts'
 import { SourceMark } from './Marks.tsx'
 import { nativeApple } from './apple.ts'
 import { AppleChanges } from './AppleChanges.tsx'
+import { MailBody } from './MailBody.tsx'
 
 type Read<T> = { data?: T; error?: string }
 
@@ -79,7 +82,7 @@ function Metadata({ label, children }: { label: string; children?: ReactNode }) 
   )
 }
 
-function SourceContent({ item }: { item: SourceItem }) {
+function SourceContent({ item, formatted }: { item: SourceDetail; formatted: boolean }) {
   const {
     data: { settings, connectors },
     open,
@@ -91,6 +94,7 @@ function SourceContent({ item }: { item: SourceItem }) {
   const connector = connectors.find((c) => c.id === item.connectorId)
   const url = linkFor(item)
   const body = item.tool ? item.tool.description : item.body || item.snippet
+  const view = formatted && item.kind === 'mail' && item.mailView
   function useInChat(text?: string) {
     compose({ channel: channel.id, sourceId: item.id, text, focus: true })
     go({ view: 'chat', channel: channel.id })
@@ -141,18 +145,28 @@ function SourceContent({ item }: { item: SourceItem }) {
             <ArrowSquareOut size={15} />
           </a>
         )}
+        {view && view.blockedImages && (
+          <span className="dp-mail-privacy">
+            <ShieldCheck size={15} aria-hidden />
+            Remote images blocked
+          </span>
+        )}
         {item.appleChange &&
           connector?.appleDestination &&
           connector.appleStatus === 'connected' &&
           nativeApple() && (
             <AppleChanges key={item.appleChange.revision} sourceId={item.id} options={item.appleChange} />
           )}
-        <div className="dp-text" dir="auto">
-          {body ||
-            (item.kind === 'reminder' || item.kind === 'event'
-              ? 'No notes.'
-              : 'This source has no readable text.')}
-        </div>
+        {view ? (
+          <MailBody view={view} />
+        ) : (
+          <div className="dp-text" dir="auto">
+            {body ||
+              (item.kind === 'reminder' || item.kind === 'event'
+                ? 'No notes.'
+                : 'This source has no readable text.')}
+          </div>
+        )}
         {item.tool && (
           <details className="dp-schema">
             <summary>Input schema</summary>
@@ -259,12 +273,24 @@ function SourceContent({ item }: { item: SourceItem }) {
 
 function Detail({ id, back }: { id: string; back?: () => void }) {
   const { open } = useApp()
-  const { data, error, retry } = useRead<SourceItem>('/sources/detail', { id })
+  const { data, error, retry } = useRead<SourceDetail>('/sources/detail', { id })
+  const [plainId, setPlainId] = useState<string>()
+  const formatted = plainId !== id
   return (
     <>
       <header className="dp-sources-head">
         {back && <IconButton icon={ArrowLeft} label="Back to sources" onClick={back} autoFocus tip={false} />}
         <h2>Source details</h2>
+        {data?.kind === 'mail' && data.mailView && (
+          <div className="dp-mail-modes" role="group" aria-label="Email display">
+            <button type="button" aria-pressed={formatted} onClick={() => setPlainId(undefined)}>
+              Formatted
+            </button>
+            <button type="button" aria-pressed={!formatted} onClick={() => setPlainId(id)}>
+              Plain text
+            </button>
+          </div>
+        )}
         <IconButton
           icon={X}
           label="Close source"
@@ -273,7 +299,7 @@ function Detail({ id, back }: { id: string; back?: () => void }) {
           tip={false}
         />
       </header>
-      {data ? <SourceContent item={data} /> : <ReadStatus error={error} retry={retry} />}
+      {data ? <SourceContent item={data} formatted={formatted} /> : <ReadStatus error={error} retry={retry} />}
     </>
   )
 }

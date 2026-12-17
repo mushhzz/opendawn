@@ -37,6 +37,7 @@ export function microsoftFixture(t: TestContext, loopback?: string) {
     token,
     grant,
     urls: [] as URL[],
+    bodyPreferences: [] as string[],
     requested: [] as string[],
     granted: undefined as undefined | string,
     verification: 'https://microsoft.com/devicelogin',
@@ -125,6 +126,7 @@ export function microsoftFixture(t: TestContext, loopback?: string) {
         return Response.json({ id: state.user, mail: state.account, userPrincipalName: account })
       }
       assert.match(headers.get('prefer') || '', /IdType="ImmutableId"/)
+      state.bodyPreferences.push(headers.get('prefer')?.match(/outlook\.body-content-type="(\w+)"/)?.[1] || '')
       const fields = url.searchParams.get('$select')!.split(',')
       const mail = path.startsWith('/v1.0/me/mailFolders/inbox/messages')
       const detail = fields.includes('body')

@@ -15,6 +15,7 @@ import {
 } from './common.ts'
 import { MicrosoftAuth } from './microsoft-auth.ts'
 import { validMailbox } from './mail.ts'
+import type { DisplayMail } from './mail-view.ts'
 import { bounds, DAY, instant, mailSlice, type Search } from './time.ts'
 import { cleanText, collect, empty, label, timestamp } from './work-common.ts'
 
@@ -167,7 +168,13 @@ export class Microsoft {
     this.auth = auth
   }
 
-  async #get(connector: Connector, path: string, params: URLSearchParams, signal?: AbortSignal) {
+  async #get(
+    connector: Connector,
+    path: string,
+    params: URLSearchParams,
+    signal?: AbortSignal,
+    bodyType: 'html' | 'text' = 'text',
+  ) {
     const url = graph + path + '?' + params
     const get = async (token: string) => {
       signal?.throwIfAborted()
@@ -176,7 +183,7 @@ export class Microsoft {
         {
           headers: {
             Authorization: 'Bearer ' + token,
-            Prefer: 'IdType="ImmutableId", outlook.body-content-type="text", outlook.timezone="UTC"',
+            Prefer: `IdType="ImmutableId", outlook.body-content-type="${bodyType}", outlook.timezone="UTC"`,
           },
           signal: timeout(15_000, signal),
         },
@@ -256,13 +263,18 @@ export class Microsoft {
     id: string,
     signal: AbortSignal,
     zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+    display?: DisplayMail,
   ) {
     check(kind(service) && connector.sources.includes(service), 'This Outlook source is disconnected.', 'denied')
     const path =
       (service === 'mail' ? 'mailFolders/inbox/messages/' : 'calendar/events/') + encodeURIComponent(key(id))
     const params = new URLSearchParams({ $select: fields[service] + ',body' })
-    const item = source(connector, service, await this.#get(connector, path, params, signal), zone)
+    const formatted = service === 'mail' && display
+    const data = await this.#get(connector, path, params, signal, formatted ? 'html' : 'text')
+    const item = source(connector, service, data, zone)
     check(item?.id === id, 'This Outlook item is no longer available. Refresh sources.', 'missing')
+    if (formatted && record(data.body) && stringValue(data.body.contentType).toLowerCase() === 'html')
+      formatted(stringValue(data.body.content))
     return item
   }
 }

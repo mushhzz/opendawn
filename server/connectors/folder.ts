@@ -15,6 +15,7 @@ import { FOLDER_EXTENSIONS, safeFilename } from './actions.ts'
 import { BINARY_EXTENSIONS, SourceParser } from './parser.ts'
 import { basicItem, check, clip, compact, ConnectorError, matches, singleLine, snippet } from './common.ts'
 import { parseMessage } from './mail.ts'
+import type { DisplayMail } from './mail-view.ts'
 import type { ConnectionStore } from './storage.ts'
 import { bounds, inRange, mailSlice, searchOptions, type Search } from './time.ts'
 
@@ -170,9 +171,10 @@ export class Folders {
     modified: string,
     parser: SourceParser,
     signal?: AbortSignal,
+    display?: DisplayMail,
   ): Promise<SourceItem> {
     if (sourceKind(path) === 'mail') {
-      return { ...basicItem(connector, 'mail', path), path, ...(await parseMessage(data, modified)) }
+      return { ...basicItem(connector, 'mail', path), path, ...(await parseMessage(data, modified, { display })) }
     }
     if (BINARY_EXTENSIONS.includes(extension(path))) {
       const body = await parser.read({ type: extension(path) === '.pdf' ? 'pdf' : 'office', data }, signal)
@@ -336,7 +338,13 @@ export class Folders {
     }
   }
 
-  async detail(connector: Connector, kind: SourceKind, key: string, signal?: AbortSignal): Promise<SourceItem> {
+  async detail(
+    connector: Connector,
+    kind: SourceKind,
+    key: string,
+    signal?: AbortSignal,
+    display?: DisplayMail,
+  ): Promise<SourceItem> {
     const root = this.#trusted(connector)
     const [path, , timeZone] = kind === 'event' ? JSON.parse(key) : [key]
     check(sourceKind(path) === kind, 'The file type changed.', 'missing')
@@ -355,7 +363,7 @@ export class Folders {
         check(item, 'The event changed or was removed.', 'missing')
         result = item
       } else {
-        result = await this.#text(connector, path, data, modified, parser, signal)
+        result = await this.#text(connector, path, data, modified, parser, signal, display)
         if (result.body) result.body = clip(result.body, 128 * 1024)
       }
       signal?.throwIfAborted()

@@ -124,6 +124,7 @@ export async function application(options: ServerOptions = {}) {
     const devScript = options.dev ? " 'unsafe-inline'" : ''
     res.set({
       'X-Content-Type-Options': 'nosniff',
+      'X-DNS-Prefetch-Control': 'off',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
       'Cross-Origin-Resource-Policy': 'same-origin',

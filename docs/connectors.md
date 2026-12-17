@@ -12,11 +12,11 @@ The engine scans connected folders on demand. Search matches all entered terms i
 | Local PDF, DOCX, XLSX and PPTX | Extractable text only, up to 100,000 characters, with no OCR                                                          | Read only                                                                                                  |
 | Apple Calendar                 | Events from the Mac’s calendars, including occurrences, locations, calendar names and notes                           | Create a reviewed event without guests. Eligible local creations allow one reviewed reschedule or deletion |
 | Apple Reminders                | Incomplete reminders, list names, due dates and notes                                                                 | Create a reviewed reminder. Eligible local creations allow one reviewed due date change or deletion        |
-| Gmail                          | Message search, inbox summaries, sender, recipients, plain text and thread link                                       | Send email or archive and restore a message with separate permissions and individual reviews               |
+| Gmail                          | Message search, inbox summaries, sender, recipients, formatted email and thread link                                  | Send email or archive and restore a message with separate permissions and individual reviews               |
 | Google Calendar                | Primary calendar, including expanded recurring events                                                                 | Add an event and invite the listed guests, if event creation is enabled                                    |
 | Google Drive                   | File search and links, text exports of Docs and Slides, first Sheet as CSV, text files and supported PDF/Office files | Read only                                                                                                  |
 | GitHub                         | One repository’s issue and pull request descriptions, status and labels                                               | Read only                                                                                                  |
-| Slack                          | Recent messages from one selected public or private channel                                                           | Post one reviewed message as yourself with optional [Slack OAuth access](work-oauth.md#slack)             |
+| Slack                          | Recent messages from one selected public or private channel                                                           | Post one reviewed message as yourself with optional [Slack OAuth access](work-oauth.md#slack)              |
 | Notion                         | A single page’s title and top-level plain text                                                                        | Read only                                                                                                  |
 | HubSpot                        | One linked company or deal with selected CRM fields                                                                   | Read only                                                                                                  |
 | Calendly                       | Active bookings hosted by the signed-in individual, with times and invitee counts                                     | Read only                                                                                                  |
@@ -26,6 +26,14 @@ The engine scans connected folders on demand. Search matches all entered terms i
 Mail and calendar exports can be ordinary `.eml` and `.ics` files. Floating calendar times and date-only query boundaries use the selected IANA time zone. Explicit timestamps must include an offset. Calendar end dates are exclusive. All-day events retain date-only values. The reader handles common recurrence rules, excluded dates, rescheduled instances and cancellations. Complex or malformed calendar feeds can be incomplete. For an authoritative record, open the original source.
 
 Recent checks default to the past 14 days for files and mail, and the next seven days for events. The app can request a smaller window for a morning brief. Local history searches can include older documents and individual calendar events. Unbounded recurring calendar searches use a finite interval around today. A result may be partial if a provider denies access, a file fails to parse, or a limit is reached.
+
+## Reading email
+
+Open an email from a citation, task or connected source. **Source details** shows **Formatted** by default when Gmail, Outlook or a local `.eml` file provides usable HTML. Switch to **Plain text** without fetching the message again. Plain-only messages and oversized or unsupported layouts open as text. **Open original** takes you to the provider when a link is available.
+
+The reader preserves headings, emphasis, lists, tables, quotes, HTTPS links and small embedded PNG, JPEG and WebP images. It adapts colors and spacing to your theme. Remote images, scripts, interactive forms and external styles are blocked. The layout can differ from the sender’s original. Opening a link takes you to an external site that can track your visit.
+
+Formatting is built only for the open source view. Copying source text, searching, background checks and assistant requests continue to use plain text. Opening an email does not send it to a model.
 
 ## Optional Apple services
 

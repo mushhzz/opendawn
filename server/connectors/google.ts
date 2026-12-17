@@ -27,6 +27,7 @@ import {
 } from './common.ts'
 import { GoogleAuth } from './google-auth.ts'
 import { encodeMessage } from './mail.ts'
+import type { DisplayMail } from './mail-view.ts'
 import {
   canReply,
   changedReply,
@@ -174,7 +175,7 @@ async function readThread(get: Get, anchor: ReturnType<typeof threadMessage>, wa
   return rows
 }
 
-async function readMail(connector: Connector, key: string, get: Get) {
+async function readMail(connector: Connector, key: string, get: Get, display?: DisplayMail) {
   const data = await readJson(await get(gmailItemURL(key) + '?format=raw'), 8 * 1024 * 1024)
   check(data.id === key && !data.error, threadError, 'provider')
   const item = emailItem(connector, data)
@@ -188,7 +189,7 @@ async function readMail(connector: Connector, key: string, get: Get) {
     !blockedMail(data.labelIds) &&
     typeof data.internalDate === 'string' &&
     /^[1-9]\d{0,14}$/.test(data.internalDate)
-  return { item: await gmailDetail(item, raw, eligible), data }
+  return { item: await gmailDetail(item, raw, eligible, display), data }
 }
 
 async function replyPayload(
@@ -608,9 +609,15 @@ export class Google {
     return changed
   }
 
-  async detail(connector: Connector, kind: SourceKind, key: string, signal?: AbortSignal): Promise<SourceItem> {
+  async detail(
+    connector: Connector,
+    kind: SourceKind,
+    key: string,
+    signal?: AbortSignal,
+    display?: DisplayMail,
+  ): Promise<SourceItem> {
     const get = this.#get(connector, signal)
-    if (kind === 'mail') return (await readMail(connector, key, get)).item
+    if (kind === 'mail') return (await readMail(connector, key, get, display)).item
     if (kind === 'event') {
       const [eventId, timeZone] = JSON.parse(key)
       const target = new URL(EVENTS + '/' + id(eventId))
