@@ -3,7 +3,8 @@ import { isRemote, sameModel } from '../../shared/goals.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
 import { asContext, citation } from '../context.ts'
 import { gmailOriginal } from '../connectors/gmail-reply.ts'
-import { emailRecipients } from '../recipients.ts'
+import { singleSender } from '../connectors/mail.ts'
+import { activeChannel } from '../memory/scope.ts'
 import { planAction, prepare, reconcileReview } from '../reviews.ts'
 import { revision } from '../schema.ts'
 import { AppError, type Job } from '../store.ts'
@@ -45,7 +46,7 @@ function current(w: Worker, id: string, stamp: number) {
     task.channel !== a.channel ||
     !task.finding ||
     ['done', 'archived'].includes(task.status) ||
-    w.store.need('channels', a.channel).archived
+    !activeChannel(w.store, a.channel)
   )
     throw changed()
   const origin = task.finding
@@ -64,6 +65,7 @@ export async function reviewUpdate(w: Worker, id: string, input: unknown, cancel
   const workspace = s.workspaceId
   const start = Date.now()
   const reading = op.mode === 'preview'
+  const refs = [...change.sources, ...origin.sources]
   if (reading && (isRemote(model) || mail.body.length > 12000))
     throw new AppError('Choose a local model and a draft under 12,000 characters to preview an update.', 409)
   const verify = (signal: AbortSignal, rows: SourceItem[]) => {
@@ -74,11 +76,11 @@ export async function reviewUpdate(w: Worker, id: string, input: unknown, cancel
       current(w, id, op.updatedAt).task.updatedAt !== task.updatedAt
     )
       throw changed()
+    checkEvidence(s, kit, refs, start, true)
     checkEvidence(s, kit, rows, start)
   }
   const run = async (signal: AbortSignal) => {
     verify(signal, [])
-    const refs = [...change.sources, ...origin.sources]
     const rows = await readEvidence(s, kit, refs, signal, start, [], sentEvidence(origin, change.sent))
     verify(signal, rows)
     const threads = [...change.threads, ...(origin.evidence || []).map((e) => e.thread)]
@@ -94,18 +96,18 @@ export async function reviewUpdate(w: Worker, id: string, input: unknown, cancel
     const original = rows.slice(change.sources.length)
     const binding = mail.type === 'send_email' ? mail.reply : undefined
     const anchor = binding && rows.find((row) => row.id === binding.sourceId)
+    const sameRecipient = (row: SourceItem) =>
+      row.kind === 'mail' &&
+      !row.sentByMe &&
+      mail.to.length === 1 &&
+      !mail.cc?.length &&
+      (gmailOriginal(row)?.headers.sender || singleSender(row.from))?.toLowerCase() === mail.to[0].toLowerCase()
     const target =
       binding && mail.type === 'send_email'
         ? replies.find((row) => row.connectorId === mail.connectorId && row.threadId === binding.threadId) ||
           anchor
-        : original.find(
-            (row) =>
-              row.kind === 'mail' &&
-              !row.sentByMe &&
-              emailRecipients('Reply', row.from).to[0]?.toLowerCase() === mail.to[0]?.toLowerCase(),
-          )
-    if (!target || (binding && (target.sentByMe || !gmailOriginal(target)))) throw fresh()
-    if (binding && gmailOriginal(target)?.headers.sender.toLowerCase() !== mail.to[0]?.toLowerCase()) throw fresh()
+        : original.find(sameRecipient)
+    if (!target || !sameRecipient(target) || (binding && !gmailOriginal(target))) throw fresh()
     if (binding && target.id === binding.sourceId && gmailOriginal(target)?.revision !== binding.revision)
       throw fresh()
     const digest = hash(
@@ -123,16 +125,10 @@ export async function reviewUpdate(w: Worker, id: string, input: unknown, cancel
         draft: mail.body,
         recipient: mail.to,
         conversation: asContext(
-          rows.filter(
-            (row) =>
-              thread(row) === thread(target) &&
-              !row.sentByMe &&
-              (row.id === target.id ||
-                emailRecipients('Reply', row.from).to[0]?.toLowerCase() === mail.to[0]?.toLowerCase()),
-          ),
+          rows.filter((row) => thread(row) === thread(target) && sameRecipient(row)),
           timezone,
         ),
-        relatedConversationChanged: replies.some((row) => thread(row) !== thread(target)),
+        relatedConversationChanged: replies.some((row) => thread(row) !== thread(target) || !sameRecipient(row)),
       })
       let raw = ''
       const began = Date.now()

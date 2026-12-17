@@ -95,6 +95,20 @@ test('holding a draft is mandatory when a new sender joins the thread', async (t
   assert.equal(sends.length, 0)
 })
 
+test('archiving a channel during a review blocks further model and provider reads', async (t) => {
+  const { store: s, a, worker: w } = await bound(t)
+  s.patch('channels', mainId, { archived: true })
+  let reads = 0
+  w.kit.detail = async () => {
+    reads++
+    throw Error('No read expected')
+  }
+  await assert.rejects(verify(w, a, { mode: 'preview' }), /changed/)
+  await assert.rejects(verify(w, a, { mode: 'keep' }), /changed/)
+  assert.equal(reads, 0)
+  assert.deepEqual(s.need('approvals', a.id), a)
+})
+
 test('an edit during generation cancels replacement and leaves the new evidence attached', async (t) => {
   const { store: s, kit, a, worker: w } = await bound(t)
   w.stream = async function* () {
@@ -132,8 +146,14 @@ test('private related messages never enter a preview and even a silent detail ch
     snippet: 'Could you check?',
   }
   const other = { ...row, id: 'two', threadId: 'b', from: 'Jo <jo@example.org>', snippet: 'Private estimate 1234' }
+  const copied = {
+    ...row,
+    id: 'cc',
+    from: 'Alex <alex@example.org>, Jo <jo@example.org>',
+    snippet: 'Shared estimate 9999',
+  }
   const latest = { ...other, id: 'three', date: '2026-12-17T11:00:00Z', snippet: 'Private estimate 5678' }
-  const rows = [row, other]
+  const rows = [row, other, copied]
   const j = job(s, 'Check', 'checkin')
   const task = reconcile(
     s,
@@ -159,7 +179,7 @@ test('private related messages never enter a preview and even a silent detail ch
   const a = s.need('approvals', review.id)
   const preview = await verify(w, a, { mode: 'preview' })
   assert.ok('digest' in preview)
-  assert.doesNotMatch(JSON.stringify(calls), /5678|1234|jo@example.org/)
+  assert.doesNotMatch(JSON.stringify(calls), /5678|1234|9999|jo@example.org/)
   assert.equal(a.evidenceChange?.sources[0].id, latest.id)
   latest.snippet = 'Another estimate'
   await assert.rejects(verify(w, a, { ...preview, mode: 'replace' }), /changed/)

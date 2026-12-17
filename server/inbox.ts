@@ -14,12 +14,14 @@ interface Saved {
   sourceId: string
   connectorId: string
   stamp: string
+  excerpt?: string
   at: number
   gmail?: { receipt: string; title: string; from: string; date: string }
 }
 interface Shown {
   row: InboxRow
   stamp: string
+  excerpt?: string
   connectorId: string
   expires: number
 }
@@ -36,15 +38,18 @@ function latest(s: Store) {
 
 /** Marking a message done only affects unsolicited summaries. Explicit source
  * search, the email itself and outstanding approval decisions are untouched. */
-export function forBrief(s: Store, items: SourceItem[], readStartedAt = Infinity) {
+export function forBrief(s: Store, items: SourceItem[], readStartedAt = Infinity, citations = false) {
   const resolved = latest(s)
   return items.filter((m) => {
     const record = resolved.get(m.id)
-    if (m.kind !== 'mail' || !record) return true
+    if (m.kind !== 'mail' || !record || m.connectorId !== record.connectorId) return true
     // A cached INBOX label predating our archive is not proof of a restore.
     if (record.gmail && record.at >= readStartedAt) return false
     // A message restored elsewhere belongs in the next brief again.
     if (record.gmail && m.inInbox === true) return true
+    // A stored task citation has only 320 normalized characters. Older
+    // resolutions have no excerpt digest, so require a fresh full-size row.
+    if (citations && (!record.excerpt || record.excerpt === fingerprint(m))) return false
     return record.stamp !== fingerprint(m)
   })
 }
@@ -129,8 +134,8 @@ export class Inbox {
     const accounts = new Map(this.kit.list().map((c) => [c.id, c]))
     const prior = latest(this.store)
     const rows: InboxRow[] = []
-    const keep = (row: InboxRow, stamp: string, connectorId: string) => {
-      this.visible.set(row.key, { row, stamp, connectorId, expires: Date.now() + freshness })
+    const keep = (row: InboxRow, stamp: string, connectorId: string, excerpt?: string) => {
+      this.visible.set(row.key, { row, stamp, connectorId, excerpt, expires: Date.now() + freshness })
       rows.push(row)
     }
     for (const source of result.items) {
@@ -158,6 +163,7 @@ export class Inbox {
         },
         stamp,
         source.connectorId,
+        fingerprint({ ...source, snippet: short(source.snippet, 320) }),
       )
       prior.delete(source.id)
     }
@@ -208,7 +214,7 @@ export class Inbox {
     this.guard()
     const entries = [...new Set(keys)].map((key) => this.row(key))
     const state = latest(this.store)
-    for (const { row, stamp, connectorId } of entries) {
+    for (const { row, stamp, connectorId, excerpt } of entries) {
       const saved = state.get(row.sourceId)
       if (
         row.gmail === 'restore' ||
@@ -217,7 +223,7 @@ export class Inbox {
         (!done && saved?.stamp !== stamp)
       )
         throw new AppError('This email changed. Refresh your inbox and try again.', 409)
-      if (done) state.set(row.sourceId, { sourceId: row.sourceId, connectorId, stamp, at: Date.now() })
+      if (done) state.set(row.sourceId, { sourceId: row.sourceId, connectorId, stamp, excerpt, at: Date.now() })
       else state.delete(row.sourceId)
     }
     const all = [...state.values()]
@@ -268,7 +274,7 @@ export class Inbox {
     if (!review) throw new AppError('Request a fresh review before changing this mailbox.', 409)
     const {
       proposal,
-      shown: { connectorId, row, stamp },
+      shown: { connectorId, row, stamp, excerpt },
     } = review
     this.running = true
     this.generation++
@@ -282,6 +288,7 @@ export class Inbox {
           sourceId: row.sourceId,
           connectorId,
           stamp,
+          excerpt,
           at: Date.now(),
           gmail: { receipt: result.receipt, title: row.title, from: row.from, date: row.date },
         })

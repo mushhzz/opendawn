@@ -13,6 +13,8 @@ import { mainId } from '../shared/app.ts'
 import { workspace, appFixture, idle } from './harness.ts'
 import { inboxExamples } from '../server/workspace.ts'
 import { enqueue } from '../server/intent.ts'
+import { citation } from '../server/context.ts'
+import { readEvidence } from '../server/proactive/evidence.ts'
 
 const account: Connector = {
   kind: 'google',
@@ -119,6 +121,33 @@ test('Done affects only the matching version in briefs and can be reversed witho
   assert.deepEqual(forBrief(store, [mail]), [mail])
   assert.deepEqual(proposals, [])
   assert.deepEqual(approved, [])
+})
+
+test('Done also protects shortened citations before and during a grouped draft read', async (t) => {
+  const { store, worker } = await appFixture(t)
+  const long = { ...mail, snippet: 'Please confirm   the booking.\n'.repeat(26) }
+  const { source } = service()
+  source.recent = async () => ({ items: [long], errors: [], truncated: false })
+  worker.kit.list = source.list
+  const inbox = new Inbox(store, source)
+  const entry = (await inbox.list()).rows[0]
+  const refs = [citation(long)]
+  const read = () => readEvidence(store, worker.kit, refs, new AbortController().signal, Date.now())
+  assert.equal(refs[0].snippet.length, 320)
+  let count = 0
+  worker.kit.detail = async () => {
+    count++
+    inbox.mark([entry.key], true)
+    // Full MIME reads and list snippets can differ.
+    return { ...long, snippet: 'Excerpt from the decoded message.' }
+  }
+  await assert.rejects(read(), /changed or is unavailable/)
+  await assert.rejects(read(), /changed or is unavailable/)
+  assert.equal(count, 1)
+  assert.deepEqual(forBrief(store, [long]), [])
+  const revised = { ...long, snippet: long.snippet + 'New text after the cutoff.' }
+  assert.deepEqual(forBrief(store, [revised]), [revised])
+  assert.deepEqual(forBrief(store, [{ ...long, connectorId: 'different' }]).length, 1)
 })
 
 test('only rows from an active view can be reviewed and each approval is private and single-use', async (t) => {

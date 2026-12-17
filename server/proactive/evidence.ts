@@ -12,9 +12,9 @@ const changed = () =>
 
 /** These are the same restrictions that applied when the task was found.
  * Check after every async boundary. An old citation does not grant new access. */
-export function checkEvidence(s: Store, kit: Kit, sources: Citation[], startedAt: number) {
+export function checkEvidence(s: Store, kit: Kit, sources: Citation[], startedAt: number, citations = false) {
   const accounts = new Map(kit.list().map((c) => [c.id, c]))
-  if (forBrief(s, sources, startedAt).length !== sources.length) throw changed()
+  if (forBrief(s, sources, startedAt, citations).length !== sources.length) throw changed()
   for (const ref of sources) {
     const c = accounts.get(ref.connectorId)
     if (
@@ -38,7 +38,7 @@ export async function readEvidence(
   selected: SourceItem[] = [],
   sent: ReadonlySet<string> = new Set(),
 ) {
-  checkEvidence(s, kit, refs, startedAt)
+  checkEvidence(s, kit, refs, startedAt, true)
   if (sent.size && !s.settings.sentMailBriefs) throw changed()
   const result = await Promise.all(
     refs.map(async (ref) => {
@@ -55,6 +55,7 @@ export async function readEvidence(
     }),
   )
   checkEvidence(s, kit, result, startedAt)
+  checkEvidence(s, kit, refs, startedAt, true)
   return result
 }
 
@@ -95,6 +96,7 @@ export function verifySelection(
 ) {
   const current = linkedFinding(s, j)
   if (!current || current.revision !== finding.revision || !sameModel(s.settings.model, j.model)) throw changed()
+  checkEvidence(s, kit, finding.sources, startedAt, true)
   checkEvidence(s, kit, rows, startedAt)
   for (const [n, ref] of finding.sources.entries()) {
     const row = rows[n]
