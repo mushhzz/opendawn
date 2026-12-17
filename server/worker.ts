@@ -8,6 +8,7 @@ import { activeChannel } from './memory/scope.ts'
 import { workMemoryTurn, workAttention, workBriefPolicy } from './memory/work.ts'
 import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
+import { routineMail } from './proactive/judgment.ts'
 import { linkedFinding, readEvidence, sentEvidence, verifySelection } from './proactive/evidence.ts'
 import { prepareReplies } from './proactive/replies.ts'
 import { mailMonitor } from './proactive/monitor.ts'
@@ -1335,6 +1336,7 @@ export class Worker {
     const seen = s.getMeta<Record<string, string>>('seen', {})
     const policy = workBriefPolicy(s, j.compose.channel, j.model)
     const urgent = result.items.filter((item) => {
+      if (routineMail(item)) return false
       const relevant =
         item.kind === 'reminder'
           ? !!item.due && Date.parse(item.date) < Date.now() + 6 * 3600000
@@ -1383,7 +1385,8 @@ export class Worker {
     const policy = workBriefPolicy(s, j.compose.channel, j.model)
     for (const item of policy.rank(items, (i) => i)) {
       seen[item.id] = digest(item)
-      if (count >= 3 || existing.some((t) => t.sourceId === item.id) || item.kind === 'tool') continue
+      if (count >= 3 || existing.some((t) => t.sourceId === item.id) || item.kind === 'tool' || routineMail(item))
+        continue
       if (item.kind === 'event' && Date.parse(item.start || item.date) < Date.now()) continue
       if (
         item.kind !== 'event' &&

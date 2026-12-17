@@ -8,6 +8,7 @@ import { forBrief } from '../inbox.ts'
 import { workBriefPolicy, workAttention } from '../memory/work.ts'
 import type { Job, Store } from '../store.ts'
 import { eligible, hash, revision, thread } from './assess.ts'
+import { observationLimit } from './state.ts'
 
 // The assessor takes 24 records across all sources. Keep room for other kinds,
 // and reserve a fresh poll even when every selected account has a backlog.
@@ -389,7 +390,7 @@ async function readBatch(
         state.through = Object.fromEntries(
           Object.entries(state.through)
             .filter(([, at]) => at >= now - mailWindow)
-            .slice(-4096),
+            .slice(-observationLimit),
         )
       if (!Object.keys(state.positions).length) {
         delete state.observed

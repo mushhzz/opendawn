@@ -5,6 +5,7 @@ import { singleSender } from '../connectors/mail.ts'
 import { workBriefPolicy } from '../memory/work.ts'
 import { entity, short, type Job, type Store } from '../store.ts'
 import {
+  assessmentLimit,
   dueTime,
   eligible,
   hash,
@@ -14,8 +15,10 @@ import {
   observedThrough,
   type Assessment,
 } from './assess.ts'
+import { routineMail } from './judgment.ts'
 
 const hour = 3_600_000
+export const observationLimit = 4096
 const key = (j: Job, i: SourceItem) => hash(j.compose.channel, i.connectorId, i.id)
 const seen = (s: Store) => s.getMeta<Record<string, string>>('observations', {})
 
@@ -26,7 +29,7 @@ export function candidates(s: Store, j: Job, items: SourceItem[], now: number) {
   const valid = items.filter((i) => eligible(i, now))
   const changed = (i: SourceItem) => previous[key(j, i)] !== revision(i)
   if (!valid.some(changed)) return []
-  return valid.toSorted((a, b) => Number(changed(b)) - Number(changed(a))).slice(0, 24)
+  return valid.toSorted((a, b) => Number(changed(b)) - Number(changed(a))).slice(0, assessmentLimit)
 }
 
 function prompt(item: SourceItem, kind: Assessment['kind'], outlook: boolean) {
@@ -76,6 +79,17 @@ export interface Changes {
 }
 
 const anchor = (finding: Finding) => finding.evidence?.[0]?.thread || finding.threads[0]
+
+// A reply from a new participant is a reason to check the conversation. Only
+// the owner or the original correspondent can settle an inbound request.
+function canSettle(finding: Finding, reply: SourceItem) {
+  if (reply.sentByMe) return true
+  const key = thread(reply)
+  const index = finding.evidence?.findIndex((e) => e.thread === key) ?? finding.threads.indexOf(key)
+  if (finding.evidence?.[index]?.outgoing) return true
+  const from = singleSender(reply.from)?.toLowerCase()
+  return !!from && from === singleSender(finding.sources[index]?.from)?.toLowerCase()
+}
 
 /** Keep supporting conversations across inbox pages. Only records that were
  * already part of the same task may carry over. Starting the task reads the
@@ -193,6 +207,7 @@ export function reconcile(
         primary.kind !== 'mail' ||
         !primary.threadId ||
         anchor(prior) !== thread(primary) ||
+        !canSettle(prior, primary) ||
         observedAt <= prior.observedAt ||
         primary.id === existing.sourceId
       )
@@ -273,7 +288,7 @@ export function reconcile(
       delete previous[id]
       previous[id] = revision(item)
     }
-    s.meta('observations', Object.fromEntries(Object.entries(previous).slice(-600)))
+    s.meta('observations', Object.fromEntries(Object.entries(previous).slice(-observationLimit)))
   }
   return changes
 }
@@ -358,8 +373,12 @@ export function flagNewReplies(
         : targets.size === 1
           ? [...targets][0]
           : undefined
+    const reply = target && newest.get(target)
     const settled =
-      !!target && !conflicts.size && actions.some((a) => a.kind === 'closed' && a.items[0] === newest.get(target))
+      !!reply &&
+      !conflicts.size &&
+      canSettle(finding, reply) &&
+      actions.some((a) => a.kind === 'closed' && a.items[0] === reply)
     const merged = new Map([...newest].map(([key, row]) => [key, citation(row)]))
     prior?.threads.forEach((key, n) => {
       if (!merged.has(key)) merged.set(key, prior.sources[n])
@@ -418,6 +437,7 @@ export function pendingPreparation(s: Store, j: Job, current: SourceItem[], outl
       if (
         !item ||
         item.sentByMe ||
+        routineMail(item) ||
         outlook.has(item.connectorId) ||
         (item.kind !== 'mail' && item.kind !== 'event') ||
         !eligible(item, Date.now()) ||
