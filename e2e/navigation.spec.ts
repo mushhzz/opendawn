@@ -136,15 +136,22 @@ test('keyboard shortcuts, archive restoration, voice consent and switching linke
   await expect(page.getByRole('dialog')).toContainText('Keyboard shortcuts')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  const { voiceReady } = await opendawn.api()
+  const checkVoiceDialog = async () => {
+    const dialog = page.getByRole('dialog', { name: 'Voice chat' })
+    await expect(dialog).toBeVisible()
+    if (voiceReady) await expect(button(dialog, 'Start voice chat')).toBeVisible()
+    else {
+      await expect(dialog).toContainText('node scripts/voice-setup.mjs')
+      await expect(button(dialog, 'Start voice chat')).toHaveCount(0)
+    }
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  }
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('opendawn-open-voice')))
-  await expect(page.getByRole('dialog', { name: 'Voice chat' })).toBeVisible()
-  await expect(button(page, 'Start voice chat')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await checkVoiceDialog()
   await page.keyboard.press('Control+Meta+t')
-  await expect(page.getByRole('dialog', { name: 'Voice chat' })).toBeVisible()
-  await expect(button(page, 'Start voice chat')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await checkVoiceDialog()
   expect(opendawn.log).toEqual([])
   await sendMessage(page, 'Create a document for a launch and draft an email about it to lee@example.org.')
   const list = page.getByRole('group', { name: 'Related tasks' })
@@ -205,7 +212,10 @@ test('opt-in Mac alerts pass only the message ID and review flag, once per compl
   expect(sent()).toHaveLength(1)
 })
 
-test('dismissing browser notification permission or denying it leaves the opt-in off', async ({ page, opendawn }) => {
+test('dismissing browser notification permission or denying it leaves the opt-in off', async ({
+  page,
+  opendawn,
+}) => {
   await page.addInitScript(() => {
     let count = 0
     Object.defineProperty(window, 'Notification', {
