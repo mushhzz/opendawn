@@ -130,6 +130,18 @@ export async function toolTurn(
     const items: SourceItem[] = [...initial]
     const text = j.compose.text
     let stopped = false
+    let retryUnchecked = false
+    function unvisited(target: Target) {
+      return !run.steps.some((step) => step.target === scope.targets.indexOf(target))
+    }
+    // A duplicate is never dispatched. If an explicitly requested service
+    // remains unchecked, give the planner one narrower choice before stopping.
+    function refocus() {
+      if (run.retriedCoverage || !scope.targets.some(unvisited)) return false
+      run.retriedCoverage = true
+      retryUnchecked = true
+      return true
+    }
     const seen = (step: Step) => {
       if (run.steps.some((v) => v.key === step.key)) return true
       run.steps.push(step)
@@ -137,7 +149,15 @@ export async function toolTurn(
     }
     while (!scope.summaryOnly && run.steps.length < limits.calls) {
       check()
-      const choices = offers(scope, run, list, text, items)
+      let choices = offers(scope, run, list, text, items)
+      if (retryUnchecked) {
+        retryUnchecked = false
+        choices = choices.filter((offer) => 'target' in offer && unvisited(offer.target))
+        if (!choices.length) {
+          stopped = true
+          break
+        }
+      }
       if (!choices.length) break
       const selected = await choose(turn, choices, run, items, receipts)
       check()
@@ -152,6 +172,7 @@ export async function toolTurn(
         const { target, tool } = offer
         const key = reviewKey(target.id, tool, args, offer.definition.parameters, text, items, receipts)
         if (!key || seen({ key, name, operation: 'review', target: scope.targets.indexOf(target) })) {
+          if ((key || (run.steps.length && unvisited(target))) && refocus()) continue
           stopped = true
           break
         }
@@ -193,6 +214,7 @@ export async function toolTurn(
         }
         const step: Step = { key: digest(['detail', item.id]), operation: 'detail', name, numbers: [index + 1] }
         if (seen(step)) {
+          if (refocus()) continue
           stopped = true
           break
         }
@@ -228,6 +250,7 @@ export async function toolTurn(
         numbers: [],
       }
       if (seen(step)) {
+        if (refocus()) continue
         stopped = true
         break
       }

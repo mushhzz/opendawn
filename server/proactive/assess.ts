@@ -227,19 +227,25 @@ export async function assess(
     const findings: Assessment[] = []
     const used = new Set<string>()
     const uncertain = new Set<SourceItem>()
+    // A model can mark the right message closed but cite the request it
+    // superseded. Labels and old references can trigger a check, never closure.
+    const considerLatest = (row?: SourceItem) => {
+      if (!allowRecheck || row?.kind !== 'mail' || !row.threadId) return
+      const conversation = items.filter((i) => thread(i) === thread(row))
+      const time = Math.max(...conversation.map((i) => Date.parse(i.date)))
+      const latest = conversation.filter((i) => Date.parse(i.date) === time)
+      if (latest.length === 1) uncertain.add(latest[0])
+    }
+    if (parsed.data.labels?.length === items.length)
+      parsed.data.labels.forEach((label, n) => {
+        if (label === 'closed') considerLatest(items[n])
+      })
     for (const raw of parsed.data.actions) {
       const action = validate(raw, items, zone)
       if (!action && allowRecheck) {
         const attempted = pick.safeParse(raw)
-        if (attempted.success && attempted.data.kind === 'closed') {
-          const row = items[attempted.data.refs[0] - 1]
-          if (
-            row?.kind === 'mail' &&
-            row.threadId &&
-            !items.some((i) => thread(i) === thread(row) && Date.parse(i.date) > Date.parse(row.date))
-          )
-            uncertain.add(row)
-        }
+        if (attempted.success && attempted.data.kind === 'closed')
+          considerLatest(items[attempted.data.refs[0] - 1])
       }
       if (!action || action.items.some((i) => used.has(thread(i)))) continue
       for (const row of action.items) used.add(thread(row))

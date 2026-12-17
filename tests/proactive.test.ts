@@ -5,6 +5,7 @@ import { mainId } from '../shared/app.ts'
 import { assess } from '../server/proactive/assess.ts'
 import { candidates, reconcile } from '../server/proactive/state.ts'
 import { renderUpdate } from '../server/proactive/brief.ts'
+import { checkReply } from '../server/proactive/replies.ts'
 import { appFixture, idle, job, workspace } from './harness.ts'
 
 const zone = 'Australia/Melbourne'
@@ -668,6 +669,18 @@ test('an unsupported second destination and an invented price cannot become a re
   assert.doesNotMatch(JSON.stringify(review), /5250|alternate|Your name|jo@example.org/i)
 })
 
+test('automatic replies cannot promise a deadline or claim to have taken action', () => {
+  for (const body of [
+    'The finish choice will be confirmed by noon tomorrow.',
+    'I’m forwarding this to the owner for a decision.',
+    'The finish is still open and will follow up shortly.',
+    'We’ve forwarded the request.',
+  ]) {
+    assert.equal(checkReply(body, finish.snippet), undefined)
+    assert.equal(checkReply(body, finish.snippet, false), body)
+  }
+})
+
 test('a bad closing quote can only be recovered by verifying the latest row alone', async (t) => {
   const { run, set, worker: w, store: s } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
   s.meta('preferences', { ...s.settings, prepare: true })
@@ -690,7 +703,12 @@ test('a bad closing quote can only be recovered by verifying the latest row alon
       )
     yield JSON.stringify({
       actions: [
-        { ...decision, refs: [1], kind: 'closed', quote: attempts === 1 ? finish.snippet : closed.snippet },
+        {
+          ...decision,
+          refs: attempts === 1 ? [2, 1] : [1],
+          kind: 'closed',
+          quote: attempts === 1 ? finish.snippet : closed.snippet,
+        },
       ],
     })
   }

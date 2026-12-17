@@ -192,7 +192,6 @@ test('a typed comparison uses model-directed searches, detail reads and linked e
       assert.equal(record.number, 1)
       choose(r, 'read_detail', { number: 1 })
     },
-    ['finish'],
     'Released on Friday [1].',
   )
   assert.deepEqual(
@@ -311,6 +310,13 @@ test('duplicate calls, incomplete providers and an eight-call budget bound all a
     comparison,
     ['search_github', { query: 'Bridge' }],
     ['search_github', { query: 'bridge' }],
+    (r) => {
+      assert.deepEqual(
+        r.tools?.map((v) => v.definition.name),
+        ['search_slack'],
+      )
+      return 'DONE'
+    },
     'One result [1].',
   )
   assert.equal(reads.length, 1)
@@ -434,6 +440,25 @@ async function linear(t: TestContext) {
 }
 
 const mixed = 'Compare Linear issues to Slack updates and tell me what changed.'
+
+test('one narrowed retry can cover an unchecked service without forwarding a phrase from another source', async (t) => {
+  const { ask, s, reads, executed } = await linear(t)
+  const review = await ask(
+    mixed + ' Search for Bridge.',
+    ['search_slack', { query: 'Bridge' }],
+    ['get_team', { teamId: 'Release moved' }],
+    (r) => {
+      assert.deepEqual(JSON.parse(r.messages[0].content).unchecked, ['Linear'])
+      assert.ok(r.tools?.every((t) => t.definition.name.startsWith('review_')))
+      choose(r, 'find_issue')
+    },
+  )
+  assert.equal(reads.length, 1)
+  assert.equal(s.need('approvals', review.approval!).state, 'pending')
+  assert.equal(s.all('approvals').length, 1)
+  assert.equal(executed(), 0)
+  assert.doesNotMatch(JSON.stringify(s.proposal(review.approval!).action), /Release moved/)
+})
 
 test('a successful tool call with no output resumes the original lookup without another grant', async (t) => {
   const { ask, approve, kit, executed } = await linear(t)
@@ -775,7 +800,6 @@ test('source numbers in follow-ups stay local to the previous turn and never aut
       )
       choose(r, 'read_detail', { number: 1 })
     },
-    ['finish'],
     'Friday [1].',
   )
   assert.deepEqual(
@@ -994,7 +1018,6 @@ test('a local model can use the structured fallback to reopen a linked record', 
       assert.doesNotMatch(r.messages[0].content, /search_github|search_slack/)
       return '{"tool":"read_detail","args":{"number":1}}'
     },
-    '{"tool":"finish","args":{}}',
     'Bridge is blocked by BR-91 [1].',
   )
   assert.match(answer.text, /BR-91/)

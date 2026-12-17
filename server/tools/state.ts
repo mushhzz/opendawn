@@ -54,6 +54,7 @@ export interface Run {
   sources?: SourceLink
   previousNumbers?: number[]
   structured?: boolean
+  retriedCoverage?: boolean
 }
 
 export interface ToolScope {
