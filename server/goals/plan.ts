@@ -34,11 +34,17 @@ const skipAuto =
 const wantsDraft =
   /(?:\b(?:draft|write|prepare|compose|send)\b.{0,36}\b(?:e-?mail|reply|message)\b|\be-?mail\s+(?:a |the |it |them |me |to |[^\s]+@))/i
 function requested(text: string) {
-  // The supplied spreadsheet might be an input to a chart, not a new file.
-  const outputs = text.replace(
-    /\b(?:(?:using|from|in|read|review|analyse|analyze|based on)\s+(?:my |the |our |this )?(?:attached |selected |existing |uploaded )?|(?:attached|selected|existing|uploaded)\s+)(?:csv|spreadsheet|xlsx|sheet|report|document|slide deck|deck|presentation|workbook|web ?page|whiteboard)\b/gi,
-    ' ',
-  )
+  // Count only outputs. Otherwise the local planner intercepts conversions
+  // before followUp can bind the source file and its current version.
+  const outputs = text
+    .replace(
+      /\b(?:turn|convert|transform|adapt|repurpose|export)\s+[^.!?;\n]{1,100}?\s+(?:into|as|to)\s+(?=\S)/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:(?:using|from|in|read|review|analyse|analyze|based on)\s+(?:my |the |our |this |that |these |those )?(?:attached |selected |existing |uploaded |revised |updated )?|(?:attached|selected|existing|uploaded)\s+)(?:csv|spreadsheet|xlsx|sheet|report|proposal|memo|document|slide deck|deck|slides?|presentation|workbook|web ?page|whiteboard)\b/gi,
+      ' ',
+    )
   return deliverables.filter(
     (kind) => outputNames[kind].test(outputs) && (kind !== 'email' || wantsDraft.test(text)),
   )

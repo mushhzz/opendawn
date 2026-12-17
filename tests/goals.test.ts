@@ -117,6 +117,22 @@ test('explicit goals plan only safe outputs, ordinary single tasks, questions an
     preparePlan('Draft an email', JSON.stringify({ title: 'untrusted', steps: [{ kind: 'send' }] })),
   )
 })
+test('a source document is not another requested deliverable in ordinary chat or a reviewed goal', () => {
+  for (const text of [
+    'Turn that proposal into a 3-slide deck. Include the updated budget number.',
+    'Please turn the revised report into a presentation.',
+    'Make a slide deck from that proposal.',
+    'Make a presentation based on the attached memo.',
+    'Turn this spreadsheet into a chart.',
+  ]) {
+    assert.equal(localOutputs(text), undefined, text)
+    const steps = preparePlan(text).steps.map((s) => s.kind)
+    assert.deepEqual(steps, [text.endsWith('chart.') ? 'data' : 'slides', 'check'], text)
+  }
+  assert.deepEqual(localOutputs('Write a proposal and turn it into slides.'), ['document', 'slides'])
+  assert.deepEqual(localOutputs('Turn this text into a report and a slide deck.'), ['document', 'slides'])
+})
+
 test('plain local chat carries the result into each requested output and stops at an unsent draft', async (t) => {
   const {
     store: s,

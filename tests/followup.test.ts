@@ -29,7 +29,7 @@ test('follow-ups pin and query the actual document, create a version for edits a
     else yield 'The price is 721.'
   })
   const send = async (text: string) => {
-    const message = enqueue(s, { text, channel: mainId })
+    const message = enqueue(s, { text, channel: mainId }, { desktopChat: true })
     worker.kick()
     await idle(s)
     const result = s.need('messages', message.id)
@@ -53,7 +53,9 @@ test('follow-ups pin and query the actual document, create a version for edits a
   assert.equal(s.need('artifacts', initial.id).version, 3)
   assert.match(version(s, initial.id).body, /842/)
   assert.match(version(s, initial.id, 1).body, /721/)
-  const slides = await send('Turn that report into a 3-slide presentation.')
+  const slides = await send('Turn that proposal into a 3-slide deck. Include the updated price.')
+  assert.equal(slides.goal, undefined)
+  assert.deepEqual(s.jobForMessage(slides.id)?.reference, { id: initial.id, version: 3 })
   assert.notEqual(slides.artifact, initial.id)
   assert.equal(s.need('artifacts', slides.artifact!).kind, 'slides')
   assert.match(calls[3].messages.at(-1)!.content, /842/)
