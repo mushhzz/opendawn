@@ -184,7 +184,10 @@ export async function parseWatch(
       return
     if (
       operation !== 'status' &&
-      /\b(?:don['’]t|do not|never|avoid|should i|why|how|if|when|all|every|both)\b/i.test(clean)
+      (/\b(?:don['’]t|do not|never|avoid|should i|why|how|if|when|all|every|both)\b/i.test(clean) ||
+        Object.entries(control).some(
+          ([key, pattern]) => key !== 'status' && key !== operation && pattern.test(clean),
+        ))
     )
       return
     return { operation, target }
@@ -272,7 +275,14 @@ export async function suggest(
   const numbers = (value: string) => value.match(/[$£€¥]?\d+(?:[.,:/-]\d+)*%?/g) || []
   const allowed = new Set(numbers(evidence))
   if (numbers(text).some((value) => !allowed.has(value))) return
-  if (text === title || text === excerpt || (text.length > 48 && evidence.includes(text.toLowerCase()))) return
+  const lower = text.toLowerCase()
+  if (
+    [title, excerpt].some(
+      (part) => lower === part.toLowerCase() || (part.length >= 16 && lower.includes(part.toLowerCase())),
+    ) ||
+    (text.length > 48 && evidence.includes(lower))
+  )
+    return
   const claims =
     /\b(?:sent|approved|accepted|declined|merged|closed|opened|reopened|draft|passed|failed|deployed|paid|signed|cancelled|scheduled)\b/gi
   if (

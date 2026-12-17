@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Router } from 'express'
 import { z } from 'zod'
 import { mainId, type Message } from '../../shared/app.ts'
+import type { Connector } from '../../shared/connectors.ts'
 import { isRemote, sameModel } from '../../shared/goals.ts'
 import { watchDiagnostics, watchStatus, watchTime, type WatchView } from '../../shared/watches.ts'
 import { hash } from '../proactive/assess.ts'
@@ -10,16 +11,26 @@ import type { Stream } from '../worker.ts'
 import { nextRead } from './engine.ts'
 import { parseWatch, watchCandidate } from './model.ts'
 import { authorized, baseline, watchCitation, type WatchSources } from './sources.ts'
-import { active, deferred, insertWatch, updateWatch, visible, watches, watchTitle, type Watch } from './state.ts'
+import {
+  active,
+  deferred,
+  insertWatch,
+  updateWatch,
+  visible,
+  watches,
+  watchChannel,
+  watchTitle,
+  type Watch,
+} from './state.ts'
 
 export { checkWatches, hasDueWatches, observeWatches } from './engine.ts'
 export { watchCandidate } from './model.ts'
 
 type Connections = Pick<WatchSources, 'list'>
 
-function project(s: Store, kit: Connections, w: Watch, now: number): WatchView {
-  const valid = authorized(kit, w)
-  const wait = w.status === 'watching' && valid ? deferred(s, now) : undefined
+function project(s: Store, connections: Connector[], w: Watch, blocked: ReturnType<typeof deferred>): WatchView {
+  const valid = authorized(connections, w)
+  const wait = w.status === 'watching' && valid ? blocked : undefined
   const next = w.status === 'watching' && valid && (!wait || wait.until)
   const result = w.result && s.get('messages', w.result)
   return {
@@ -44,10 +55,11 @@ function project(s: Store, kit: Connections, w: Watch, now: number): WatchView {
 
 export function listWatches(s: Store, kit: Connections, channel?: string, now = Date.now()) {
   const scope = channel || (s.settings.history ? undefined : mainId)
-  return watches(s)
-    .filter((w) => (!scope || scope === w.channel) && visible(s, w))
-    .sort((a, b) => Number(active(b)) - Number(active(a)))
-    .map((w) => project(s, kit, w, now))
+  const rows = watches(s).filter((w) => (!scope || scope === w.channel) && visible(s, w))
+  if (!rows.length) return []
+  const connections = kit.list()
+  const blocked = deferred(s, now)
+  return rows.sort((a, b) => Number(active(b)) - Number(active(a))).map((w) => project(s, connections, w, blocked))
 }
 
 const control = z.strictObject({ action: z.enum(['pause', 'resume', 'cancel']), revision: z.int().positive() })
@@ -64,7 +76,7 @@ export function changeWatch(s: Store, kit: Connections, id: string, body: unknow
       (action === 'resume' && w.status !== 'paused')
     )
       throw new AppError('This watch changed. Review its status and try again.', 409)
-    if (action === 'resume' && !authorized(kit, w))
+    if (action === 'resume' && !authorized(kit.list(), w))
       throw new AppError('Restore the original connection and its background permission first.', 409)
     const next = updateWatch(
       s,
@@ -73,9 +85,9 @@ export function changeWatch(s: Store, kit: Connections, id: string, body: unknow
         ? { status: 'watching', diagnostic: 'baseline', nextCheck: now, failures: 0, observed: undefined }
         : action === 'pause'
           ? { status: 'paused', diagnostic: 'paused' }
-          : { status: 'cancelled', diagnostic: 'cancelled' },
+          : { status: 'cancelled', diagnostic: 'cancelled', closedAt: now },
     )
-    return project(s, kit, next, now)
+    return project(s, kit.list(), next, deferred(s, now))
   })
 }
 
@@ -100,21 +112,37 @@ const plain = (text: string) =>
     .replace(/[^\p{L}\p{N}@]+/gu, ' ')
     .trim()
 
-function matching(s: Store, j: Job, rows: Watch[], target: string) {
+function matching(s: Store, j: Job, rows: Watch[], target: string, changing: boolean) {
   const { quote, sourceId, text } = j.compose
   const quoted = quote && s.get('messages', quote)
   const reference =
     quoted && quoted.channel === j.compose.channel && !quoted.internal
       ? s.jobForMessage(quoted.id)?.input || quoted.id
       : undefined
-  const requested = text.match(/\b[a-f0-9]{8}\b/i)?.[0]?.toLowerCase()
+  const codes = text.toLowerCase().match(/\b[a-f0-9]{8}\b/g) || []
+  if (codes.length > 1) return []
+  const [requested] = codes
   const name = plain(target)
     .replace(/^(?:the |my |this |that )?(?:watch (?:for )?)?/, '')
     .replace(/ watch$/, '')
+  if (changing) {
+    // A model that overlooks a name must not silently select the only watch.
+    // Every substantive word must belong to the extracted target or the code.
+    const qualifiers = plain(text)
+      .split(' ')
+      .filter(
+        (word) =>
+          !/^(?:please|could|would|can|you|i|like|to|me|my|our|this|that|the|it|a|for|of|on|off|back|now|thanks|watch|watches|watching|monitor|monitors|monitoring|pause|suspend|hold|disable|put|resume|unpause|continue|restart|enable|turn|cancel|remove|delete|stop|end|forget|code)$/.test(
+            word,
+          ),
+      )
+    if (qualifiers.some((word) => word !== requested && !name.split(' ').includes(word))) return []
+  }
   return rows.filter((w) => {
     if (quote && w.origin !== reference && w.result !== quote) return false
     if (sourceId && w.sourceId !== sourceId) return false
-    if (requested) return code(w) === requested
+    if (requested && code(w) !== requested) return false
+    if (requested && name === requested) return true
     if (!name || /^(?:this|that|it|watch|watches|all|current|active|paused)$/.test(name)) return true
     const words = plain([watchTitle(w), s.get('messages', w.origin)?.text].join(' '))
     return (' ' + words + ' ').includes(' ' + name + ' ')
@@ -167,7 +195,6 @@ function receipt(s: Store, w: Watch) {
 function ordinary(s: Store, j: Job) {
   const { compose: c } = j
   const input = j.input && s.get('messages', j.input)
-  const channel = s.get('channels', c.channel)
   return !!(
     j.mode === 'answer' &&
     !j.task &&
@@ -191,9 +218,7 @@ function ordinary(s: Store, j: Job) {
     !input.internal &&
     !input.task &&
     !input.attachments?.length &&
-    channel &&
-    !channel.archived &&
-    (channel.kind === 'channel' || channel.kind === 'main') &&
+    watchChannel(s, c.channel) &&
     Object.entries(c).every(
       ([key, value]) =>
         value === undefined ||
@@ -212,7 +237,7 @@ export async function watchTurn(
   j: Job,
   stream: Stream,
   signal: AbortSignal,
-  now = Date.now(),
+  now = j.createdAt,
 ): Promise<(() => Partial<Message>) | undefined> {
   if (!j.watchRequest || !watchCandidate(j.compose.text)) return
   const retry = () =>
@@ -245,7 +270,7 @@ export async function watchTurn(
   const parsed = await parseWatch(s, j.model, stream, signal, text, now)
   if (!valid() || !parsed) return retry
   if (parsed.operation !== 'create') {
-    const matches = matching(s, j, before, parsed.target)
+    const matches = matching(s, j, before, parsed.target, parsed.operation !== 'status')
     if (parsed.operation === 'status')
       return () => {
         if (!valid()) return retry()
@@ -285,6 +310,7 @@ export async function watchTurn(
       AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
     )
     if (!valid()) return retry
+    const pending = 'observed' in scope && !!scope.observed
     const watch: Watch = {
       ...scope,
       schema: 1,
@@ -298,16 +324,19 @@ export async function watchTurn(
       condition: parsed.condition,
       output: parsed.output,
       deadline: parsed.deadline,
-      diagnostic: 'baseline',
+      diagnostic: pending ? 'observed' : 'baseline',
       failures: 0,
       checkedAt: now,
-      nextCheck: nextRead(now, parsed.deadline),
+      nextCheck: pending ? now : nextRead(now, parsed.deadline),
     }
     return () => {
-      if (!valid() || !authorized(kit, watch) || (current && !current())) return retry()
+      if (!valid() || !authorized(kit.list(), watch) || (current && !current())) return retry()
       const saved = insertWatch(s, watch)
       if (saved.id !== watch.id)
-        return response('That watch already exists.\n\n' + describe(project(s, kit, saved, now), zone), saved)
+        return response(
+          'That watch already exists.\n\n' + describe(project(s, kit.list(), saved, deferred(s, now)), zone),
+          saved,
+        )
       return receipt(s, watch)
     }
   } catch (error) {

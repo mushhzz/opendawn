@@ -6,7 +6,7 @@ import { forBrief } from '../inbox.ts'
 import { AppError, type Job, type Store } from '../store.ts'
 import { thread } from './assess.ts'
 
-type Kit = Pick<Connectors, 'list' | 'detail'>
+type Kit = Pick<Connectors, 'list' | 'detail' | 'watchThread'>
 const changed = () =>
   new AppError('A linked source changed or is unavailable. Check the task’s sources before continuing.', 409)
 
@@ -36,11 +36,18 @@ export async function readEvidence(
   signal: AbortSignal,
   startedAt: number,
   selected: SourceItem[] = [],
+  sent: ReadonlySet<string> = new Set(),
 ) {
   checkEvidence(s, kit, refs, startedAt)
+  if (sent.size && !s.settings.sentMailBriefs) throw changed()
   const result = await Promise.all(
     refs.map(async (ref) => {
-      const item = selected.find((i) => i.id === ref.id) ?? (await kit.detail(ref.id, signal, true))
+      // Including sent snippets in triage never grants a full sent-body read.
+      const item = sent.has(ref.id)
+        ? (await kit.watchThread(ref.id, signal, true)).items.find(
+            (row) => row.id === ref.id && row.sentByMe && !row.body,
+          )
+        : (selected.find((i) => i.id === ref.id) ?? (await kit.detail(ref.id, signal, true, ref.kind)))
       signal.throwIfAborted()
       if (!item || item.id !== ref.id || item.kind !== ref.kind || item.connectorId !== ref.connectorId)
         throw changed()
@@ -49,6 +56,13 @@ export async function readEvidence(
   )
   checkEvidence(s, kit, result, startedAt)
   return result
+}
+
+export function sentEvidence(finding: Finding, additional: string[] = []) {
+  return new Set([
+    ...additional,
+    ...finding.sources.flatMap((ref, n) => (finding.evidence?.[n]?.outgoing ? [ref.id] : [])),
+  ])
 }
 
 /** Only the original task start can expand to the attached group automatically.

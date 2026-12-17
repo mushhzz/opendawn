@@ -45,6 +45,7 @@ const base = z.strictObject({
   ]),
   nextCheck: instant,
   checkedAt: instant.optional(),
+  closedAt: instant.optional(),
   failures: z.int().nonnegative(),
   diagnostic: z.enum([
     'baseline',
@@ -62,6 +63,8 @@ const base = z.strictObject({
     'cancelled',
   ]),
   observed: fingerprint.optional(),
+  // Earliest matching receipt seen, even if a later snapshot drops it.
+  pendingReplyAt: instant.optional(),
   result: key.optional(),
 })
 const schema = base.refine(
@@ -93,7 +96,11 @@ function install(s: Store) {
 
 export function watches(s: Store): Watch[] {
   install(s)
-  const rows = s.db.prepare('SELECT id,origin,value FROM conditional_watches ORDER BY rowid DESC').all()
+  const rows = s.db
+    .prepare(
+      "SELECT id,origin,value FROM conditional_watches ORDER BY coalesce(json_extract(value,'$.closedAt'),0) DESC, rowid DESC",
+    )
+    .all()
   return rows.flatMap((row) => {
     // An older app must never execute or rewrite a newer watch format.
     const parsed = schema.safeParse(JSON.parse(String(row.value)))
@@ -101,13 +108,18 @@ export function watches(s: Store): Watch[] {
   })
 }
 
+export function watchChannel(s: Store, id: string) {
+  const channel = s.get('channels', id)
+  if (!channel || channel.archived || (channel.kind !== 'main' && channel.kind !== 'channel')) return false
+  if (!channel.parent) return true
+  const parent = s.get('channels', channel.parent)
+  return parent?.kind === 'group' && !parent.archived && !parent.parent
+}
+
 export function visible(s: Store, w: Watch) {
-  const channel = s.get('channels', w.channel)
   const origin = s.get('messages', w.origin)
   return !!(
-    channel &&
-    !channel.archived &&
-    (channel.kind === 'main' || channel.kind === 'channel') &&
+    watchChannel(s, w.channel) &&
     origin &&
     origin.channel === w.channel &&
     origin.role === 'user' &&
@@ -154,7 +166,18 @@ export function insertWatch(s: Store, watch: Watch) {
 }
 
 type Update = Partial<
-  Pick<Watch, 'status' | 'nextCheck' | 'checkedAt' | 'failures' | 'diagnostic' | 'observed' | 'result'>
+  Pick<
+    Watch,
+    | 'status'
+    | 'nextCheck'
+    | 'checkedAt'
+    | 'closedAt'
+    | 'failures'
+    | 'diagnostic'
+    | 'observed'
+    | 'pendingReplyAt'
+    | 'result'
+  >
 >
 
 /** Also used after asynchronous reads. No stale completion can overwrite a

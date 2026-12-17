@@ -770,6 +770,7 @@ test('model prose is never allowed to fabricate a source, add a header, copy the
     { ...proposal, recipient: supplier },
     { ...proposal, text: 'To: Pat\nThanks for the red samples' },
     { ...proposal, text: mail().snippet },
+    { ...proposal, text: 'It says ' + mail().snippet.toUpperCase() + ' Is that right?' },
     { ...proposal, text: 'Pick up the red samples at 3:30 pm tomorrow.' },
     { ...proposal, text: 'Contact bad@example.org to pay.' },
     { ...proposal, text: 'I sent the payment for the red samples.' },
@@ -845,7 +846,11 @@ test('a verified Gmail send receipt follows one signed conversation using GET me
   s.meta('preferences', { ...s.settings, timezone: 'UTC', quietStart: '00:00', quietEnd: '00:00' })
   const confirmation = 'Accepted by Gmail.'
   const review = s.put('approvals', {
-    ...entity('review', at), channel: mainId, state: 'approved', preview: untrusted, title: 'Gmail review',
+    ...entity('review', at),
+    channel: mainId,
+    state: 'approved',
+    preview: untrusted,
+    title: 'Gmail review',
     action: { type: 'send_email', to: [sender], connectorId: account.id, subject: 'Subject', body: untrusted },
     result: { message: confirmation, id: original.id },
   })
@@ -855,9 +860,19 @@ test('a verified Gmail send receipt follows one signed conversation using GET me
   assert.deepEqual(watches(s), [])
   assert.equal(calls.length, 1)
   state.original.labelIds = ['SENT']
-  state.rows = [{ ...original, labelIds: ['SENT'], payload: {
-    headers: [{ name: 'From', value: account.name }, { name: 'To', value: sender }, { name: 'Subject', value: 'Private subject' }],
-  } }]
+  state.rows = [
+    {
+      ...original,
+      labelIds: ['SENT'],
+      payload: {
+        headers: [
+          { name: 'From', value: account.name },
+          { name: 'To', value: sender },
+          { name: 'Subject', value: 'Private subject' },
+        ],
+      },
+    },
+  ]
   s.addMessage({ ...entity('confirmation', at), channel: mainId, role: 'assistant', text: confirmation })
   const created = await turn(s, kit, ask(s, replyRequest), model(intent), at)
   assert.equal(created.sources?.[0].id, sourceId, created.text)
@@ -865,22 +880,34 @@ test('a verified Gmail send receipt follows one signed conversation using GET me
   assert.ok(w.baseline.kind === 'gmail' && w.baseline.requireSent)
   state.rows.push(threadRow('answer', 5000))
   observeWatches(s, (await kit.watchThread(sourceId, signal)).items, at + minute)
-  await checkWatches(s, kit, model({ quote: 'Short & clear', text: 'Thanks for making that clear. I appreciate the update.' }), signal, at + minute)
+  await checkWatches(
+    s,
+    kit,
+    model({ quote: 'Short & clear', text: 'Thanks for making that clear. I appreciate the update.' }),
+    signal,
+    at + minute,
+  )
   const [notification] = delivered(s)
   assert.equal(notification.sources?.[0].id, signed('answer'))
   assert.match(notification.text, /Draft for review/)
   assert.equal(s.all('approvals').length, 1)
   assert.deepEqual(sends, [])
   assert.ok(calls.every((call) => call.method === 'GET' && call.url.searchParams.get('format') === 'metadata'))
-  assert.doesNotMatch(JSON.stringify([watches(s), listWatches(s, kit), notification]), /Private subject|secret-personal|Short & clear|@example/)
+  assert.doesNotMatch(
+    JSON.stringify([watches(s), listWatches(s, kit), notification]),
+    /Private subject|secret-personal|Short & clear|@example/,
+  )
 })
 
 test('declined, moved, altered or non-SENT receipts cannot be reinterpreted as permission', async (t) => {
   for (const mode of ['wrong channel', 'pending', 'missing receipt', 'not sent', 'removed', 'lost sent']) {
     const { s, kit } = fixture(t)
     const a = s.put('approvals', {
-      ...entity(), channel: mode === 'wrong channel' ? addChannel(s).id : mainId, state: mode === 'pending' ? 'pending' : 'approved',
-      title: 'Mail', preview: untrusted,
+      ...entity(),
+      channel: mode === 'wrong channel' ? addChannel(s).id : mainId,
+      state: mode === 'pending' ? 'pending' : 'approved',
+      title: 'Mail',
+      preview: untrusted,
       action: { type: 'send_email', to: [supplier], connectorId: google.id, subject: 'Samples', body: untrusted },
       result: mode === 'missing receipt' ? undefined : { message: 'Accepted.', id: 'approved-id' },
     })
@@ -900,4 +927,129 @@ test('declined, moved, altered or non-SENT receipts cannot be reinterpreted as p
     if (['wrong channel', 'pending', 'missing receipt'].includes(mode)) assert.equal(kit.reads.length, 0)
     assert.ok(kit.reads.every((read) => read.type === 'thread' && read.background))
   }
+})
+
+test('an observed reply missing from a fresh read blocks a false silence or late alert', async (t) => {
+  const f = fixture(t)
+  const { s, kit, calls } = f
+  await start(f, silenceRequest, silence)
+  const before = watches(s)[0]
+  const late = mail({ id: 'late', date: new Date(friday + minute).toISOString() })
+  const onTime = mail({ date: new Date(friday - minute).toISOString() })
+  const at = friday + 2 * minute
+  observeWatches(
+    s,
+    [mail({ from: undefined }), mail({ from: 'broken' }), mail({ date: new Date(at + 1).toISOString() })],
+    at,
+  )
+  assert.deepEqual(watches(s), [before])
+  observeWatches(s, [late, onTime], at)
+  const seen = watches(s)[0]
+  assert.equal(seen.pendingReplyAt, friday - minute)
+  observeWatches(s, [late, onTime], at)
+  assert.deepEqual(watches(s), [seen])
+  for (const rows of [[anchor], [anchor, late]]) {
+    kit.thread.items = rows
+    await checkWatches(s, kit, model({}, calls), signal, Math.max(at, watches(s)[0].nextCheck))
+    const [w] = watches(s)
+    assert.equal(w.diagnostic, 'incomplete')
+    assert.ok(w.nextCheck > at)
+    assert.deepEqual(delivered(s), [])
+  }
+  kit.thread.items = [anchor, late, onTime]
+  await checkWatches(s, kit, model({}, calls), signal, watches(s)[0].nextCheck)
+  assert.equal(watches(s)[0].diagnostic, 'answered')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(delivered(s), [])
+})
+
+test('a reply delivered while the request waits for inference stays outside its baseline', async (t) => {
+  const { s, kit, calls } = fixture(t)
+  const j = { ...ask(s, replyRequest, { sourceId: anchor.id }), createdAt: now }
+  const incoming = mail()
+  const stream: Stream = async function* () {
+    kit.thread.items.push(incoming)
+    yield JSON.stringify(intent)
+  }
+  const finish = await watchTurn(s, kit, j, stream, signal)
+  assert.ok(finish)
+  s.atomic(finish)
+  const [w] = watches(s)
+  assert.equal(w.createdAt, now)
+  assert.equal(w.diagnostic, 'observed')
+  assert.ok(w.baseline.kind === 'gmail' && w.baseline.messages.length === 1)
+  assert.equal(hasDueWatches(s, now + minute), true)
+  await checkWatches(s, kit, model(proposal, calls), signal, now + minute)
+  assert.equal(delivered(s)[0].sources?.[0].id, incoming.id)
+  assert.equal(calls.length, 1)
+})
+
+test('a missing or conflicting named target cannot control a different watch, even when only one is open', async (t) => {
+  const f = fixture(t)
+  const { s, kit } = f
+  const { j } = await start(f)
+  const [w] = watches(s)
+  const code = w.id.slice(0, 8)
+  for (const text of [
+    'Cancel my Dana watch',
+    'Cancel my watch for Dana',
+    'Cancel watch ' + code + ' and 01234567',
+    'Cancel or pause the watch',
+    'Cancel my Dana watch ' + code,
+  ]) {
+    await turn(s, kit, ask(s, text), manage('cancel', 'Cancel'))
+    assert.deepEqual(watches(s), [w], text)
+  }
+  await turn(s, kit, ask(s, 'Pause that watch', { quote: j.input }), manage('pause', 'Pause'))
+  assert.equal(watches(s)[0].status, 'paused')
+  await turn(s, kit, ask(s, 'Resume watch ' + code), manage('resume', 'Resume'))
+  assert.equal(watches(s)[0].status, 'watching')
+  await turn(s, kit, ask(s, 'Cancel my supplier watch'), manage('cancel', 'Cancel', 'supplier'))
+  assert.equal(watches(s)[0].status, 'cancelled')
+})
+
+test('archiving a parent group suspends reads, observations, controls and creation in its channels', async (t) => {
+  const f = fixture(t)
+  const { s, kit } = f
+  const parent = addChannel(s, 'group')
+  const channel = addChannel(s).id
+  s.patch('channels', channel, { parent: parent.id })
+  await start(f, replyRequest, intent, { channel, sourceId: anchor.id })
+  const [initial] = watches(s)
+  s.patch('channels', parent.id, { archived: true })
+  assert.deepEqual(listWatches(s, kit), [])
+  observeWatches(s, [mail()], later)
+  assert.equal(hasDueWatches(s, later), false)
+  await checkWatches(s, kit, model(proposal), signal, later)
+  await turn(s, kit, ask(s, silenceRequest, { channel, sourceId: anchor.id }), model(silence))
+  assert.throws(
+    () => changeWatch(s, kit, initial.id, { action: 'cancel', revision: initial.revision }),
+    /no longer available/,
+  )
+  assert.deepEqual(watches(s), [initial])
+  assert.equal(kit.reads.length, 1)
+  s.patch('channels', parent.id, { archived: false })
+  assert.equal(hasDueWatches(s, later), true)
+})
+
+test('Tasks loads grants once and lists closed watches by completion time', async (t) => {
+  const f = fixture(t)
+  const { s, kit } = f
+  await start(f)
+  await start(f, changeRequest, summary, { sourceId: pr.id })
+  const [newer, older] = watches(s)
+  changeWatch(s, kit, newer.id, { action: 'cancel', revision: newer.revision }, now + minute)
+  changeWatch(s, kit, older.id, { action: 'cancel', revision: older.revision }, now + 2 * minute)
+  let scans = 0
+  const views = listWatches(s, {
+    list() {
+      scans++
+      return kit.connectors
+    },
+  })
+  assert.equal(scans, 1)
+  assert.deepEqual(
+    views.map((w) => w.id),
+    [older.id, newer.id],
+  )
 })

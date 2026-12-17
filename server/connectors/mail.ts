@@ -91,20 +91,25 @@ function messageId(value: string) {
   return value
 }
 
+export function singleSender(value: string | undefined) {
+  if (!value) return
+  const addresses = addressParser(value)
+  if (addresses.length === 1 && !addresses[0].group) return addresses[0].address
+}
+
 export function replyHeaders(headers: Pick<Header, 'key' | 'value'>[]) {
   const header = (key: string) => {
     const found = headers.filter((h) => h.key === key)
     check(found.length <= 1, badHeader, 'denied')
     return found[0]?.value.trim()
   }
-  const mailbox = (value: string) => {
-    const addresses = addressParser(value)
-    check(addresses.length === 1 && !addresses[0].group, badHeader, 'denied')
-    return validMailbox(addresses[0].address)
-  }
-  const sender = mailbox(header('from') || '')
+  const sender = validMailbox(singleSender(header('from')))
   const replyTo = header('reply-to')
-  check(replyTo === undefined || mailbox(replyTo).toLowerCase() === sender.toLowerCase(), badHeader, 'denied')
+  check(
+    replyTo === undefined || singleSender(replyTo)?.toLowerCase() === sender.toLowerCase(),
+    badHeader,
+    'denied',
+  )
   const subject = singleLine(decodeWords(header('subject') || ''), 512, 'subject')
   const parent = messageId(header('message-id') || '')
   const references = header('references')

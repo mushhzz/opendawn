@@ -138,7 +138,10 @@ export async function mailCoverage(
     s.meta(storage, previous)
   }
   const accounts = kit.list().filter(available)
-  const turn = hash(channel)
+  // Alternating a watch with a sent-enabled check must eventually visit
+  // every account in both scopes, even when their schedules line up.
+  const includeOutgoing = Boolean(daily && includeSent && settings.sentMailBriefs)
+  const turn = hash(channel, includeOutgoing)
   const start = previous.turns[turn] || 0
   const selected = rotate(accounts, start, poll)
   const share = (budget: number, index: number) =>
@@ -158,7 +161,7 @@ export async function mailCoverage(
     selected.map(async (account, index) => {
       const id = account.id
       const access = grant(account)
-      const sent = Boolean(account.kind === 'google' && daily && includeSent && settings.sentMailBriefs)
+      const sent = account.kind === 'google' && includeOutgoing
       const key = hash(channel, access, sent, windowMs)
       const saved = previous.positions[key]
       const prior = saved && valid(saved, now, windowMs) ? saved : undefined

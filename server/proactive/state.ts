@@ -244,12 +244,18 @@ export function flagNewReplies(
     prior?.threads.forEach((key, n) => {
       if (!merged.has(key)) merged.set(key, prior.sources[n])
     })
+    const sentIds = new Set([
+      ...(prior?.sent || []),
+      ...next.filter((row) => row.sentByMe && !row.inInbox).map((row) => row.id),
+    ])
+    const sources = [...merged.values()].slice(0, 8)
+    const sent = sources.map((row) => row.id).filter((id) => sentIds.has(id))
     const change: EvidenceChange = {
       at: now,
       settled,
-      sources: [...merged.values()].slice(0, 8),
+      sources,
       threads: [...merged.keys()].slice(0, 8),
-      outgoing: prior?.outgoing || next.some((row) => row.sentByMe && !row.inInbox),
+      ...(sent.length && { outgoing: true, sent }),
     }
     s.patch('approvals', approval.id, { evidenceChange: change, checkedThrough })
     if (!changes.has(task.id)) {

@@ -35,7 +35,7 @@ const item: SourceItem = {
   id: 'private-id',
   source: 'Staff',
   title: 'Urgent payroll review',
-  snippet: 'Please reply today. Private number 2114.',
+  snippet: 'Please reply today. Private number private-2114-key.',
   date: '2026-12-01',
 }
 const mail: SourceItem = {
@@ -44,12 +44,12 @@ const mail: SourceItem = {
   id: 'message-id',
   source: 'Mail',
   title: 'Action required today',
-  snippet: 'Please respond today. Private mailbox 7726.',
+  snippet: 'Please respond today. Private mailbox private-7726-key.',
   from: 'Kim <kim@example.org>',
   date: '2026-12-01',
   inInbox: true,
 }
-const hidden = /payroll|2114|7726|private-id|message-id|kim@example/i
+const hidden = /payroll|private-2114-key|private-7726-key|private-id|message-id|kim@example/i
 function grants(app: Fixture) {
   const { store: s, worker: w } = app
   const folder = w.kit.list().find((c) => c.builtin === 'inbox')!
@@ -182,8 +182,8 @@ for (const kind of ['brief', 'checkin']) {
       await idle(s)
       const result = s.need('messages', message.id)
       assert.equal(calls.length, 1)
-      assert.match(JSON.stringify(calls), /2114/)
-      assert.match(JSON.stringify(calls), /7726/)
+      assert.match(JSON.stringify(calls), /private-2114-key/)
+      assert.match(JSON.stringify(calls), /private-7726-key/)
       assert.equal(result.status, 'done', result.error)
       assert.deepEqual(
         result.sources?.map((i) => i.id),
@@ -232,14 +232,14 @@ test('turning history off during ranking excludes task titles and deferred revie
   const state = grants(app)
   state.only([state.safe])
   const privateChannel = addChannel(s)
-  newTask(s, { channel: privateChannel.id, text: 'Check private account 2114' }, 'review')
+  newTask(s, { channel: privateChannel.id, text: 'Check private account private-2114-key' }, 'review')
   const local = newTask(s, { channel: mainId, text: 'Review options' }, 'review')
   const reply = w.runRoutine(s.need('routines', 'brief'), false)!
   w.kick()
   await idle(s)
   const result = s.need('messages', reply.id)
   assert.equal(result.status, 'done', result.error)
-  assert.doesNotMatch(JSON.stringify(result), /2114/)
+  assert.doesNotMatch(JSON.stringify(result), /private-2114-key/)
   assert.equal(result.brief?.items[0].task, local.id)
 })
 
@@ -300,7 +300,7 @@ test('a scheduled answer cannot publish model text or citations after a connecto
   const app = await appFixture(t, async function* () {
     yield 'Sensitive payroll'
     disable()
-    yield ' 2114'
+    yield ' private-2114-key'
   })
   const { store: s, worker: w, calls } = app
   const state = grants(app)
@@ -315,7 +315,7 @@ test('a scheduled answer cannot publish model text or citations after a connecto
   await idle(s)
   const result = s.need('messages', message.id)
   assert.equal(calls.length, 1)
-  assert.match(JSON.stringify(calls), /2114/)
+  assert.match(JSON.stringify(calls), /private-2114-key/)
   assert.equal(result.status, 'error')
   assert.equal(result.sources, undefined)
   assert.doesNotMatch(JSON.stringify([result, s.all('tasks')]), hidden)

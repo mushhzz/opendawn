@@ -697,6 +697,62 @@ export function Tasks() {
     </section>
   )
 }
+function WorkStatus({ task }: { task: Task }) {
+  const { data, open } = useApp()
+  const plan = task.coordination
+  const finding = task.finding
+  if (!plan || !finding) return null
+  const pending = data.approvals.filter(
+    (a) => a.task === task.id && ['pending', 'later', 'running'].includes(a.state),
+  )
+  const updated = pending.find((a) => a.evidenceChange)?.evidenceChange
+  const at = Math.max(plan.checkedAt, ...pending.map((a) => a.evidenceChange?.at || a.reviewedEvidence?.at || 0))
+  const notes = {
+    decision: 'Your decision is needed',
+    clarify: 'Check the missing details',
+    confirm: 'Waiting for confirmation',
+    arrange: 'A call needs arranging',
+    reply: 'Review your reply',
+    settled: 'Check whether this is settled',
+  }
+  const actions = { confirm: 'Confirmation', arrange: 'Call', clarify: 'Clarification', update: 'Progress update' }
+  const state = updated
+    ? 'Check the new mail'
+    : pending.some((a) => a.reviewedEvidence)
+      ? 'Review the updated drafts'
+      : notes[plan.next]
+  return (
+    <details className="coordination">
+      <summary>
+        {state}
+        {pending.length > 0 && (
+          <span>
+            {' '}
+            · {pending.length} {pending.length === 1 ? 'draft' : 'drafts'}
+          </span>
+        )}
+      </summary>
+      <small>
+        Checked {timeLabel(at, data.settings.timezone)}
+        {task.due && ' · Due ' + taskDeadline(task.due, data.settings.timezone)}
+      </small>
+      {updated && <SourcesRow items={updated.sources} />}
+      {plan.related.map((part) => {
+        const source = finding.sources.find((row) => row.id === part.sourceId)
+        return (
+          source && (
+            <div key={part.sourceId}>
+              <button className="inline-link" onClick={() => open({ name: 'source', id: part.sourceId })}>
+                {part.needs ? actions[part.needs] : 'Context'} · {source.from || source.title}
+              </button>
+              <p className="selectable">“{part.quote}”</p>
+            </div>
+          )
+        )
+      })}
+    </details>
+  )
+}
 function Detail({ task }: { task: Task }) {
   const { data, go, small, open } = useApp()
   const { start, close, busy, patch } = useTaskActions(task)
@@ -793,6 +849,7 @@ function Detail({ task }: { task: Task }) {
             </div>
           )}
           <div className="task-progress">
+            {!busy && !closed && <WorkStatus task={task} />}
             <button className="progress-toggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>
               <TaskMark status={task.status} />
               <span className="truncate">{busy ? task.summary : taskLabels[task.status]}</span>

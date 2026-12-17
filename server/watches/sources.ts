@@ -24,8 +24,8 @@ function allowed(c: Connector, kind: Baseline['kind']) {
     : c.kind === 'github' && c.sources.includes('issue') && !!c.work?.briefs
 }
 const grant = (c: Connector) => hash(c.id, c.createdAt, c.kind, c.name, c.work?.target)
-export function authorized(kit: Pick<WatchSources, 'list'>, w: Pick<Watch, 'baseline' | 'connector' | 'grant'>) {
-  return kit.list().some((c) => c.id === w.connector && allowed(c, w.baseline.kind) && grant(c) === w.grant)
+export function authorized(connections: readonly Connector[], w: Pick<Watch, 'baseline' | 'connector' | 'grant'>) {
+  return connections.some((c) => c.id === w.connector && allowed(c, w.baseline.kind) && grant(c) === w.grant)
 }
 
 /** Avoid retaining a sender, mailbox name, subject, body, snippet, URL or PR
@@ -114,9 +114,15 @@ export async function readThread(kit: WatchSources, sourceId: string, signal: Ab
   return { items, anchor }
 }
 
+function matchesSender(base: Gmail, item: SourceItem) {
+  const address = mailbox(item.from)
+  return !!address && (!base.sender || hash(item.connectorId, address) === base.sender)
+}
+
 function newMail(w: Watch, base: Gmail, item: SourceItem) {
   return (
     item.kind === 'mail' &&
+    !!item.id &&
     item.connectorId === w.connector &&
     !!item.threadId &&
     thread(item) === base.thread &&
@@ -132,7 +138,7 @@ export function replies(w: Watch, base: Gmail, rows: SourceItem[], now: number) 
     .filter((item) => {
       if (!newMail(w, base, item)) return false
       const address = mailbox(item.from)
-      if (Date.parse(item.date) > now || (base.sender && !address)) throw new Incomplete()
+      if (Date.parse(item.date) > now || !address) throw new Incomplete()
       return !base.sender || hash(item.connectorId, address) === base.sender
     })
     .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
@@ -185,9 +191,7 @@ export function observed(w: Watch, item: SourceItem) {
   if (item.connectorId !== w.connector) return
   const base = w.baseline
   if (base.kind === 'gmail') {
-    if (!newMail(w, base, item)) return
-    const address = mailbox(item.from)
-    if (!base.sender || !address || hash(item.connectorId, address) === base.sender) return hash(item.id)
+    if (newMail(w, base, item) && matchesSender(base, item)) return hash(item.id)
   } else if (item.kind === 'issue' && item.id === w.sourceId) {
     const date = Date.parse(item.date)
     if (
@@ -423,8 +427,14 @@ export async function baseline(
     kind: 'gmail',
     thread: thread(anchor),
     requireSent: !!requireSent,
-    messages: items.map((i) => hash(i.id)),
+    // The job can sit in the queue or wait for local inference while a reply
+    // arrives. Only prior messages and the selected anchor are baseline.
+    messages: items.filter((i) => i.id === sourceId || Date.parse(i.date) <= now).map((i) => hash(i.id)),
     sender: participant(c, items, input.target),
   }
-  return { current, scope: { baseline, sourceId, grant: grant(c), connector: c.id } }
+  const incoming = items
+    .filter((i) => i.id !== sourceId && !i.sentByMe && Date.parse(i.date) > now && matchesSender(baseline, i))
+    .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))[0]
+  const pending = incoming ? { observed: hash(incoming.id), pendingReplyAt: Date.parse(incoming.date) } : {}
+  return { current, scope: { baseline, sourceId, grant: grant(c), connector: c.id, ...pending } }
 }

@@ -325,6 +325,32 @@
   flex: none;
   border-bottom: 1px solid var(--line);
 }
+.coordination {
+  padding: 10px 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  max-height: 24vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+}
+.coordination summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.coordination small,
+.coordination summary span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.coordination .inline-link {
+  text-align: left;
+  white-space: normal;
+  margin-top: 8px;
+}
+.coordination p {
+  margin: 3px 0;
+}
 .progress-toggle {
   width: 100%;
   justify-content: flex-start;

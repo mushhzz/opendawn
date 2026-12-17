@@ -3,7 +3,8 @@ import { chatTools } from './chat-tools.ts'
 import { connectionTurn } from './connection-tools.ts'
 import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
-import { linkedFinding, readEvidence, verifySelection } from './proactive/evidence.ts'
+import { linkedFinding, readEvidence, sentEvidence, verifySelection } from './proactive/evidence.ts'
+import { prepareReplies } from './proactive/replies.ts'
 import { mailMonitor } from './proactive/monitor.ts'
 import { mailCoverage, type MailCoverage } from './proactive/coverage.ts'
 import { checkWatches, hasDueWatches, observeWatches, watchTurn } from './watches/index.ts'
@@ -537,7 +538,15 @@ export class Worker {
         : rest!
       signal.throwIfAborted()
       if (linked) {
-        const group = await readEvidence(s, this.kit, linked.sources, signal, readStartedAt, sources.items)
+        const group = await readEvidence(
+          s,
+          this.kit,
+          linked.sources,
+          signal,
+          readStartedAt,
+          sources.items,
+          sentEvidence(linked),
+        )
         sources = {
           ...sources,
           items: [...group, ...sources.items.filter((row) => !group.some((ref) => ref.id === row.id))],
@@ -696,6 +705,72 @@ export class Worker {
         this.activity(j, `Reviewing ${sources.items.length} source${sources.items.length === 1 ? '' : 's'}`)
         if (!deferSources) s.patch('messages', j.output, { sources: sources.items.map(citation) })
       }
+      if (
+        linked &&
+        j.mode === 'action' &&
+        j.task &&
+        sources.items[0]?.kind === 'mail' &&
+        !sources.items[0].sentByMe
+      ) {
+        const task = j.task
+        const rows = sources.items.slice(0, linked.sources.length)
+        const result = await prepareReplies({
+          s,
+          kit: this.kit,
+          j,
+          rows,
+          finding: linked,
+          stream: this.stream,
+          signal,
+          verify: checkAutomatic,
+          activity: (label) => this.activity(j, label),
+        })
+        checkAutomatic()
+        s.atomic(() => {
+          const { drafts, note, coordination, incomplete } = result
+          const reviews = drafts.map(({ action }) => prepare(s, this.kit, c.channel, task, action))
+          s.patch('tasks', task, { coordination })
+          const text =
+            reviews.length > 1
+              ? note + ' I prepared ' + reviews.length + ' separate drafts. Review each before sending.'
+              : !reviews.length
+                ? note + ' Please check the sources before replying.'
+                : note + ' I’ve prepared a draft for your review.'
+          this.finish(
+            j,
+            {
+              text,
+              sources: rows.map(citation),
+              approval: reviews[0]?.id,
+              ...(incomplete && {
+                sourceWarning: 'I couldn’t verify every related step. Check the linked messages.',
+              }),
+            },
+            'input',
+          )
+          for (const [n, review] of reviews.entries()) {
+            if (n === 0) continue
+            const { item, purpose } = drafts[n]
+            s.addMessage({
+              channel: c.channel,
+              role: 'assistant',
+              task,
+              internal: j.threadOnly,
+              approval: review.id,
+              sources: [citation(item)],
+              text:
+                purpose === 'update'
+                  ? 'A separate progress update for the person awaiting the result.'
+                  : purpose === 'arrange'
+                    ? 'Separate follow-up to arrange the call.'
+                    : purpose === 'confirm'
+                      ? 'Separate follow-up for confirmation.'
+                      : 'Separate follow-up to clarify the missing detail.',
+            })
+          }
+        })
+        return
+      }
       const project = j.handoffGuard
         ? assertQueuedHandoff(s, this.projects, c.channel, j.handoffGuard)
         : j.mode === 'session' && this.projects.get(c.channel)
@@ -734,9 +809,6 @@ export class Worker {
       else if (sources.items.length)
         guide =
           'Ground facts in the provided items. Use [1], [2] etc. for relevant source numbers. Do not add a bibliography.'
-      if (linked && j.mode === 'action')
-        guide +=
-          ' Reply only to the first message. Use the other linked sources for context, including corrections, deadlines and dependencies. Do not disclose internal budgets, private comments or contact details from other conversations. Never invent a decision, a promise, or a completed step. If a decision is missing, acknowledge it is open.'
       if (j.research && file && c.kind === 'document') guide += ' ' + researchGuide(j.research, c.text, true)
       else if (webSources && file)
         guide +=
@@ -997,7 +1069,18 @@ export class Worker {
     const s = this.store
     const rows = candidates(s, j, result.items, Date.now())
     if (rows.length) this.activity(j, 'Looking for decisions and commitments')
-    const actions = await assess(s, j, rows, Date.now(), signal, this.stream)
+    const actions = await assess(
+      s,
+      j,
+      rows,
+      Date.now(),
+      signal,
+      this.stream,
+      () =>
+        sameModel(j.model, s.settings.model) &&
+        this.backgroundItems(result.items, readStartedAt).length === result.items.length &&
+        (s.settings.sentMailBriefs || !result.items.some((i) => i.sentByMe && !i.inInbox)),
+    )
     signal.throwIfAborted()
     const sent = s.settings.sentMailBriefs
     const current = this.backgroundItems(result.items, readStartedAt).filter(

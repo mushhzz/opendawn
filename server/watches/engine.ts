@@ -45,9 +45,25 @@ export function observeWatches(s: Store, items: readonly SourceItem[], now = Dat
   if (!rows.length) return
   s.atomic(() => {
     for (const w of rows) {
-      const event = items.map((i) => observed(w, i)).find(Boolean)
-      if (!event || event === w.observed) continue
-      updateWatch(s, w, { observed: event, diagnostic: 'observed', nextCheck: Math.min(now, w.nextCheck) })
+      let event: string | undefined
+      let pendingReplyAt = w.pendingReplyAt
+      for (const item of items) {
+        const id = observed(w, item)
+        if (!id) continue
+        if (w.baseline.kind === 'gmail') {
+          const at = Date.parse(item.date)
+          if (at > now) continue
+          pendingReplyAt = Math.min(pendingReplyAt ?? at, at)
+        }
+        event ??= id
+      }
+      if (!event || (event === w.observed && pendingReplyAt === w.pendingReplyAt)) continue
+      updateWatch(s, w, {
+        observed: event,
+        pendingReplyAt,
+        diagnostic: 'observed',
+        nextCheck: Math.min(now, w.nextCheck),
+      })
     }
   })
 }
@@ -80,6 +96,11 @@ async function inspect(
     const laterSent = items.some((i) => i.sentByMe && Date.parse(i.date) > Date.parse(match.date))
     return { diagnostic: 'reply', item: match, laterSent }
   }
+  // A message previously seen on time may disappear from the thread (for
+  // example, while Gmail refreshes). Never turn conflicting evidence into a
+  // no-reply alert, even if the only message still visible arrived late.
+  if (w.pendingReplyAt !== undefined && (!incoming.length || !w.deadline || w.pendingReplyAt <= w.deadline))
+    throw new Incomplete()
   if (w.deadline && now >= w.deadline) {
     return incoming.length ? { diagnostic: 'late', item: incoming[0] } : { diagnostic: 'deadline', item: anchor }
   }
@@ -136,7 +157,7 @@ export async function checkWatches(
     const latest = watches(s).find((v) => v.id === w.id)
     if (!latest || latest.revision !== w.revision || latest.status !== 'watching' || !visible(s, latest))
       return false
-    if (authorized(kit, w)) return true
+    if (authorized(kit.list(), w)) return true
     lostAccess(s, w)
     return false
   }
@@ -196,6 +217,7 @@ export async function checkWatches(
         : undefined
       updateWatch(s, w, {
         status: 'completed',
+        closedAt: now,
         diagnostic: result.diagnostic,
         checkedAt: now,
         failures: 0,

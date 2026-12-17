@@ -99,6 +99,14 @@ export interface EvidenceChange {
   /** Same order as sources. No provider identifiers are accepted from chat. */
   threads: string[]
   outgoing?: boolean
+  sent?: string[]
+}
+export type NextStep = 'decision' | 'clarify' | 'confirm' | 'arrange' | 'reply' | 'settled'
+/** Local evidence for the owner. Never included as prose in another writer's prompt. */
+export interface Coordination {
+  checkedAt: number
+  next: NextStep
+  related: { sourceId: string; quote: string; needs?: 'confirm' | 'arrange' | 'clarify' | 'update' }[]
 }
 export type ChatLink =
   | import('./workflows.ts').WorkflowLink
@@ -270,6 +278,7 @@ export interface Task extends Entity {
   /** Recorded on the transition to Resolved. Renaming or moving a task keeps this date. */
   resolvedAt?: number
   finding?: Finding
+  coordination?: Coordination
   /** Context explicitly supplied in a personal task update. */
   userNote?: string
   /** A local task deadline. A date without a time remains a date in the workspace zone. */

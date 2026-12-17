@@ -467,8 +467,11 @@ test('starting a grouped decision reads linked evidence, keeps the original reci
   s.meta('preferences', { ...s.settings, prepare: true })
   await run()
   assert.deepEqual(read, ['ana', 'jo'])
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
+  assert.match(calls[1].system, /Coordinate a private task/)
   assert.match(JSON.stringify(calls[1].messages), /CF9814/)
+  assert.match(calls[2].system, /Prepare an email draft/)
+  assert.doesNotMatch(JSON.stringify(calls[2].messages), /CF9814|jo@example.org|135/)
   assert.equal(findings().length, 1)
   const [a] = s.all('approvals')
   assert.equal(a.state, 'pending')
@@ -564,4 +567,166 @@ test('new mail in the tracked account holds a draft even when the model is offli
   assert.match(message.sourceWarning!, /excerpts/)
   assert.equal(s.need('approvals', a.id).evidenceChange?.sources[0].id, 'new')
   assert.deepEqual(s.need('approvals', a.id).action, a.action)
+})
+
+test('a client quote and a supplier call stay together with private, separately reviewed replies', async (t) => {
+  const client = {
+    ...finish,
+    title: 'Cedar quote and financing',
+    snippet: 'Please confirm the Cedar quote and financing options.',
+    body: 'My client-only budget is $9000.',
+  }
+  const supplier = {
+    ...second,
+    title: 'Cedar quote call',
+    snippet: 'We still need to arrange a call to confirm Cedar pricing.',
+    body: 'Our internal wholesale estimate is $3100.',
+  }
+  const { run, set, findings, store: s, worker: w } = await fixture(t, [client, supplier], [])
+  const inputs: string[] = []
+  w.stream = async function* (request) {
+    const prompt = request.messages[0].content
+    if (request.system.includes('Triage recent records')) {
+      yield JSON.stringify({
+        actions: prompt.includes('Supplier has confirmed')
+          ? []
+          : [{ ...decision, kind: 'request', quote: client.snippet }],
+      })
+    } else if (request.system.includes('Coordinate a private task')) {
+      assert.match(prompt, /3100/)
+      assert.match(prompt, /9000/)
+      yield JSON.stringify({ next: 'arrange', related: [{ ref: 2, purpose: 'arrange', quote: supplier.snippet }] })
+    } else {
+      inputs.push(prompt)
+      yield JSON.stringify({
+        body: prompt.includes('ana@example.org')
+          ? 'The terms are still open.'
+          : 'When would suit you for the call?',
+        to: ['wrong@example.org'],
+      })
+    }
+  }
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  assert.equal(inputs.length, 2)
+  assert.match(inputs[0], /9000/)
+  assert.doesNotMatch(inputs[0], /3100|jo@example.org/)
+  assert.match(inputs[1], /3100/)
+  assert.doesNotMatch(inputs[1], /9000|ana@example.org/)
+  assert.equal(findings().length, 1)
+  const [task] = findings()
+  assert.equal(task.coordination?.next, 'arrange')
+  assert.equal(task.coordination?.related[0].needs, 'arrange')
+  const reviews = s.all('approvals')
+  assert.deepEqual(
+    reviews.map((a) => a.action.type === 'draft_email' && a.action.to),
+    [['ana@example.org'], ['jo@example.org']],
+  )
+  assert.ok(reviews.every((a) => a.task === task.id && a.state === 'pending'))
+  assert.equal(s.all('messages').filter((m) => m.task === task.id && m.approval).length, 2)
+  const latest = {
+    ...supplier,
+    id: 'confirmed',
+    date: new Date(now + 60000).toISOString(),
+    snippet: 'Supplier has confirmed a time.',
+  }
+  set([latest, ...[client, supplier]], [])
+  await run()
+  assert.ok(s.all('approvals').every((a) => a.evidenceChange?.sources[0].id === latest.id))
+  const { decide } = await import('../server/reviews.ts')
+  const [one, two] = s.all('approvals')
+  await decide(s, w.kit, one.id, 'decline', one.updatedAt)
+  assert.equal(s.need('tasks', task.id).status, 'input')
+  assert.deepEqual(s.need('approvals', two.id), two)
+  await decide(s, w.kit, two.id, 'decline', two.updatedAt)
+  assert.equal(s.need('tasks', task.id).status, 'done')
+})
+
+test('an unsupported second destination and an invented price cannot become a review', async (t) => {
+  const { run, worker: w, store: s } = await fixture(t, [finish, second], [])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  let writes = 0
+  w.stream = async function* (r) {
+    if (r.system.includes('Triage recent records')) yield JSON.stringify({ actions: [decision] })
+    else if (r.system.includes('Coordinate a private task'))
+      yield JSON.stringify({
+        next: 'decision',
+        related: [{ ref: 2, purpose: 'arrange', quote: 'A completely invented dependency.' }],
+      })
+    else
+      yield JSON.stringify({
+        body:
+          ++writes === 1
+            ? 'Please pay $5250 to alternate@example.org'
+            : 'The decision is still open.\nBest,\n[Your name]',
+      })
+  }
+  await run()
+  assert.equal(writes, 2)
+  assert.equal(s.all('approvals').length, 1)
+  const [review] = s.all('approvals')
+  assert.doesNotMatch(JSON.stringify(review), /5250|alternate|Your name|jo@example.org/i)
+})
+
+test('a bad closing quote can only be recovered by verifying the latest row alone', async (t) => {
+  const { run, set, worker: w, store: s } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  const closed = {
+    ...finish,
+    id: 'closed',
+    date: new Date(now + 60000).toISOString(),
+    snippet: 'No further action is needed. The print run is complete.',
+  }
+  set([closed, finish], [])
+  let attempts = 0
+  w.stream = async function* (q) {
+    const records = JSON.parse(q.messages[0].content).records
+    ++attempts
+    if (attempts === 2)
+      assert.deepEqual(
+        records.map((row: { text: string }) => row.text),
+        [closed.snippet],
+      )
+    yield JSON.stringify({
+      actions: [
+        { ...decision, refs: [1], kind: 'closed', quote: attempts === 1 ? finish.snippet : closed.snippet },
+      ],
+    })
+  }
+  await run()
+  assert.equal(attempts, 2)
+  assert.ok(s.all('approvals')[0].evidenceChange?.settled)
+})
+
+test('a private sent record contributes only its authorized snippet during automatic preparation', async (t) => {
+  const context = {
+    ...budget,
+    title: 'Cedar print finish',
+    snippet: 'I asked the printer to hold the Cedar print run.',
+  }
+  const { run, worker: w, store: s, calls } = await fixture(t, [finish, context], [decision])
+  const original = w.kit.detail
+  const reads: string[] = []
+  w.kit.detail = async (id, signal, background) => {
+    assert.notEqual(id, context.id)
+    return original(id, signal, background)
+  }
+  w.kit.watchThread = async (id, _signal, requireSent) => {
+    assert.equal(requireSent, true)
+    reads.push(id)
+    return { items: [context], errors: [], truncated: false }
+  }
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  assert.deepEqual(reads, [context.id])
+  assert.match(
+    JSON.stringify(calls.find((r) => r.system.includes('Coordinate a private task'))),
+    /asked the printer/,
+  )
+  assert.doesNotMatch(
+    JSON.stringify(calls.find((r) => r.system.includes('Prepare an email draft'))),
+    /asked the printer/,
+  )
+  assert.equal(s.all('approvals').length, 1)
 })

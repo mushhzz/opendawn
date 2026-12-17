@@ -309,7 +309,9 @@ async function messages(connector: Connector, search: Search, get: Get): Promise
   request.searchParams.set('maxResults', String(limit))
   request.searchParams.set('q', terms.filter(Boolean).join(' '))
   if (search.mailPage?.cursor) request.searchParams.set('pageToken', search.mailPage.cursor)
-  const data = search.mailKey ? await inboxReference(search.mailKey, search, get) : await readJson(await get(request))
+  const data = search.mailKey
+    ? await inboxReference(search.mailKey, search, get)
+    : await readJson(await get(request))
   const items: SourceItem[] = []
   const errors = new Set<string>()
   const page = collection(data.messages)
@@ -345,7 +347,8 @@ async function messages(connector: Connector, search: Search, get: Get): Promise
       if (search.recent && Array.isArray(data.labelIds) && blockedMail(data.labelIds)) return
       const item = emailItem(connector, data)
       if (search.mailKey && item.sentByMe) return
-      if ((search.mailPage || search.includeSent) && !item.inInbox && !(search.includeSent && item.sentByMe)) return
+      if ((search.mailPage || search.includeSent) && !item.inInbox && !(search.includeSent && item.sentByMe))
+        return
       if (inRange(item, search)) items.push(item)
     } catch (error) {
       search.signal?.throwIfAborted()

@@ -9,7 +9,8 @@ import { revision } from '../schema.ts'
 import { AppError, type Job } from '../store.ts'
 import type { Worker } from '../worker.ts'
 import { hash, thread } from './assess.ts'
-import { checkEvidence, readEvidence } from './evidence.ts'
+import { checkEvidence, readEvidence, sentEvidence } from './evidence.ts'
+import { checkReply } from './replies.ts'
 
 const body = z.string().trim().min(1).max(12000)
 const request = z.discriminatedUnion('mode', [
@@ -78,7 +79,7 @@ export async function reviewUpdate(w: Worker, id: string, input: unknown, cancel
   const run = async (signal: AbortSignal) => {
     verify(signal, [])
     const refs = [...change.sources, ...origin.sources]
-    const rows = await readEvidence(s, kit, refs, signal, start)
+    const rows = await readEvidence(s, kit, refs, signal, start, [], sentEvidence(origin, change.sent))
     verify(signal, rows)
     const threads = [...change.threads, ...(origin.evidence || []).map((e) => e.thread)]
     if (
@@ -161,14 +162,10 @@ export async function reviewUpdate(w: Worker, id: string, input: unknown, cancel
         result = JSON.parse(raw)
       } catch {}
       const parsed = z.strictObject({ body }).safeParse(result)
-      if (
-        !parsed.success ||
-        /[\p{Bidi_Control}\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|^(?:to|cc|bcc|from|subject|reply-to)\s*:/imu.test(
-          parsed.data.body,
-        )
-      )
+      const suggested = parsed.success && checkReply(parsed.data.body, content, false)
+      if (!suggested)
         throw new AppError('I couldn’t verify an updated draft. You can edit the original here.', 422)
-      return { body: parsed.data.body, digest }
+      return { body: suggested, digest }
     }
     if (op.mode === 'replace' && op.digest !== digest) throw changed()
     const text = op.mode === 'keep' ? mail.body : op.body

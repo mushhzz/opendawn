@@ -268,6 +268,34 @@ test('a new row below an unchanged first message is found even when receipt time
   assert.equal((await read()).items.length, 1)
 })
 
+test('alternating Inbox watches and sent-enabled checks each reach all eight accounts', async (t) => {
+  const { s, j, kit, publish, calls } = provider(t, 1)
+  const records = new ConnectionStore(s.db, s.dir)
+  const [first] = kit.list()
+  const secret = records.secret(first, 'google')
+  for (let n = 1; n < 8; n++)
+    records.insert({ ...first, id: 'account-' + n, name: 'address' + n + '@example.org' }, secret)
+  s.meta('preferences', { ...s.settings, sentMailBriefs: true })
+  const watch = { ...j, mode: 'answer' as const, routine: 'monitor' }
+  const watched = new Set<string>()
+  const checked = new Set<string>()
+  for (let pass = 0; pass < 2; pass++) {
+    for (const run of [watch, j]) {
+      const start = calls.length
+      const result = await mailCoverage(s, kit, run, signal, true, now)
+      assert.deepEqual(result.errors, [])
+      assert.equal(result.items.length, 4)
+      const queries = calls.slice(start).filter((url) => url.searchParams.has('q'))
+      assert.equal(queries.length, 4)
+      assert.ok(queries.every((url) => url.searchParams.get('q')!.includes('in:sent') === (run === j)))
+      for (const item of result.items) (run === watch ? watched : checked).add(item.connectorId)
+      assert.equal(publish(result), false)
+    }
+  }
+  assert.equal(watched.size, 8)
+  assert.deepEqual(checked, watched)
+})
+
 test('a pass lasting several days finishes before the next periodic rescan starts', async (t) => {
   const { read, publish } = provider(t, 49)
   for (let day = 0; day <= 3; day++) {
