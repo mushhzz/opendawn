@@ -259,7 +259,9 @@ export function editChoices(
     status: t.status,
     due: t.due,
     canStart: hasStartSource(t),
-    mentioned: !!positions || links?.includes(t.id),
+    // A task named in this turn may never have appeared in the prior reply.
+    // Sending "mentioned: false" can contradict the owner's explicit report.
+    linkedInPriorReply: links?.includes(t.id) || undefined,
   }))
   const apply = () => {
     const result = edits.safeParse(tool.call)

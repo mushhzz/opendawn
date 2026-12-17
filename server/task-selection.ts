@@ -136,7 +136,7 @@ export function taskSelection(
         : j.taskListId
           ? 'The user is replying to the numbered task list. The supplied choices are exactly the selected rows, with their original string IDs. Update every selected row exactly once, even when referred to by a pronoun. Keep pronouns bound to the supplied choices. Do not add notes or dates unless requested. Drafting a reply to a selected row means start the preparation for review. “Make the tasks” means save these existing suggestions for later. Never send anything.'
           : definition.name === 'update_tasks'
-            ? 'A first-person completion report means complete the named task. Use the supplied string IDs. Keep deadline changes unstarted and copy any date words exactly. Never start work without an explicit request to start.'
+            ? 'A first-person completion report means complete the named task, even when it was saved for later. Match the request to the task title. Use the supplied string IDs. canStart only applies to starting work. Omit notes and dates unless requested. Keep deadline changes unstarted and copy any date words exactly. Never start work without an explicit request to start.'
             : 'Copy the action from the current request.',
   ].join(' ')
   const content = JSON.stringify({ request: j.compose.text, choices })
@@ -153,7 +153,8 @@ export function taskSelection(
       request,
       system,
       current,
-      (!!context || definition.name === 'update_schedule') && j.model.provider === 'openai',
+      (definition.name === 'update_tasks' || definition.name === 'update_schedule') &&
+        j.model.provider === 'openai',
     )
   return { current, tool, select }
 }

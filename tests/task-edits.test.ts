@@ -221,6 +221,50 @@ test('a task mention needs independent intent and restricts calls and recovery t
   }
 })
 
+test('a named task on a local API uses constrained choices and honors a refusal without another attempt', async (t) => {
+  const text = 'I took care of the intake form.'
+  let response = ''
+  const {
+    store: s,
+    worker,
+    calls,
+  } = await appFixture(t, async function* (request) {
+    if (request.messages[0].content === text) yield '{"actions":["complete"]}'
+    else yield response
+  })
+  s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'qwen4-test' } })
+  const form = newTask(s, { channel, text: 'Complete the intake form' }, 'later')
+  const other = newTask(s, { channel, text: 'Confirm dinner' }, 'later')
+  for (const choice of [
+    {},
+    { id: '2', action: 'complete' },
+    { id: '1', action: 'start' },
+    { id: '1', action: 'complete' },
+  ]) {
+    const before = calls.length
+    response = JSON.stringify('id' in choice ? { changes: [choice] } : {})
+    const out = enqueue(s, { channel, text }, { desktopChat: true })
+    worker.kick()
+    await idle(s)
+    assert.equal(calls.length - before, 2)
+    const selection = calls[before + 1]
+    assert.equal(selection.responseFormat, 'json')
+    assert.equal(selection.tools, undefined)
+    assert.match(JSON.stringify(selection.jsonSchema), /"enum":\["complete"\]/)
+    const input = JSON.parse(selection.messages[0].content)
+    assert.equal(input.choices.length, 1)
+    assert.equal(input.choices[0].title, form.title)
+    assert.equal(input.choices[0].mentioned, undefined)
+    assert.doesNotMatch(JSON.stringify(selection), /Confirm dinner/)
+    const valid = choice.id === '1' && choice.action === 'complete'
+    const answer = s.need('messages', out.id)
+    assert.deepEqual(answer.plan, valid ? [form.id] : undefined)
+    assert.equal(s.need('tasks', form.id).status, valid ? 'done' : 'later')
+    assert.equal(s.need('tasks', other.id).status, 'later')
+  }
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test('check-ins are already linked to tasks and cannot be imported as a new list', (t) => {
   const s = workspace(t)
   const form = suggestion(s)
