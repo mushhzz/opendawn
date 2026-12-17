@@ -729,7 +729,7 @@ test('a client quote and a supplier call stay together with private, separately 
       assert.match(prompt, /9000/)
       yield JSON.stringify({
         next: 'arrange',
-        related: [{ ref: 2, role: 'dependency', purpose: 'arrange', quote: supplier.snippet }],
+        related: [{ ref: 2, relation: 'dependency_arrange', quote: supplier.snippet }],
       })
     } else {
       inputs.push(prompt)
@@ -793,7 +793,7 @@ for (const outcome of ['both', 'secondary failure', 'revoked']) {
       else if (request.system.includes('Coordinate a private task'))
         yield JSON.stringify({
           next: 'decision',
-          related: [{ ref: 2, role: 'dependency', purpose: 'confirm', quote: second.snippet }],
+          related: [{ ref: 2, relation: 'dependency_confirm', quote: second.snippet }],
         })
       else {
         const primary = request.messages[0].content.includes('ana@example.org')
@@ -832,6 +832,32 @@ for (const outcome of ['both', 'secondary failure', 'revoked']) {
   })
 }
 
+test('an inconsistent role and action cannot create a second reply, even with an exact quote', async (t) => {
+  const { run, worker: w, store: s } = await fixture(t, [finish, second], [])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  const writers: string[] = []
+  w.stream = async function* (r) {
+    if (r.system.includes('Triage recent records')) yield JSON.stringify({ actions: [decision] })
+    else if (r.system.includes('Coordinate a private task')) {
+      const schema = JSON.stringify(r.jsonSchema)
+      assert.match(schema, /dependency_arrange/)
+      assert.doesNotMatch(schema, /"role"|"purpose"/)
+      yield JSON.stringify({
+        next: 'arrange',
+        primary: 'reply',
+        related: [{ ref: 2, role: 'same_request', purpose: 'arrange', quote: second.snippet }],
+      })
+    } else {
+      writers.push(JSON.parse(r.messages[0].content).from)
+      yield JSON.stringify({ body: 'The choice is still open.' })
+    }
+  }
+  await run()
+  assert.deepEqual(writers, [finish.from])
+  assert.equal(s.all('approvals').length, 1)
+  assert.ok(s.all('messages').some((m) => m.approval && m.sourceWarning?.includes('every related step')))
+})
+
 test('an unsupported second destination and an invented price cannot become a review', async (t) => {
   const { run, worker: w, store: s } = await fixture(t, [finish, second], [])
   s.meta('preferences', { ...s.settings, prepare: true })
@@ -841,7 +867,7 @@ test('an unsupported second destination and an invented price cannot become a re
     else if (r.system.includes('Coordinate a private task'))
       yield JSON.stringify({
         next: 'decision',
-        related: [{ ref: 2, role: 'dependency', purpose: 'arrange', quote: 'A completely invented dependency.' }],
+        related: [{ ref: 2, relation: 'dependency_arrange', quote: 'A completely invented dependency.' }],
       })
     else
       yield JSON.stringify({
@@ -889,16 +915,12 @@ test('duplicate requests cannot expand to extra writers, and a valid old quote c
           labels: ['closed', 'request', 'request'],
           actions: [{ ...decision, refs: [3, 2, 1], kind: 'closed', quote: second.snippet }],
         })
-      else if (records.length === 1)
-        yield JSON.stringify({
-          labels: ['closed'],
-          actions: [{ ...decision, refs: [1], kind: 'closed', quote: closed.snippet }],
-        })
+      else if (records.length === 1) yield JSON.stringify({ resolutionQuotes: [closed.snippet] })
       else yield JSON.stringify({ actions: [decision] })
     } else if (r.system.includes('Coordinate a private task'))
       yield JSON.stringify({
         next: 'decision',
-        related: [{ ref: 2, role: 'same_request', purpose: 'confirm', quote: second.snippet }],
+        related: [{ ref: 2, relation: 'same_request', quote: second.snippet }],
       })
     else yield JSON.stringify({ body: 'The print finish is still open.' })
   }
@@ -926,18 +948,22 @@ test('a bad closing quote can only be recovered by verifying the latest row alon
   w.stream = async function* (q) {
     const records = JSON.parse(q.messages[0].content).records
     ++attempts
-    if (attempts === 2)
+    if (attempts === 2) {
       assert.deepEqual(
         records.map((row: { text: string }) => row.text),
         [closed.snippet],
       )
+      assert.deepEqual(q.jsonSchema?.required, ['resolutionQuotes'])
+      yield JSON.stringify({ resolutionQuotes: [closed.snippet] })
+      return
+    }
     yield JSON.stringify({
       actions: [
         {
           ...decision,
-          refs: attempts === 1 ? [2, 1] : [1],
+          refs: [2, 1],
           kind: 'closed',
-          quote: attempts === 1 ? finish.snippet : closed.snippet,
+          quote: finish.snippet,
         },
       ],
     })
@@ -945,6 +971,54 @@ test('a bad closing quote can only be recovered by verifying the latest row alon
   await run()
   assert.equal(attempts, 2)
   assert.ok(s.all('approvals')[0].evidenceChange?.settled)
+})
+
+test('a closure recheck needs an exact quote at the matching position and current permission', async (t) => {
+  const { run, store: s } = await fixture(t, [finish, second], [decision])
+  await run()
+  const changed = [finish, second].map((source, n) => ({
+    ...source,
+    id: 'new-' + source.id,
+    date: new Date(now + 60000).toISOString(),
+    snippet: n ? 'The printer is still waiting on your reply.' : 'The finish was selected. No action needed.',
+  }))
+  const check = async (resolutionQuotes: string[], revoke = false) => {
+    let allowed = true
+    let calls = 0
+    const results = await assess(
+      s,
+      job(s, 'Check updates'),
+      changed,
+      now + 60000,
+      ac.signal,
+      async function* () {
+        if (++calls === 1) yield JSON.stringify({ labels: ['closed', 'closed'], actions: [] })
+        else {
+          if (revoke) allowed = false
+          yield JSON.stringify({ resolutionQuotes })
+        }
+      },
+      () => allowed,
+    )
+    assert.equal(calls, 2)
+    return results
+  }
+  const proof = changed[0].snippet
+  for (const invalid of [
+    ['', ''],
+    [proof],
+    ['', proof],
+    [finish.snippet, ''],
+    [finish.title, ''],
+    ['The owner approved it.', ''],
+  ])
+    assert.deepEqual(await check(invalid), [])
+  assert.equal(await check([proof, ''], true), undefined)
+  const verified = await check([proof, ''])
+  assert.equal(verified?.length, 1)
+  assert.equal(verified[0].items[0], changed[0])
+  assert.equal(verified[0].quote, proof)
+  assert.equal(verified[0].kind, 'closed')
 })
 
 test('a private sent record contributes only its authorized snippet during automatic preparation', async (t) => {
