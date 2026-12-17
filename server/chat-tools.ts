@@ -8,6 +8,7 @@ import { captureTask, taskEdits } from './task-edits.ts'
 import { intervalLimits, intervalRequest } from './intervals.ts'
 import { requestText } from './plugin-targets.ts'
 import { taskSelection } from './task-selection.ts'
+import { latestList } from './task-list.ts'
 
 /** Only expose IDs for existing list items. No free-form actions or generated prompts. */
 export function taskTool(request: ModelRequest, linked: Set<string> = new Set(), earlier = false) {
@@ -280,12 +281,16 @@ export function chatTools(request: ModelRequest, s: Store, j: Job) {
   const namesTasks = /\b(?:tasks?|to[- ]?dos?|action items?|backlog|for later|my list)\b/i.test(input)
   const pointsToList =
     /\b(?:these|those|them|both|all|suggestions?|items?|points?|first|second|third|last)\b/i.test(input)
+  const displayed = saveRequest && latestList(s, j.compose.channel, j.input)
   const save =
-    saveRequest && (pointsToList || /\b(?:tasks|to[- ]?dos|action items)\b/i.test(input))
+    saveRequest && !displayed && (pointsToList || /\b(?:tasks|to[- ]?dos|action items)\b/i.test(input))
       ? taskTool(request, linked, /\b(?:earlier|previous|prior|original|first list|first group)\b/i.test(input))
       : undefined
   const edit = schedule || save ? undefined : taskEdits(request, s, j, reported ? 'report' : 'edit')
-  const add = saveRequest && namesTasks && !edit && !save ? captureTask(request, s, j) : undefined
+  const add =
+    saveRequest && namesTasks && !edit && !save && !(displayed && pointsToList)
+      ? captureTask(request, s, j)
+      : undefined
   const direct =
     (save && namesTasks) ||
     (save && pointsToList && /\b(?:save|add|keep|queue|capture|record)\b/i.test(input)) ||

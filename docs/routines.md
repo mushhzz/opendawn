@@ -2,7 +2,15 @@
 
 Open **Tasks** to see active requests, decisions, suggestions and resolved work. Use its plus menu to save an idea for later, schedule work or start from a connected source. Open a task to see its thread, linked work, activity and decision cards. A request such as “Create a three-slide deck on a garden workshop and draft an email to lee@example.com inviting them to it” can produce two linked tasks. Each has its own retry and review. Use **Add to chat → Start a goal** to put several outputs in one [reviewed plan](goals.md) with shared sources and a check. The ordinary task splitter recognizes small, explicit lists of deliverables. It deliberately avoids guessing how to split quoted text or conditional requests.
 
-## Save or finish tasks in chat
+## Find and act on tasks in chat
+
+With a local model, type “What needs my attention?” or “Show my suggested tasks.” OpenDawn shows up to six numbered tasks in the current chat. You can also ask for important tasks, tasks waiting for review or input, tasks saved for later, completed tasks, overdue tasks or tasks due today. Date-only deadlines last through the end of the day in your workspace time zone.
+
+The model chooses the view from your question. OpenDawn gets the rows from your workspace without sending task titles or mail to the model for that choice. The list skips starter examples, routines, archived work and suggestions whose sources are no longer available. It shows saved work without checking your inbox again. For a fresh check that includes your calendar, ask “What needs my attention today?”
+
+Select **Show more tasks** or type “Show more” for the next page. Each page starts at 1. If the order or contents change between pages, OpenDawn starts from the top. A moved or deleted task leaves a gap in its old list.
+
+Try “Mark #1 done”, “Save the second one for later” or “Move the deadline for #3 to Friday.” For a linked suggestion, choose **Start** or type “Start the second one.” OpenDawn prepares the original task and checks its linked sources. You review any draft before sending. If a row changed, ask for the list again. A group edit requires every selected row to be available and unstarted.
 
 After a local model suggests a list, try “Make the tasks” or “Save the first and last for later.” OpenDawn uses the latest eligible list in that chat. You can also name an earlier list. The saved tasks stay unstarted. To report progress, try “I finished the intake form.” Check the linked task in the reply to see what changed.
 
@@ -12,16 +20,16 @@ For a direct save or completion report, OpenDawn gives the local model the curre
 
 ## Try a routine
 
-| Message | What happens |
-| --- | --- |
-| “Remind me tomorrow at 9 am to call Sam.” | A single reminder appears in this conversation. |
-| “Remind me to renew my pass.” | OpenDawn asks when. Reply with a future time in the same conversation within ten minutes. |
-| “Check my inbox every 15 minutes from 8 am to 10 pm on weekdays.” | The first slot each weekday is 8 am. The last is 9:45 pm. The schedule is saved in chat. |
-| “Make it hourly.” | Immediately after that request, OpenDawn can update the existing schedule. The days and hours stay the same. |
-| “Every Friday at 3 pm, list what I committed to this week.” | A recap links explicit commitments in your own messages and shows tracked tasks separately. |
-| “Every Friday at 3 pm, list my open tasks and summarize what I finished this week.” | An activity review counts open work and tasks resolved this week. It links up to ten of each. |
-| “Pause all scheduled tasks.” | Pause scheduled work, including automatic drafts already in the queue. Foreground chat stays active. |
-| “Resume all scheduled tasks.” | Recalculate the next recurring runs. Overdue single reminders remain eligible. |
+| Message                                                                             | What happens                                                                                                 |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| “Remind me tomorrow at 9 am to call Sam.”                                           | A single reminder appears in this conversation.                                                              |
+| “Remind me to renew my pass.”                                                       | OpenDawn asks when. Reply with a future time in the same conversation within ten minutes.                    |
+| “Check my inbox every 15 minutes from 8 am to 10 pm on weekdays.”                   | The first slot each weekday is 8 am. The last is 9:45 pm. The schedule is saved in chat.                     |
+| “Make it hourly.”                                                                   | Immediately after that request, OpenDawn can update the existing schedule. The days and hours stay the same. |
+| “Every Friday at 3 pm, list what I committed to this week.”                         | A recap links explicit commitments in your own messages and shows tracked tasks separately.                  |
+| “Every Friday at 3 pm, list my open tasks and summarize what I finished this week.” | An activity review counts open work and tasks resolved this week. It links up to ten of each.                |
+| “Pause all scheduled tasks.”                                                        | Pause scheduled work, including automatic drafts already in the queue. Foreground chat stays active.         |
+| “Resume all scheduled tasks.”                                                       | Recalculate the next recurring runs. Overdue single reminders remain eligible.                               |
 
 Open **Tasks → Scheduled** to check the parsed time and channel, edit a schedule, inspect history, run it immediately, pause, delete or restore it. Deleted schedules are restorable for 14 days. A previous run can remain in chat after a schedule is deleted. For unusual phrasing, use the editor for exact times, multiple weekdays, fortnightly repeats, a monthly date or intervals. Times are in the workspace time zone. A monthly date beyond the length of a month falls on its last day. Recurrences use calendar dates so the wall clock time follows daylight saving.
 

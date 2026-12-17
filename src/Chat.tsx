@@ -54,12 +54,14 @@ import {
   type Artifact,
   type Citation,
   artifactLabels,
+  taskDeadline,
   taskLabels,
   isRunning,
   mainId,
   scheduleText,
 } from '../shared/app.ts'
 import { useApp, useSmall } from './workspace.tsx'
+import { isRemote } from '../shared/goals.ts'
 import { EvidenceReview } from './plugins/EvidenceReview.tsx'
 import { ToolResults } from './plugins/Tools.tsx'
 import {
@@ -814,6 +816,70 @@ function LaunchCard({ m }: { m: Message }) {
     </button>
   )
 }
+function TaskListCard({ m }: { m: Message }) {
+  const { data, go, mutate } = useApp()
+  const list = m.taskList
+  if (!list?.rows.length) return null
+  const latest = data.messages.findLast((row) => row.channel === m.channel && !row.internal)?.id === m.id
+  return (
+    <div className="message-card chat-task-list" role="group" aria-label="Tasks in this chat">
+      <ol>
+        {list.rows.map(({ id, updatedAt }, index) => {
+          const t = data.tasks.find((t) => t.id === id && t.channel === m.channel && t.status !== 'archived')
+          const number = <span className="list-position">{index + 1}</span>
+          if (!t)
+            return (
+              <li key={id}>
+                {number}
+                <span className="muted">Task no longer available here</span>
+              </li>
+            )
+          const start =
+            t.updatedAt === updatedAt &&
+            !isRemote(data.settings.model) &&
+            (t.status === 'suggested' || t.status === 'later') &&
+            t.sourceId &&
+            t.finding &&
+            !t.finding.needsCheck
+          const info = [
+            taskLabels[t.status],
+            t.priority && 'Important',
+            t.due && 'Due ' + taskDeadline(t.due, data.settings.timezone),
+            t.finding?.needsCheck && 'Check new mail first',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          return (
+            <li key={id}>
+              {number}
+              <button
+                type="button"
+                className="list-task"
+                onClick={() => go({ view: 'task', id, channel: m.channel })}
+              >
+                <TaskMark size={16} status={t.status} />
+                <span className="card-copy">
+                  <strong>{t.title}</strong>
+                  <small>{info}</small>
+                </span>
+              </button>
+              {start && (
+                <Submit className="brief-start" onClick={() => mutate('/tasks/' + id + '/start', { updatedAt })}>
+                  Start
+                </Submit>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      {latest && list.offset + list.rows.length < list.total && (
+        <Submit className="text-btn" onClick={() => mutate('/messages/' + m.id + '/more-tasks')}>
+          Show more tasks <CaretRight size={13} />
+        </Submit>
+      )}
+    </div>
+  )
+}
 function TaskPlan({ ids }: { ids: string[] }) {
   const { data, go } = useApp()
   const parts = ids
@@ -1103,6 +1169,7 @@ export function Bubble({
         </div>
       )}
       {m.link && <LaunchCard m={m} />}
+      {m.taskList && <TaskListCard m={m} />}
       {m.plan && <TaskPlan ids={m.plan} />}
       {m.goal && <GoalCardView message={m} card={m.goal} />}
       {suggestion &&

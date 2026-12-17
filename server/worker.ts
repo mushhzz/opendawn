@@ -1,5 +1,7 @@
 import { recordHostTick } from './host/index.ts'
 import { chatTools } from './chat-tools.ts'
+import { taskListTurn } from './task-list.ts'
+import { taskReferenceTurn } from './task-reference.ts'
 import { currentTaskRequest, taskIntent, taskSelection } from './task-selection.ts'
 import { connectionTurn } from './connection-tools.ts'
 import { workMemoryTurn, workAttention, workBriefPolicy } from './memory/work.ts'
@@ -381,6 +383,12 @@ export class Worker {
         s.atomic(() => this.finish(j, turn(), 'done'))
         return
       }
+      if (j.taskListId) {
+        const turn = await taskReferenceTurn(s, this.kit, j, this.stream, signal)
+        signal.throwIfAborted()
+        s.atomic(() => this.finish(j, turn(), 'done'))
+        return
+      }
       if (j.allowChatTools) {
         const schedule = await inboxScheduleTurn(s, j, this.stream, signal)
         signal.throwIfAborted()
@@ -393,7 +401,8 @@ export class Worker {
           (j.pluginScope?.kind === 'tools'
             ? undefined
             : await connectionTurn(s, this.kit, j, this.stream, signal)) ??
-          (await pluginTurn(s, this.kit, j, this.stream, signal))
+          (await pluginTurn(s, this.kit, j, this.stream, signal)) ??
+          (await taskListTurn(s, this.kit, j, this.stream, signal))
         signal.throwIfAborted()
         if (connection) {
           this.finish(j, connection)

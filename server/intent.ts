@@ -20,6 +20,7 @@ import { shortcut, shortcutMessage } from './shortcuts.ts'
 import { workflowShortcut } from './workflows/chat.ts'
 import { shouldPlan, localOutputs } from './goals/plan.ts'
 import { watchCandidate } from './watches/model.ts'
+import { listReference } from './task-reference.ts'
 import { isRemote, sameModel } from '../shared/goals.ts'
 import { ruleWindow, explainWindow } from '../shared/rules.ts'
 import { createGoal } from './goals/state.ts'
@@ -676,8 +677,13 @@ export function enqueue(
       !c.goalModel,
     )
     const watchRequest = ordinaryRequest && watchCandidate(c.text)
+    const taskListId =
+      ordinaryRequest && !watchRequest && !isRemote(store.settings.model) && plainChat(store, c)
+        ? listReference(store, c.channel, c.text)
+        : undefined
     const goal =
       !watchRequest &&
+      !taskListId &&
       !direct &&
       !opts.scheduled &&
       !opts.routine &&
@@ -710,6 +716,7 @@ export function enqueue(
     }
     if (
       !watchRequest &&
+      !taskListId &&
       !goal &&
       !goalThread &&
       !direct &&
@@ -797,8 +804,8 @@ export function enqueue(
       desktopChat && input && opts.chatConnections
         ? pluginScope(c.text, opts.chatConnections(), { store, input: input.id })
         : undefined
-    const routed = watchRequest || !!scoped
-    if (desktopChat && !scoped && input) {
+    const routed = watchRequest || !!scoped || !!taskListId
+    if (desktopChat && !scoped && !taskListId && input) {
       const suggestion = suggestChatMemory(store, input)
       if (suggestion)
         return finish(
@@ -953,6 +960,7 @@ export function enqueue(
       extraContext: opts.extraContext,
       allowChatTools: (desktopChat && !task && mode === 'answer' && !reference) || undefined,
       pluginScope: scoped,
+      taskListId: scoped ? undefined : taskListId,
       watchRequest: watchRequest || undefined,
       chatMemory:
         desktopChat && !task && mode === 'answer' && !reference ? chatMemorySources(store, c) : undefined,

@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { mainId as channel, type TaskView } from '../shared/app.ts'
+import { enqueue, newTask } from '../server/intent.ts'
+import { Inbox } from '../server/inbox.ts'
+import { nextTaskPage, taskPage } from '../server/task-list.ts'
+import { addChannel, appFixture, idle, job, workspace } from './harness.ts'
+import { mailAccount, suggestedTask } from './task-list-fixture.ts'
+
+async function fixture(t: TestContext, count = 3) {
+  const selection = {
+    view: 'suggested',
+    actions: ['complete'],
+    changes: [{ id: '2', action: 'complete' }],
+    skip: false,
+    beforeCall: () => {},
+    duringEdit: () => {},
+  }
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (r) {
+    const tool = r.tools?.[0]
+    if (tool?.definition.name === 'list_tasks') {
+      selection.beforeCall()
+      if (selection.skip) yield 'There is nothing in the list.'
+      else tool.call = { view: selection.view }
+    } else if (tool?.definition.name === 'update_tasks') {
+      selection.duringEdit()
+      if (selection.skip) yield 'Done!'
+      else tool.call = { changes: selection.changes }
+    } else if (r.jsonSchema && r.system.includes('one view field')) yield JSON.stringify({ view: selection.view })
+    else if (r.jsonSchema && r.system.includes('actions array'))
+      yield JSON.stringify({ actions: selection.actions })
+    else if (r.jsonSchema && r.system.includes('JSON arguments'))
+      yield JSON.stringify({ changes: selection.changes })
+    else yield 'Unrelated chat.'
+  })
+  const kit = w.kit
+  const reads: string[] = []
+  kit.list = () => [mailAccount]
+  kit.recent = async () => {
+    reads.push('recent')
+    return { items: [], errors: [], truncated: false }
+  }
+  const items = Array.from({ length: count }, (_, i) => suggestedTask(s, i + 1))
+  kit.detail = async (id) => {
+    reads.push(id)
+    return items.find((i) => i.row.id === id)!.row
+  }
+  kit.executeApproved = async () => {
+    throw new Error('No sends in this fixture')
+  }
+  const send = async (text: string, desktopChat = true) => {
+    const out = enqueue(s, { channel, text }, { desktopChat, chatConnections: () => kit.list() })
+    w.kick()
+    await idle(s)
+    const answer = s.need('messages', out.id)
+    assert.equal(answer.status, 'done', answer.error)
+    return answer
+  }
+  return { s, w, kit, reads, calls, items, selection, send }
+}
+
+test('the local list tool selects a view without receiving tasks, history, mail or real IDs', async (t) => {
+  const { s, send, items, calls, reads, selection } = await fixture(t)
+  s.addMessage({ channel, role: 'assistant', text: 'Unrelated personal detail' })
+  const other = addChannel(s)
+  newTask(s, { channel: other.id, text: 'Review secret project' }, 'later')
+  const personal = newTask(s, { channel, text: 'Book a cabin' }, 'later')
+  const before = s.all('tasks')
+  const out = await send('What tasks have you suggested for me?')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].tools?.[0].definition.name, 'list_tasks')
+  assert.doesNotMatch(
+    JSON.stringify(calls),
+    /Casey|Oriole|Cedar|Alpine|cabin|mail-1|personal detail|secret project/,
+  )
+  assert.equal(out.command, true)
+  assert.deepEqual(
+    out.taskList?.rows.map((r) => r.id),
+    items.map((i) => i.task.id),
+  )
+  assert.doesNotMatch(JSON.stringify(out), /Oriole|Cedar|Alpine|Casey|cabin|mail-1/)
+  selection.skip = true
+  selection.view = 'open'
+  const open = await send('What needs my attention?')
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].responseFormat, 'json')
+  assert.equal(open.taskList?.total, 4)
+  assert.ok(open.taskList?.rows.some((r) => r.id === personal.id))
+  assert.doesNotMatch(open.text, /nothing/)
+  assert.equal((await send('Find my open tasks')).taskList?.total, 4)
+  assert.deepEqual(s.all('tasks'), before)
+  assert.deepEqual(reads, [])
+  assert.equal(s.all('approvals').length, 0)
+})
+
+test('task views use workspace dates, real statuses and current channel only', (t) => {
+  const s = workspace(t)
+  s.meta('preferences', { ...s.settings, timezone: 'Australia/Melbourne', history: true })
+  const now = Date.parse('2026-12-17T00:15:00+11:00')
+  const j = job(s, 'list my tasks')
+  const { task } = suggestedTask(s, 1)
+  const later = newTask(s, { channel, text: 'Book a cabin' }, 'later')
+  const old = newTask(s, { channel, text: 'Buy boots' }, 'later')
+  const draft = newTask(s, { channel, text: 'Check response' }, 'input')
+  const done = newTask(s, { channel, text: 'Finish setup' }, 'done')
+  newTask(s, { channel, text: 'Lost' }, 'archived')
+  newTask(s, { channel: addChannel(s).id, text: 'Other' }, 'later')
+  const schedule = newTask(s, { channel, text: 'Routine' }, 'done')
+  s.patch('tasks', schedule.id, { routine: 'weekly' })
+  s.patch('tasks', later.id, { due: '2026-12-17' })
+  s.patch('tasks', old.id, { due: '2026-12-16' })
+  s.patch('tasks', draft.id, { due: '2026-12-16T13:05:00Z' })
+  const view = (name: TaskView) =>
+    taskPage(s, { list: () => [mailAccount] }, j, name, undefined, now).taskList?.rows.map((r) => r.id)
+  assert.deepEqual(view('important'), [task.id])
+  assert.deepEqual(view('suggested'), [task.id])
+  assert.deepEqual(view('done'), [done.id])
+  assert.deepEqual(view('later'), [old.id, later.id])
+  assert.deepEqual(view('today'), [draft.id, later.id])
+  assert.deepEqual(view('overdue'), [draft.id, old.id])
+  assert.deepEqual(view('review'), [draft.id])
+  assert.deepEqual(view('open'), [task.id, draft.id, old.id, later.id])
+})
+
+test('paging is bounded, restarts on reorder and refuses replay of a stale button', async (t) => {
+  const { s, kit, send, items, selection } = await fixture(t, 9)
+  const first = await send('suggested tasks?')
+  assert.equal(first.taskList?.rows.length, 6)
+  assert.equal(first.taskList?.total, 9)
+  const next = nextTaskPage(s, kit, first.id)
+  assert.deepEqual(
+    next.taskList?.rows.map((r) => r.id),
+    items.slice(6).map((i) => i.task.id),
+  )
+  assert.throws(() => nextTaskPage(s, kit, first.id))
+  assert.throws(() => nextTaskPage(s, kit, next.id))
+  const again = await send('Show my suggested tasks')
+  s.patch('tasks', items[8].task.id, { priority: true, due: '2026-12-16' })
+  selection.view = 'more'
+  const changed = await send('Show more')
+  assert.notEqual(changed.taskList?.digest, again.taskList?.digest)
+  assert.match(changed.text, /changed/)
+  assert.equal(changed.taskList?.rows[0].id, items[8].task.id)
+  assert.equal(changed.taskList?.offset, 0)
+  const last = await send('And the rest?')
+  assert.equal(last.taskList?.offset, 6)
+  assert.equal(last.taskList?.rows.length, 3)
+  assert.match((await send('Show more')).text, /last page/)
+})
+
+test('disconnects, disabled sent mail and Inbox Done remove suggestions, including mixed groups', async (t) => {
+  const { s, kit, send, items, selection } = await fixture(t)
+  const [a, b, c] = items
+  s.patch('tasks', a.task.id, { finding: { ...a.task.finding!, sources: [a.row, c.row] } })
+  s.patch('tasks', b.task.id, {
+    finding: { ...b.task.finding!, evidence: b.task.finding!.evidence!.map((e) => ({ ...e, outgoing: true })) },
+  })
+  kit.recent = async () => ({ items: [c.row], errors: [], truncated: false })
+  const inbox = new Inbox(s, kit)
+  const view = await inbox.list()
+  inbox.mark([view.rows[0].key], true)
+  const hidden = await send('Show my suggested tasks')
+  assert.equal(hidden.taskList?.total, 0)
+  s.meta('preferences', { ...s.settings, sentMailBriefs: true })
+  const sent = await send('Show my suggested tasks')
+  assert.deepEqual(
+    sent.taskList?.rows.map((r) => r.id),
+    [b.task.id],
+  )
+  selection.beforeCall = () => {
+    kit.list = () => []
+  }
+  assert.equal((await send('Show my suggested tasks')).taskList?.total, 0)
+})
+
+test('only fresh typed local requests can publish a list', async (t) => {
+  const { s, send, calls, selection } = await fixture(t)
+  assert.equal((await send('Show my suggested tasks', false)).taskList, undefined)
+  for (const q of [
+    'How do I list tasks?',
+    'Explain “show my tasks”',
+    'Suggest tasks for a picnic',
+    'What is a schedule?',
+  ])
+    assert.equal((await send(q)).taskList, undefined)
+  assert.ok(calls.every((c) => !c.tools?.some((t) => t.definition.name === 'list_tasks')))
+  selection.beforeCall = () => {
+    s.addMessage({ channel, role: 'user', text: 'Wait!' })
+  }
+  assert.equal((await send('Show my suggested tasks')).taskList, undefined)
+  selection.beforeCall = () => {
+    s.meta('preferences', { ...s.settings, model: { provider: 'codex', model: '' } })
+  }
+  assert.equal((await send('Show my suggested tasks')).taskList, undefined)
+  const start = calls.length
+  assert.equal((await send('Show my suggested tasks')).taskList, undefined)
+  assert.ok(calls.slice(start).every((c) => !c.tools))
+})
+
+test('numbered edits bind before filtering and reject a different row, operation or omitted item', async (t) => {
+  const { s, send, items, calls, selection } = await fixture(t)
+  const before = s.all('tasks')
+  await send('Show my suggested tasks')
+  let start = calls.length
+  for (const changes of [
+    [{ id: '1', action: 'complete' }],
+    [{ id: '2', action: 'start' }],
+    [{ id: items[1].task.id, action: 'complete' }],
+    [
+      { id: '2', action: 'complete' },
+      { id: '1', action: 'complete' },
+    ],
+  ]) {
+    selection.changes = changes
+    const out = await send('Mark #2 done')
+    assert.match(out.text, /unchanged/)
+    assert.equal(out.plan, undefined)
+    assert.deepEqual(s.all('tasks'), before)
+    const model = calls.slice(start)
+    assert.equal(model.length, 2)
+    assert.doesNotMatch(JSON.stringify(model), /Oriole|Cedar|Alpine|Casey|Fixture inbox|mail-1/)
+    assert.match(JSON.stringify(model[1].tools?.[0].definition), /"enum":\["2"\]/)
+    start = calls.length
+  }
+  selection.changes = [{ id: '2', action: 'complete' }]
+  selection.skip = true
+  assert.match((await send('Mark #2 and #3 done')).text, /unchanged/)
+  assert.deepEqual(s.all('tasks'), before)
+  s.patch('tasks', items[0].task.id, { status: 'done' })
+  const out = await send('Mark the second one done')
+  assert.deepEqual(out.plan, [items[1].task.id])
+  assert.equal(s.need('tasks', items[1].task.id).status, 'done')
+  assert.equal(s.need('tasks', items[2].task.id).status, 'suggested')
+  assert.equal(s.all('approvals').length, 0)
+})
+
+test('references cannot select an earlier bullet list or turn a question, unrelated subject or negation into edits', async (t) => {
+  const { s, send, calls, items, reads } = await fixture(t)
+  const before = s.all('tasks')
+  s.addMessage({ channel, role: 'assistant', text: '- Old one\n- Old two' })
+  for (const q of [
+    'Is the second task done?',
+    'start it',
+    'mark both done',
+    'Save #8 for later',
+    'mark #2 or #3 done',
+    'Do not start the second one',
+    'I have nearly finished the first one',
+    'I wish I had done #2',
+    'Start the second chapter of my book',
+    'I finished the first chapter',
+    'start chapter #2',
+    'Please mark these invoices done',
+    'Send a reply to #2',
+    'Mark #1 through #3 done',
+    'I completed task 2 in the tutorial',
+    'save the first two for later',
+  ]) {
+    await send('Show my suggested tasks')
+    const n = calls.length
+    await send(q)
+    assert.ok(
+      calls.slice(n).every((c) => !c.tools),
+      q,
+    )
+    assert.deepEqual(s.all('tasks'), before, q)
+    assert.deepEqual(reads, [])
+  }
+  assert.equal(s.need('tasks', items[1].task.id).status, 'suggested')
+})
+
+test('a request for both suggestions updates exactly those two and saves no old prose', async (t) => {
+  const { s, send, selection, items } = await fixture(t, 2)
+  s.addMessage({ channel, role: 'assistant', text: '- Old one\n- Old two' })
+  const count = s.all('tasks').length
+  await send('suggested tasks?')
+  selection.actions = ['save']
+  selection.changes = [
+    { id: '1', action: 'save' },
+    { id: '2', action: 'save' },
+  ]
+  const saved = await send('Save both for later')
+  assert.deepEqual(
+    saved.plan,
+    items.map((i) => i.task.id),
+  )
+  assert.ok(items.every((i) => s.need('tasks', i.task.id).status === 'later'))
+  assert.equal(s.all('tasks').length, count)
+  assert.equal(s.all('jobs').filter((j) => j.task).length, 0)
+})
+
+test('a selected task moving, disappearing, changing, losing access or being superseded mid-call aborts the edit', async (t) => {
+  const { s, send, selection, items, kit } = await fixture(t)
+  const original = s.need('tasks', items[1].task.id)
+  const elsewhere = addChannel(s).id
+  for (const change of [
+    () => s.patch('tasks', original.id, { channel: elsewhere }),
+    () => s.remove('tasks', original.id),
+    () => s.patch('tasks', original.id, { title: 'Changed' }),
+    () => {
+      kit.list = () => []
+    },
+    () => s.addMessage({ channel, role: 'user', text: 'Wait' }),
+  ]) {
+    kit.list = () => [mailAccount]
+    s.put('tasks', original)
+    await send('Show my suggested tasks')
+    selection.duringEdit = change
+    const out = await send('Mark #2 done')
+    assert.match(out.text, /changed/)
+    assert.equal(out.plan, undefined)
+    assert.ok(s.all('tasks').every((t) => t.status !== 'done'))
+  }
+})
+
+test('start targets the original source only and a held change blocks the same request', async (t) => {
+  const { s, send, selection, items, reads } = await fixture(t)
+  const { task, row } = items[1]
+  selection.actions = ['start']
+  selection.changes = [{ id: '2', action: 'start' }]
+  s.patch('tasks', task.id, { finding: { ...task.finding!, needsCheck: { source: row, thread: 'newer' } } })
+  await send('Show my suggested tasks')
+  assert.match((await send('Start the second one')).text, /Open the task/)
+  assert.deepEqual(reads, [])
+  s.patch('tasks', task.id, { finding: task.finding })
+  await send('Show my suggested tasks')
+  const out = await send('Draft a reply to the second one')
+  assert.deepEqual(out.plan, [task.id])
+  const queued = s.all('jobs').filter((j) => j.task)
+  assert.equal(queued.length, 1)
+  assert.equal(queued[0].compose.text, task.prompt)
+  assert.equal(queued[0].compose.sourceId, row.id)
+  assert.deepEqual(reads, [row.id])
+  assert.equal(
+    s.all('approvals').some((a) => a.state === 'approved'),
+    false,
+  )
+})

@@ -31,6 +31,14 @@ export async function taskIntent(s: Store, j: Job, stream: Stream, signal: Abort
     'complete = the speaker reports the work is finished, even informally, or asks to mark it finished.',
     'update = the speaker supplies a deadline or asks to record a fact about the task.',
     'save = explicitly keep a suggestion for later. start = explicitly begin working on a suggestion now.',
+    ...(j.taskListId
+      ? [
+          'This is a reply to a numbered list of existing tasks. Asking to prepare or draft a reply to a numbered task means start. Asking to make tasks from existing suggestions means save.',
+          '“Please start the second one” → {"actions":["start"]}',
+          '“Mark #1 done” → {"actions":["complete"]}',
+          '“Save both for later” → {"actions":["save"]}',
+        ]
+      : []),
     'Use multiple actions only for separate edits. Use an empty array for status questions, quotes, examples, future intentions, wishes, partial progress, uncertainty or unrelated discussion.',
     '“I handled the invoice” → {"actions":["complete"]}',
     '“The booking is nearly sorted” → {"actions":[]}',
@@ -84,9 +92,11 @@ export function taskSelection(request: ModelRequest, s: Store, j: Job, choices: 
     definition.description,
     definition.name === 'save_tasks'
       ? 'The choices are lists in chronological order. A request to make or save the tasks means all items in the latest list unless the user selects a subset. Never combine lists. Use the supplied string IDs.'
-      : definition.name === 'update_tasks'
-        ? 'A first-person completion report means complete the named task. Use the supplied string IDs. Keep deadline changes unstarted and copy any date words exactly. Never start work without an explicit request to start.'
-        : 'Copy the action from the current request.',
+      : j.taskListId
+        ? 'The user is replying to the numbered task list. The supplied choices are exactly the selected rows, with their original string IDs. Update each selected row. Drafting a reply to a selected row means start the preparation for review. “Make the tasks” means save these existing suggestions for later. Never send anything.'
+        : definition.name === 'update_tasks'
+          ? 'A first-person completion report means complete the named task. Use the supplied string IDs. Keep deadline changes unstarted and copy any date words exactly. Never start work without an explicit request to start.'
+          : 'Copy the action from the current request.',
   ].join(' ')
   const content = JSON.stringify({ request: j.compose.text, choices })
   request.system = system + ' Call the function once if authorized. Otherwise respond NONE. Do not narrate.'

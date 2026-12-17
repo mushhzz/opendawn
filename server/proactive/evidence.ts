@@ -1,4 +1,4 @@
-import type { Citation, Finding } from '../../shared/app.ts'
+import type { Citation, Finding, Task } from '../../shared/app.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
 import { isRemote, sameModel } from '../../shared/goals.ts'
 import type { Connectors } from '../connectors/index.ts'
@@ -10,12 +10,10 @@ type Kit = Pick<Connectors, 'list' | 'detail' | 'watchThread'>
 const changed = () =>
   new AppError('A linked source changed or is unavailable. Check the task’s sources before continuing.', 409)
 
-/** These are the same restrictions that applied when the task was found.
- * Check after every async boundary. An old citation does not grant new access. */
-export function checkEvidence(s: Store, kit: Kit, sources: Citation[], startedAt: number, citations = false) {
+function permitted(s: Store, kit: Pick<Kit, 'list'>, sources: Citation[], startedAt: number, citations: boolean) {
   const accounts = new Map(kit.list().map((c) => [c.id, c]))
-  if (forBrief(s, sources, startedAt, citations).length !== sources.length) throw changed()
-  for (const ref of sources) {
+  const sent = s.settings.sentMailBriefs
+  return forBrief(s, sources, startedAt, citations).filter((ref) => {
     const c = accounts.get(ref.connectorId)
     if (
       !c?.sources.includes(ref.kind) ||
@@ -23,10 +21,33 @@ export function checkEvidence(s: Store, kit: Kit, sources: Citation[], startedAt
       (c.work && !c.work.briefs) ||
       (c.apple && c.appleStatus !== 'connected')
     )
-      throw changed()
+      return false
     const row = ref as SourceItem
-    if (row.sentByMe && !row.inInbox && !s.settings.sentMailBriefs) throw changed()
-  }
+    return !row.sentByMe || !!row.inInbox || sent
+  })
+}
+
+/** These are the same restrictions that applied when the task was found.
+ * Check after every async boundary. An old citation does not grant new access. */
+export function checkEvidence(s: Store, kit: Kit, sources: Citation[], startedAt: number, citations = false) {
+  if (permitted(s, kit, sources, startedAt, citations).length !== sources.length) throw changed()
+}
+
+/** Check a set of stored findings against one synchronous snapshot. Matching
+ * by object identity keeps separate revisions of a message independent. */
+export function availableFindings(s: Store, kit: Pick<Kit, 'list'>, tasks: Task[], now: number) {
+  const sources = tasks.flatMap((t) => t.finding?.sources ?? [])
+  if (!sources.length) return new Set<string>()
+  const allowed = new Set(permitted(s, kit, sources, now, true))
+  const sent = s.settings.sentMailBriefs
+  return new Set(
+    tasks
+      .filter(
+        ({ finding: f }) =>
+          f?.sources.length && f.sources.every((ref) => allowed.has(ref)) && (sent || !sentEvidence(f).size),
+      )
+      .map((t) => t.id),
+  )
 }
 
 export async function readEvidence(

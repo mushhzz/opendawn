@@ -4,6 +4,9 @@ import { Store, entity, AppError } from './store.ts'
 import type { Worker } from './worker.ts'
 import { discoverProviders } from './providers/index.ts'
 import { isRunning, artifactKinds } from '../shared/app.ts'
+import { isRemote } from '../shared/goals.ts'
+import { nextTaskPage } from './task-list.ts'
+import { availableFindings } from './proactive/evidence.ts'
 import { registerAppleChanges } from './connectors/apple-change-routes.ts'
 import { registerMcpImports } from './connectors/mcp-routes.ts'
 import { registerWorkConnections } from './connectors/work-routes.ts'
@@ -287,6 +290,9 @@ export function routes(app: Express, w: Worker) {
     res.json(await reviewWatchDraft(s, kit, req.params.id, req.body, sourceSignal(res)))
   })
   registerChatMemory(api, s)
+  api.post('/messages/:id/more-tasks', (req, res) => {
+    res.json(nextTaskPage(s, kit, req.params.id))
+  })
   api.post('/messages', (req, res) => {
     const { typed, ...c } = v.message.parse(req.body)
     if (c.browser && (!c.browserSession || w.browser.status().sessionId !== c.browserSession))
@@ -322,6 +328,8 @@ export function routes(app: Express, w: Worker) {
     if (job.mode === 'goal') throw new AppError('Use the goal card to resume or start a new goal.', 409)
     if (job.phone) throw new AppError('Send a new message from the phone to retry.', 409)
     if (job.watchRequest) throw new AppError('Send a new message in chat to request this watch again.', 409)
+    if (job.taskListId || original.taskList)
+      throw new AppError('Ask for the current task list again in chat.', 409)
     if (original.searchReading)
       throw new AppError('Select your search results again to review and share fresh excerpts.', 409)
     if (
@@ -414,6 +422,17 @@ export function routes(app: Express, w: Worker) {
   })
   api.post('/tasks/:id/start', (req, res) => {
     const t = s.need('tasks', req.params.id)
+    if (
+      req.body?.updatedAt !== undefined &&
+      (t.updatedAt !== req.body.updatedAt ||
+        !['suggested', 'later'].includes(t.status) ||
+        !t.finding ||
+        !t.sourceId ||
+        t.finding.needsCheck ||
+        isRemote(s.settings.model) ||
+        !availableFindings(s, kit, [t], Date.now()).has(t.id))
+    )
+      throw new AppError('This suggestion changed. Check the task before starting it.', 409)
     if (t.goal) throw new AppError('Use the goal card to start or resume this work.', 409)
     if (isRunning(t.status)) throw new AppError('This task is already running.', 409)
     const pending = s

@@ -931,6 +931,51 @@
   max-width: 540px;
 }
 
+.chat-task-list {
+  width: min(520px, 100%);
+  flex-direction: column;
+  padding: 4px 12px;
+}
+.chat-task-list ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-task-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 52px;
+  padding: 4px 0;
+}
+.chat-task-list li + li {
+  border-top: 1px solid var(--line);
+}
+.chat-task-list .list-position {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.list-task {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  border-radius: 9px;
+  padding: 7px 6px;
+}
+.list-task:hover {
+  background: var(--hover);
+}
+.list-task > :first-child {
+  flex-shrink: 0;
+}
+.chat-task-list > .text-btn {
+  align-self: flex-start;
+  margin: 2px 0 7px;
+}
 .task-plan {
   display: flex;
   flex-direction: column;

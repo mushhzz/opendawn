@@ -28,6 +28,8 @@ import { nextDue, allDays, defaultCheckTimes } from './time.ts'
 
 export interface Job extends Entity {
   allowChatTools?: boolean
+  /** A numbered reference is bound to a visible list before any routing. */
+  taskListId?: string
   /** Only a typed desktop turn can request a conditional watch. */
   watchRequest?: boolean
   /** Server-only permission for an ordinary typed, self-contained local job. */

@@ -65,7 +65,7 @@ const generic = new Set(
   (
     'the this that with for before after please task tasks list due date today tomorrow yesterday ' +
     'will already have need needs you your yours mine done complete completed finished finish mark update move change save start ' +
-    'add personal select choose send review reply read from and now then was were are has had been later waiting'
+    'add personal select choose book send review reply read from and now then was were are has had been later waiting'
   ).split(' '),
 )
 function topics(text: string) {
@@ -87,7 +87,7 @@ function sourceNote(j: Job, note: string | undefined) {
   if (sentences.length === 1) return sentences[0]
 }
 
-function unstarted(s: Store, j: Job) {
+export function unstarted(s: Store, j: Job) {
   const busy = new Set([...s.all('approvals'), ...s.all('jobs')].map((r) => r.task))
   return s
     .all('tasks')
@@ -170,9 +170,28 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' 
       original
   }
   if (mode === 'read') return readOnly()
-  const reported = mode === 'report'
+  return editChoices(request, s, j, candidates, { links, reported: mode === 'report', readOnly })
+}
+
+export function editChoices(
+  request: ModelRequest,
+  s: Store,
+  j: Job,
+  candidates: Task[],
+  {
+    links,
+    reported,
+    readOnly,
+    positions,
+  }: {
+    links?: string[]
+    reported?: boolean
+    readOnly?: () => void
+    positions?: string[]
+  },
+) {
   const actions: EditAction[] = reported ? ['complete', 'update'] : [...editActions]
-  const ids = candidates.map((_, i) => String(i + 1))
+  const ids = positions ?? candidates.map((_, i) => String(i + 1))
   const tool: Tool = {
     definition: {
       name: 'update_tasks',
@@ -209,19 +228,20 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' 
       },
     },
   }
-  request.tools = [...(before || []), tool]
+  request.tools = [...(request.tools || []), tool]
   const choices = candidates.map((t, i) => ({
     id: ids[i],
-    title: t.title,
+    title: positions ? undefined : t.title,
     status: t.status,
     due: t.due,
-    canStart: !!t.finding,
-    mentioned: links.includes(t.id),
+    canStart: !!t.finding && !t.finding.needsCheck,
+    mentioned: !!positions || links?.includes(t.id),
   }))
   const apply = () => {
     const result = edits.safeParse(tool.call)
     if (
       !result.success ||
+      (positions && result.data.changes.length !== positions.length) ||
       result.data.changes.some((c) => !actions.includes(c.action)) ||
       new Set(result.data.changes.map((c) => c.id)).size !== result.data.changes.length ||
       (reported && !result.data.changes.some((c) => c.action === 'complete'))
@@ -256,6 +276,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' 
         (change.action === 'complete' && due) ||
         (change.action === 'start' &&
           (!live.finding ||
+            live.finding.needsCheck ||
             !live.sourceId ||
             due ||
             change.note ||
@@ -271,7 +292,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' 
         enqueue(
           s,
           { channel: task.channel, text: task.prompt, sourceId: task.sourceId, task: task.id, intent: 'task' },
-          { noInput: true },
+          { noInput: true, force: true },
         )
         reports.push('Started “' + task.title + '” for review.')
         continue
@@ -301,7 +322,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' 
     // The tool schema and the server-side validator share the same list.
     const selected = actions.filter((action) => allowed.includes(action))
     actions.splice(0, actions.length, ...selected)
-    if (!actions.length) readOnly()
+    if (!actions.length) readOnly?.()
     return actions.length > 0
   }
   const current = () => {

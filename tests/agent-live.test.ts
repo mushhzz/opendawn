@@ -11,6 +11,7 @@ import { checkWatches } from '../server/watches/index.ts'
 import { watches } from '../server/watches/state.ts'
 import { appFixture, folder, idle } from './harness.ts'
 import { syntheticMcp } from './mcp-oauth-fixture.ts'
+import { mailAccount, suggestedTask } from './task-list-fixture.ts'
 
 // Only inference goes to a real loopback service. The workspace, mail, chat,
 // issues, OAuth flow and MCP transport are disposable fixtures. No sends.
@@ -73,6 +74,47 @@ async function local(t: TestContext, omitTaskCalls = false) {
     run(enqueue(s, { channel, text }, { desktopChat: true, chatConnections: () => w.kit.list() }).id)
   return { ...app, s, w, kit: w.kit, p, run, send }
 }
+
+test(
+  'local model retrieves real suggestions, saves by position and prepares only the requested reply',
+  options,
+  async (t) => {
+    const { s, send, kit, calls } = await local(t)
+    const items = [1, 2, 3].map((n) => suggestedTask(s, n))
+    const reads: string[] = []
+    kit.list = () => [mailAccount]
+    kit.detail = async (id) => {
+      reads.push(id)
+      return items.find((i) => i.row.id === id)!.row
+    }
+    kit.recent = async () => {
+      throw Error('Listing tasks must not read the inbox.')
+    }
+    for (const text of [
+      'suggested tasks?',
+      'What have you already picked up that I need to deal with?',
+      'What needs my attention?',
+    ]) {
+      const list = await send(text)
+      assert.deepEqual(
+        list.taskList?.rows.map((r) => r.id),
+        items.map((i) => i.task.id),
+        list.text,
+      )
+    }
+    assert.doesNotMatch(JSON.stringify(calls), /Cedar|Oriole|Alpine|Casey/)
+    const update = await send('Save the first and third for later')
+    assert.deepEqual(update.plan, [items[0].task.id, items[2].task.id], update.text)
+    assert.deepEqual(reads, [])
+    const out = await send('Draft a reply to the second one')
+    assert.deepEqual(out.plan, [items[1].task.id], out.text)
+    assert.deepEqual(reads, [items[1].row.id])
+    assert.equal(
+      s.all('approvals').some((a) => a.state === 'approved'),
+      false,
+    )
+  },
+)
 
 for (const missing of [false, true])
   test(

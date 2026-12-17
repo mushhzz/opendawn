@@ -182,6 +182,19 @@ export function needsSources(j: Job) {
     return true
   if (meetingBrief(text) && !c.attachments?.length && !c.artifact && !c.past && !j.reference) return true
   if (c.sourceId || (j.mode === 'answer' && agendaRequest(text) && !c.attachments?.length)) return true
+  // "Find my tasks" does not authorize the generic search of every connected
+  // source. Explicitly named providers and source kinds retain their scope.
+  if (
+    j.mode === 'answer' &&
+    /\b(?:tasks?|to[- ]?dos?|action items?)\b/i.test(subject) &&
+    !accounts(subject).explicit &&
+    !mail.test(subject) &&
+    !event.test(subject) &&
+    !file.test(subject) &&
+    !reminder.test(subject) &&
+    !/\bconnected (?:apps?|sources?)\b/i.test(subject)
+  )
+    return false
   if (
     /^(?:what (?:is|are|makes)|why|how (?:can|do|does|to)|explain|describe)\b/i.test(text.trim()) &&
     !/\b(?:my|our|connected|inbox|from the|in the|in this|on the|today|upcoming|last|next|recent)\b/i.test(text)

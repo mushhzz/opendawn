@@ -80,6 +80,15 @@ export interface BriefItem {
   task?: string
   status?: TaskStatus
 }
+export const taskViews = ['open', 'suggested', 'important', 'review', 'later', 'done', 'today', 'overdue'] as const
+export type TaskView = (typeof taskViews)[number]
+export interface TaskList {
+  view: TaskView
+  rows: Pick<Task, 'id' | 'updatedAt'>[]
+  offset: number
+  total: number
+  digest: string
+}
 export type FindingKind = 'blocked' | 'decision' | 'request' | 'commitment' | 'waiting' | 'prepare'
 /** Local, read-only evidence behind a task. The prompt used to start it is set by the server. */
 export interface Finding {
@@ -164,6 +173,10 @@ export interface Message extends Entity, ToolLinks {
   searchReading?: boolean
   browserSession?: string
   plan?: string[]
+  /** Stable numbered positions. A removed task leaves a gap in this list. */
+  taskList?: TaskList
+  /** Replies to list items can refer back to the same numbered rows. */
+  taskListOrigin?: string
   goal?: import('./goals.ts').GoalCard
   webSources?: { title: string; url: string }[]
   sourceWarning?: string
