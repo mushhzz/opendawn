@@ -136,7 +136,7 @@ function responseRequest(text: string) {
 }
 
 export function planMail(
-  j: Job,
+  j: Pick<Job, 'compose'>,
   result: { body?: string; subject?: string },
   list: Connector[],
   items: SourceItem[],

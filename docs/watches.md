@@ -11,7 +11,9 @@ Ask in a regular desktop chat with a local model selected. A watch follows one G
 | “What are you watching?” | Shows watch codes and status in this conversation. |
 | “Pause the supplier watch.” “Resume that watch.” “Cancel watch abcd1234.” | Manages one matching watch. Use the actual code shown in your confirmation if several watches match. |
 
-Drafts are text in chat. A watch cannot send an email, merge a PR, run a tool, create an external draft or approve an action. Open the source and review any generated text before using it.
+Drafts appear as text in chat. A watch cannot send an email, merge a PR, run a tool, create an external draft or approve an action.
+
+If the original Gmail account also has send access, choose **Review Gmail reply** under the draft. This checks the current thread and reads the original message to verify the sender and reply headers. OpenDawn puts the exact draft in an editable review in the same chat. Only **Send** authorizes submission, with a final Gmail check. If the thread changed, a review already exists or access was lost, the text stays in chat. Open the latest message to start a fresh reply. With read-only access, you can still copy the draft.
 
 ## Choosing the source
 

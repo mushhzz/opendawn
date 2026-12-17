@@ -151,6 +151,8 @@ export interface Message extends Entity, ToolLinks {
   voice?: { durationMs: number; peaks: number[] }
   artifact?: string
   approval?: string
+  /** Proposed text for a verified watch result. A desktop gesture is required to prepare a review. */
+  watchDraft?: string
   link?: ChatLink
   /** User requested an app navigation or project handoff in plain language. */
   command?: boolean

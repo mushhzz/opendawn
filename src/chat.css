@@ -197,6 +197,12 @@
   padding: 0;
   font-size: 13px;
 }
+.watch-draft .rich pre,
+.watch-draft .rich pre code {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .table-scroll {
   overflow: auto;
 }
@@ -1199,20 +1205,28 @@
   }
 }
 
+.brief-actions.watch-reply button,
 .brief-actions.meeting-options button {
   align-items: center;
   min-height: 56px;
   text-align: left;
 }
+.brief-actions.watch-reply button > span,
 .brief-actions.meeting-options button > span {
   flex: 1;
   min-width: 0;
 }
+.brief-actions.watch-reply small,
 .brief-actions.meeting-options small {
   display: block;
   color: var(--muted);
   margin: 3px 0 0;
   font-size: 12px;
+}
+.brief-actions.watch-reply button,
+.brief-actions.watch-reply small {
+  white-space: normal;
+  height: auto;
 }
 
 .message-recording {

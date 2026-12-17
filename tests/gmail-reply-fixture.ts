@@ -43,6 +43,10 @@ export function threadRow(id: string, offset: number, labelIds: string[] = ['INB
 /** No route can fall through to the network. The real SQLite connector store signs the
  * source and each proposal in a disposable workspace using synthetic credentials only. */
 export function gmailFixture(t: TestContext, store = workspace(t)) {
+  return gmailInStore(store, t.mock)
+}
+
+export function gmailInStore(store: ReturnType<typeof workspace>, tracker: TestContext['mock']) {
   const records = new ConnectionStore(store.db, store.dir)
   const kit = new Connectors(store.db, store.dir)
   const account: Connector = {
@@ -73,6 +77,7 @@ export function gmailFixture(t: TestContext, store = workspace(t)) {
   const state = {
     profile: account.name,
     original: { ...original, raw: rawMessage() },
+    otherMessages: new Map<string, typeof original & { raw: string }>(),
     threadId: original.threadId,
     rows: [original],
     status: 200,
@@ -81,7 +86,7 @@ export function gmailFixture(t: TestContext, store = workspace(t)) {
   }
   const calls: { method: string; url: URL }[] = []
   const sends: { raw: string; threadId: string }[] = []
-  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init: RequestInit = {}) => {
+  tracker.method(globalThis, 'fetch', async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
     assert.equal(url.origin, 'https://gmail.googleapis.com')
     assert.equal(init.redirect, 'error')
@@ -95,7 +100,10 @@ export function gmailFixture(t: TestContext, store = workspace(t)) {
     assert.equal(method, 'GET')
     if (state.status !== 200) return Response.json({ error: 'private error' }, { status: state.status })
     if (url.pathname === gmail + 'profile') return Response.json({ emailAddress: state.profile })
-    if (url.pathname.startsWith(gmail + 'messages/')) return Response.json(state.original)
+    if (url.pathname.startsWith(gmail + 'messages/')) {
+      const id = url.pathname.slice((gmail + 'messages/').length)
+      return Response.json(state.otherMessages.get(id) ?? state.original)
+    }
     if (url.pathname.startsWith(gmail + 'threads/')) {
       state.beforeThread()
       return Response.json({ id: state.threadId, messages: state.rows })

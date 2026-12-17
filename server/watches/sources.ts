@@ -48,6 +48,14 @@ export function watchCitation(w: Watch, item?: SourceItem): Citation {
   }
 }
 
+export function replyHash(item: SourceItem, text: string, draft: string) {
+  return hash(item.connectorId, item.id, thread(item), item.date, item.from, item.title, item.snippet, text, draft)
+}
+
+export function superseded(match: SourceItem, items: SourceItem[]) {
+  return items.some((i) => i.id !== match.id && Date.parse(i.date) >= Date.parse(match.date))
+}
+
 function mailbox(value?: string) {
   if (!value || value.length > 512) return
   const rows = addressParser(value, { flatten: true })

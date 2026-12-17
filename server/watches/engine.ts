@@ -11,7 +11,9 @@ import {
   observed,
   prChanges,
   readThread,
+  replyHash,
   replies,
+  superseded,
   watchCitation,
   type WatchSources,
 } from './sources.ts'
@@ -72,7 +74,7 @@ type Result = {
   diagnostic: 'answered' | 'reply' | 'change' | 'deadline' | 'late'
   item?: SourceItem
   changes?: string
-  laterSent?: boolean
+  superseded?: boolean
 }
 
 async function inspect(
@@ -93,8 +95,7 @@ async function inspect(
   const match = incoming.find((i) => !w.deadline || Date.parse(i.date) <= w.deadline)
   if (match) {
     if (w.condition === 'silence') return { diagnostic: 'answered' }
-    const laterSent = items.some((i) => i.sentByMe && Date.parse(i.date) > Date.parse(match.date))
-    return { diagnostic: 'reply', item: match, laterSent }
+    return { diagnostic: 'reply', item: match, superseded: superseded(match, items) }
   }
   // A message previously seen on time may disappear from the thread (for
   // example, while Gmail refreshes). Never turn conflicting evidence into a
@@ -106,6 +107,7 @@ async function inspect(
   }
 }
 
+const acknowledgement = 'Thanks for getting back to me. I appreciate the update.'
 function notification(w: Watch, event: Result, zone: string, text?: string) {
   if (event.diagnostic === 'answered') return
   if (event.diagnostic === 'deadline' || event.diagnostic === 'late') {
@@ -121,8 +123,12 @@ function notification(w: Watch, event: Result, zone: string, text?: string) {
   const arrived = 'A new message arrived in the Gmail conversation you asked me to watch. [1]'
   if (w.output === 'notify') return arrived
   if (w.output === 'summary') return arrived + (text ? '\n\n' + text : '\n\nOpen the source to review the update.')
-  if (event.laterSent) return arrived + ' I found a later sent message too, so I skipped the draft.'
-  const body = text || 'Thanks for getting back to me. I appreciate the update.'
+  if (event.superseded)
+    return (
+      arrived +
+      ' Another message arrived at the same time or later, so I skipped the draft. Open the latest email to reply.'
+    )
+  const body = text || acknowledgement
   return (
     arrived +
     '\n\n**' +
@@ -198,19 +204,24 @@ export async function checkWatches(
       result.item &&
       (result.diagnostic === 'reply' || result.diagnostic === 'change') &&
       w.output !== 'notify' &&
-      !(result.laterSent && w.output === 'draft')
+      !(result.superseded && w.output === 'draft')
     ) {
       text = await suggest(s, model, stream, signal, w.output, result.item, result.changes)
     }
     s.atomic(() => {
       if (!current()) return
       const message = notification(w, result, s.settings.timezone, text)
+      const watchDraft =
+        w.output === 'draft' && result.diagnostic === 'reply' && !result.superseded
+          ? text || acknowledgement
+          : undefined
       const receipt = message
         ? s.addMessage({
             role: 'assistant',
             channel: w.channel,
             quote: w.origin,
             text: message,
+            watchDraft,
             command: true,
             sources: [watchCitation(w, result.item)],
           })
@@ -222,6 +233,8 @@ export async function checkWatches(
         checkedAt: now,
         failures: 0,
         result: receipt?.id,
+        replyHash:
+          watchDraft && result.item && receipt ? replyHash(result.item, receipt.text, watchDraft) : undefined,
       })
     })
   } finally {

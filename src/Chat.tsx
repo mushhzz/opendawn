@@ -1032,7 +1032,14 @@ export function Bubble({
         />
       )}
       {m.text && (
-        <div className={cx('bubble', m.introduction && 'intro', long && !full && !busy && 'is-long')}>
+        <div
+          className={cx(
+            'bubble',
+            m.introduction && 'intro',
+            m.watchDraft && 'watch-draft',
+            long && !full && !busy && 'is-long',
+          )}
+        >
           {own && m.voice && <VoicePlayback id={m.id} voice={m.voice} />}
           <div className="bubble-body">
             {own ? (
@@ -1110,6 +1117,31 @@ export function Bubble({
           <SuggestionCard task={suggestion} />
         ))}
       {artifact && <FileTile item={artifact} />}
+      {m.watchDraft &&
+        !a &&
+        m.sources?.length === 1 &&
+        data.connectors.some(
+          (c) =>
+            c.id === m.sources?.[0].connectorId &&
+            c.kind === 'google' &&
+            c.google?.sendMail &&
+            c.google.services.includes('gmail') &&
+            c.sources.includes('mail') &&
+            c.actions.includes('send_email'),
+        ) && (
+          <div className="brief-actions watch-reply">
+            <Submit
+              className="btn"
+              onClick={() => mutate('/messages/' + m.id + '/review-reply', { updatedAt: m.updatedAt })}
+            >
+              <Envelope size={15} />
+              <span>
+                Review Gmail reply
+                <small>Read the original and check the thread. You choose whether to send.</small>
+              </span>
+            </Submit>
+          </div>
+        )}
       {a && <ApprovalCard a={a} message={m} />}
       {m.followCheck && <FollowNote m={m} />}
       {routine && (!task || task.routine !== routine.id) && (

@@ -5,6 +5,8 @@ import type { Connector, SourceItem } from '../shared/connectors.ts'
 import { createRoutine, enqueue } from '../server/intent.ts'
 import { streamModel } from '../server/providers/index.ts'
 import { decide } from '../server/reviews.ts'
+import { checkWatches } from '../server/watches/index.ts'
+import { watches } from '../server/watches/state.ts'
 import { appFixture, idle } from './harness.ts'
 import { syntheticMcp } from './mcp-oauth-fixture.ts'
 
@@ -78,6 +80,62 @@ test('local model completes a report and a separate unsent email from ordinary c
   assert.deepEqual(action.to, ['team@example.org'])
   assert.match(action.body, /courtyard/i)
 })
+
+test(
+  'local model watches a selected Gmail conversation and proposes an unsent reply from metadata',
+  options,
+  async (t) => {
+    const { s, kit, run, w, calls } = await local(t)
+    s.meta('preferences', { ...s.settings, timezone: 'UTC', quietStart: '00:00', quietEnd: '00:00' })
+    const anchor = row(
+      'supplier',
+      'A',
+      30,
+      'Cedar samples',
+      'I will let you know when the samples are ready.',
+      'Ana',
+    )
+    const rows = [anchor]
+    kit.list = () => [account]
+    kit.watchThread = async (source) => {
+      assert.equal(source, anchor.id)
+      return { items: rows.map(({ body: _, ...r }) => ({ ...r, sentByMe: false })), errors: [], truncated: false }
+    }
+    let bodyReads = 0
+    kit.detail = async () => {
+      bodyReads++
+      throw new Error('A watch cannot read message bodies')
+    }
+    const request = enqueue(
+      s,
+      { channel, text: 'When the supplier replies, prepare a reply.', sourceId: anchor.id },
+      { desktopChat: true },
+    )
+    const created = await run(request.id)
+    assert.equal(watches(s)[0]?.status, 'watching', created.text)
+    rows.unshift(
+      row(
+        'new',
+        'A',
+        -1,
+        'Re: Cedar samples',
+        'The Cedar samples are ready for pickup at our studio.',
+        'Ana',
+        'Hidden supplier body',
+      ),
+    )
+    await checkWatches(s, kit, w.stream, new AbortController().signal, Date.now() + 16 * 60_000)
+    const [watch] = watches(s)
+    assert.equal(watch.status, 'completed', watch.diagnostic)
+    const update = s.need('messages', watch.result!)
+    assert.equal(update.sources?.[0].id, 'new')
+    assert.ok(update.watchDraft && update.text.includes(update.watchDraft))
+    assert.equal(bodyReads, 0)
+    assert.doesNotMatch(JSON.stringify(calls), /Hidden supplier body/)
+    assert.equal(s.all('approvals').length, 0)
+    assert.equal(s.liveJobs().length, 0)
+  },
+)
 
 async function mailbox(t: TestContext, rows: SourceItem[]) {
   const { kit, s, w, run, calls } = await local(t)

@@ -66,6 +66,7 @@ const base = z.strictObject({
   // Earliest matching receipt seen, even if a later snapshot drops it.
   pendingReplyAt: instant.optional(),
   result: key.optional(),
+  replyHash: fingerprint.optional(),
 })
 const schema = base.refine(
   (w) =>
@@ -177,6 +178,7 @@ type Update = Partial<
     | 'observed'
     | 'pendingReplyAt'
     | 'result'
+    | 'replyHash'
   >
 >
 

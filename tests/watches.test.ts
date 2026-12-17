@@ -16,10 +16,11 @@ import {
 } from '../server/watches/index.ts'
 import type { WatchSources } from '../server/watches/sources.ts'
 import { watches } from '../server/watches/state.ts'
+import { reviewWatchDraft } from '../server/watches/reply.ts'
 import { Worker, type Stream } from '../server/worker.ts'
 import { enqueue } from '../server/intent.ts'
 import { addChannel, folder, idle, job, workspace } from './harness.ts'
-import { gmailFixture, received, sender, threadRow } from './gmail-reply-fixture.ts'
+import { gmailFixture, received, sender, threadRow, rawMessage, headers } from './gmail-reply-fixture.ts'
 
 const now = Date.parse('2026-12-16T02:00:00Z')
 const friday = Date.parse('2026-12-18T06:00:00Z') // 5 pm Melbourne
@@ -320,6 +321,22 @@ test('explicit deadlines, combined fallbacks and later sent mail never create st
   await checkWatches(other.s, other.kit, model(proposal, other.calls), signal, later)
   assert.match(delivered(other.s)[0].text, /skipped the draft/)
   assert.equal(other.calls.length, 1)
+})
+
+test('equal-time or later mail from another participant suppresses an ambiguous draft before inference', async (t) => {
+  for (const minutes of [1, 2]) {
+    const f = fixture(t)
+    await start(f)
+    f.kit.thread.items.push(
+      mail(),
+      mail({ id: 'other', from: 'Jo <jo@example.org>', date: new Date(now + minutes * minute).toISOString() }),
+    )
+    await checkWatches(f.s, f.kit, model(proposal, f.calls), signal, later)
+    const [result] = delivered(f.s)
+    assert.match(result.text, /skipped the draft/)
+    assert.equal(result.watchDraft, undefined)
+    assert.equal(f.calls.length, 1)
+  }
 })
 
 test('a PR observation verifies the same signed pull request and identifies changed fields', async (t) => {
@@ -839,6 +856,120 @@ test('typed desktop routing bypasses immediate actions and the actual idle worke
   assert.deepEqual(s.all('routines'), before)
   assert.deepEqual(s.all('tasks'), tasks)
 })
+
+async function watchedDraft(t: TestContext) {
+  const g = gmailFixture(t)
+  const { store: s, kit, state, sourceId, calls } = g
+  const at = Number(received) + 1000
+  s.meta('preferences', { ...s.settings, timezone: 'UTC', quietStart: '00:00', quietEnd: '00:00' })
+  const created = await turn(s, kit, ask(s, replyRequest, { sourceId }), model(intent), at)
+  assert.equal(created.sources?.[0].id, sourceId, created.text)
+  const latest = threadRow('answer', 5000)
+  state.rows.push(latest)
+  state.otherMessages.set(state.original.id, state.original)
+  state.original = { ...latest, raw: rawMessage() }
+  await checkWatches(
+    s,
+    kit,
+    model({ quote: 'Short & clear', text: 'Thanks for the update. Could you clarify the options?' }),
+    signal,
+    at + 16 * minute,
+  )
+  const [m] = delivered(s)
+  assert.ok(m.watchDraft)
+  assert.equal(s.all('approvals').length, 0)
+  assert.ok(calls.every((c) => c.url.searchParams.get('format') === 'metadata'))
+  const request = (extra = {}, cancel = signal) =>
+    reviewWatchDraft(s, kit, m.id, { updatedAt: m.updatedAt, ...extra }, cancel)
+  return { ...g, m, request }
+}
+
+test('a desktop watch draft can open one signed review of the exact verified Gmail reply', async (t) => {
+  const { store: s, request, m, sends, signed, calls } = await watchedDraft(t)
+  const before = calls.length
+  await assert.rejects(request({ body: 'Injected', to: ['wrong@example.org'] }), /Unrecognized/)
+  await assert.rejects(request({ updatedAt: m.updatedAt - 1 }), /changed/)
+  assert.equal(calls.length, before)
+  const results = await Promise.allSettled([request(), request()])
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
+  const updated = s.need('messages', m.id)
+  assert.equal(updated.watchDraft, undefined)
+  assert.ok(updated.approval)
+  const review = s.need('approvals', updated.approval)
+  assert.equal(review.state, 'pending')
+  assert.ok(review.action.type === 'send_email')
+  assert.equal(review.action.body, m.watchDraft)
+  assert.equal(review.action.reply?.sourceId, signed('answer'))
+  assert.deepEqual(review.action.to, [sender])
+  assert.deepEqual(s.proposal(review.id).action, review.action)
+  await assert.rejects(request({ updatedAt: updated.updatedAt }), /changed/)
+  assert.equal(s.all('approvals').length, 1)
+  assert.deepEqual(sends, [])
+})
+
+for (const edge of [
+  'newer',
+  'simultaneous',
+  'incomplete',
+  'sender',
+  'edited',
+  'deleted',
+  'revoked',
+  'stopped',
+  'existing',
+]) {
+  test('a watched draft stays local if verification fails · ' + edge, async (t) => {
+    const { store: s, request, m, state, sends, kit, calls, signed } = await watchedDraft(t)
+    const cancel = new AbortController()
+    if (edge === 'newer') state.rows.push(threadRow('other', 7000))
+    if (edge === 'simultaneous') state.rows.push(threadRow('other', 5000))
+    if (edge === 'incomplete') kit.watchThread = async () => ({ items: [], errors: [], truncated: true })
+    if (edge === 'sender')
+      state.original.raw = rawMessage(
+        headers.map((h) => (h.startsWith('From:') ? 'From: Someone <different@example.org>' : h)),
+      )
+    if (edge === 'edited')
+      state.beforeThread = () => {
+        s.patch('messages', m.id, { text: 'different' })
+      }
+    if (edge === 'deleted')
+      state.beforeThread = () => {
+        s.remove('messages', m.quote!)
+      }
+    if (edge === 'revoked')
+      state.beforeThread = () => {
+        kit.list = () => []
+      }
+    if (edge === 'stopped')
+      state.beforeThread = () => {
+        cancel.abort()
+      }
+    if (edge === 'existing') {
+      const item = await kit.detail(signed('answer'))
+      const { prepare } = await import('../server/reviews.ts')
+      const { planMail } = await import('../server/mail-review.ts')
+      prepare(
+        s,
+        kit,
+        mainId,
+        undefined,
+        planMail(
+          job(s, 'Draft a reply to this email.', 'action', { sourceId: item.id }),
+          { body: 'Another draft.' },
+          kit.list(),
+          [item],
+        ),
+      )
+    }
+    const count = s.all('approvals').length
+    await assert.rejects(request({}, cancel.signal))
+    assert.equal(s.all('approvals').length, count)
+    assert.equal(s.need('messages', m.id).approval, undefined)
+    if (!['sender', 'existing'].includes(edge))
+      assert.ok(calls.every((c) => c.url.searchParams.get('format') === 'metadata'))
+    assert.deepEqual(sends, [])
+  })
+}
 
 test('a verified Gmail send receipt follows one signed conversation using GET metadata only', async (t) => {
   const { store: s, kit, state, account, original, calls, sends, sourceId, signed } = gmailFixture(t)

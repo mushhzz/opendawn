@@ -11,6 +11,7 @@ import { registerGoals, cancelGoal } from './goals/state.ts'
 import { registerQuiet } from './quiet.ts'
 import { registerWorkflows } from './workflows/index.ts'
 import { observeWatches, registerWatches } from './watches/index.ts'
+import { reviewWatchDraft } from './watches/reply.ts'
 import { registerChatMemory } from './memory/routes.ts'
 import { suggestMail } from './mail-suggestions.ts'
 import { reviewUpdate } from './proactive/review.ts'
@@ -282,6 +283,9 @@ export function routes(app: Express, w: Worker) {
   registerQuiet(api, s, kit)
   registerWorkflows(api, s)
   registerWatches(api, s, kit)
+  api.post('/messages/:id/review-reply', async (req, res) => {
+    res.json(await reviewWatchDraft(s, kit, req.params.id, req.body, sourceSignal(res)))
+  })
   registerChatMemory(api, s)
   api.post('/messages', (req, res) => {
     const { typed, ...c } = v.message.parse(req.body)
