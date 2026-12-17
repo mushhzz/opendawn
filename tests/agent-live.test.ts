@@ -91,6 +91,17 @@ test('local model distinguishes a first priority, task counts and requests for n
   const pending = await send('What do I still need to action?')
   assert.equal(pending.taskList?.total, 3, pending.text)
   assert.doesNotMatch(JSON.stringify(calls), /Oriole|Cedar|Alpine|Casey|mail-1/)
+  const mixed = await send('Mark #1 done and save #2 for later')
+  assert.equal(mixed.plan, undefined, mixed.text)
+  assert.deepEqual(s.all('tasks'), before)
+  const completed = await send('Mark #1 and #2 done')
+  assert.deepEqual(
+    completed.plan,
+    items.slice(0, 2).map(({ task }) => task.id),
+    completed.text,
+  )
+  assert.equal(s.need('tasks', items[2].task.id).status, 'suggested')
+  const after = s.all('tasks')
   // Keep real selection, without spending time generating unrelated answers.
   const stream = w.stream
   w.stream = async function* (request) {
@@ -106,7 +117,7 @@ test('local model distinguishes a first priority, task counts and requests for n
     assert.equal(answer.taskList, undefined, question)
     assert.equal(answer.taskFocus, undefined, question)
   }
-  assert.deepEqual(s.all('tasks'), before)
+  assert.deepEqual(s.all('tasks'), after)
   assert.equal(s.all('approvals').length, 0)
 })
 

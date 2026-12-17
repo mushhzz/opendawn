@@ -380,6 +380,37 @@ test('references cannot select an earlier bullet list or turn a question, unrela
   assert.equal(s.need('tasks', items[1].task.id).status, 'suggested')
 })
 
+test('repeated intents still require one matching change for every selected row and no mixed actions', async (t) => {
+  const { s, send, items, calls, selection, reads } = await fixture(t, 6)
+  const list = await send('Show my suggested tasks')
+  const before = s.all('tasks')
+  const n = calls.length
+  selection.actions = ['complete', 'complete', 'save']
+  const mixed = await send('Mark #1 done and save #2 for later')
+  assert.match(mixed.text, /one kind of change/)
+  assert.equal(calls.length, n + 1)
+  assert.equal(calls.at(-1)?.tools, undefined)
+  assert.deepEqual(s.all('tasks'), before)
+  selection.actions = ['complete', 'complete']
+  selection.changes = [
+    { id: '1', action: 'complete' },
+    { id: '1', action: 'complete' },
+  ]
+  const duplicate = await send('Mark #1 and #2 done')
+  assert.match(duplicate.text, /unchanged/)
+  assert.deepEqual(s.all('tasks'), before)
+  selection.actions = Array(6).fill('complete')
+  selection.changes = items.map((_, i) => ({ id: String(i + 1), action: 'complete' }))
+  const result = await send('Mark all of them done')
+  assert.deepEqual(
+    result.plan,
+    list.taskList?.rows.map((r) => r.id),
+  )
+  assert.ok(items.every(({ task }) => s.need('tasks', task.id).status === 'done'))
+  assert.deepEqual(reads, [])
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test('a request for both suggestions updates exactly those two and saves no old prose', async (t) => {
   const { s, send, selection, items } = await fixture(t, 2)
   s.addMessage({ channel, role: 'assistant', text: '- Old one\n- Old two' })

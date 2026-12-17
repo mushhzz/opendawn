@@ -5,7 +5,7 @@ import { enqueue, newTask } from './intent.ts'
 import { dataBlock } from './context.ts'
 import type { Job, Store } from './store.ts'
 import { readWhen, zoned } from './time.ts'
-import { editActions } from './task-selection.ts'
+import { editActions, maxTaskEdits } from './task-selection.ts'
 import { requestText } from './plugin-targets.ts'
 
 type Tool = NonNullable<ModelRequest['tools']>[number]
@@ -26,7 +26,7 @@ const edits = z
           .strict(),
       )
       .min(1)
-      .max(8),
+      .max(maxTaskEdits),
   })
   .strict()
 const unchanged = {
@@ -152,7 +152,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' 
         ),
     )
   const candidates = matches.length ? named : refersBack ? ordered.filter((t) => links.includes(t.id)) : []
-  if (candidates.length > 8) return
+  if (candidates.length > maxTaskEdits) return
   if (!candidates.length) return
   const prompt = request.messages.at(-1)!
   const original = prompt.content
@@ -205,7 +205,7 @@ export function editChoices(
           changes: {
             type: 'array',
             minItems: 1,
-            maxItems: 8,
+            maxItems: maxTaskEdits,
             items: {
               type: 'object',
               additionalProperties: false,

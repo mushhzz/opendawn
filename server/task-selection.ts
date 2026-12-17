@@ -19,7 +19,8 @@ export function currentTaskRequest(s: Store, j: Job) {
 }
 
 export const editActions = ['save', 'complete', 'update', 'start'] as const
-const intent = z.object({ actions: z.array(z.enum(editActions)).max(editActions.length) }).strict()
+export const maxTaskEdits = 8
+const intent = z.object({ actions: z.array(z.enum(editActions)).max(maxTaskEdits) }).strict()
 
 // A task name can be a topic of conversation. Decide which actions (if any)
 // the user asked for before disclosing task labels or offering any tools.
@@ -35,11 +36,12 @@ export async function taskIntent(s: Store, j: Job, stream: Stream, signal: Abort
       ? [
           'This is a reply to a numbered list of existing tasks. Asking to prepare or draft a reply to a numbered task means start. Asking to make tasks from existing suggestions means save.',
           '“Please start the second one” → {"actions":["start"]}',
-          '“Mark #1 done” → {"actions":["complete"]}',
+          '“Mark #1 and #2 done” → {"actions":["complete"]}',
+          '“Mark #1 done and save #2 for later” → {"actions":["complete","save"]}',
           '“Save both for later” → {"actions":["save"]}',
         ]
       : []),
-    'Use multiple actions only for separate edits. Use an empty array for status questions, quotes, examples, future intentions, wishes, partial progress, uncertainty or unrelated discussion.',
+    'List each distinct action once. Use an empty array for status questions, quotes, examples, future intentions, wishes, partial progress, uncertainty or unrelated discussion.',
     '“I handled the invoice” → {"actions":["complete"]}',
     '“The booking is nearly sorted” → {"actions":[]}',
     '“Cross the booking off my list” → {"actions":["complete"]}',
@@ -63,7 +65,7 @@ export async function taskIntent(s: Store, j: Job, stream: Stream, signal: Abort
         additionalProperties: false,
         required: ['actions'],
         properties: {
-          actions: { type: 'array', maxItems: editActions.length, items: { type: 'string', enum: editActions } },
+          actions: { type: 'array', maxItems: maxTaskEdits, items: { type: 'string', enum: editActions } },
         },
       },
     })) {
@@ -74,7 +76,9 @@ export async function taskIntent(s: Store, j: Job, stream: Stream, signal: Abort
     signal.throwIfAborted()
     s.countUsage(j.model, system.length + text.length, output.length, Date.now() - started)
     const parsed = intent.safeParse(JSON.parse(output))
-    return parsed.success ? parsed.data.actions : []
+    // Some models repeat an intent once per row. Only the subsequent tool
+    // call can identify rows, and each selected ID must still appear once.
+    return parsed.success ? [...new Set(parsed.data.actions)] : []
   } catch {
     signal.throwIfAborted()
     return []
