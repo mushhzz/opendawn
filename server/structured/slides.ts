@@ -6,36 +6,11 @@ import {
   separateNotes,
   withSpeakerNotes,
 } from '../../shared/formats.ts'
+import { amountNames, countWords } from '../number-words.ts'
 import { AppError, short, type Job } from '../store.ts'
 import { label, requireFormat, type GeneratedFile } from './validate.ts'
 
-const countNames = [
-  'zero',
-  'one',
-  'two',
-  'three',
-  'four',
-  'five',
-  'six',
-  'seven',
-  'eight',
-  'nine',
-  'ten',
-  'eleven',
-  'twelve',
-  'thirteen',
-  'fourteen',
-  'fifteen',
-  'sixteen',
-  'seventeen',
-  'eighteen',
-  'nineteen',
-  'twenty',
-  'twenty one',
-  'twenty two',
-  'twenty three',
-  'twenty four',
-]
+const countNames = amountNames.slice(0, 25)
 
 export function slideCount(text: string, previous?: string) {
   const normalized = text
@@ -102,14 +77,6 @@ const strictBrief =
   /\b(?:no (?:other|extra|additional|new) (?:\w+ )?(?:facts|information|details|data)|(?:use|include) only (?:these|the (?:following|provided|supplied)) (?:facts|details|numbers|data))\b/i
 
 const clock = /\b(?:(?:0?[1-9]|1[0-2])(?::[0-5]\d)?\s*[ap]\.?m\.?(?!\w)|(?:[01]?\d|2[0-3]):[0-5]\d\b)/i
-const amountNames = [
-  ...countNames.slice(0, 20),
-  ...['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'].flatMap((tens) => [
-    tens,
-    ...countNames.slice(1, 10).map((unit) => tens + ' ' + unit),
-  ]),
-]
-const countWords = [...amountNames].reverse().join('|').replaceAll(' ', '[ -]')
 const quantity = new RegExp(
   String.raw`\b(?:\d[\d,]*|${countWords})\s+(?:guests?|attendees?|participants?|passengers?|people|volunteers?|customers?|seats?|tables?|teams?|tickets?|students?|users?|groups?|staff|visitors?|speakers?(?![ -]notes?\b)|rooms?|chairs?|members?|delegates?)\b`,
   'i',

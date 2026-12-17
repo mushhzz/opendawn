@@ -23,6 +23,8 @@ A reminder posts its saved text. An ordinary routine submits its prompt as a new
 
 Include both times with am or pm, or use a 24-hour range such as “08:00–17:00”. If OpenDawn asks which hours you meant, reply with just the range in the same chat within ten minutes. A follow-up such as “Only from 9 am to 5 pm please” can change the hours of the interval you just discussed. You can also select days and **Limit hours** in the schedule editor.
 
+Spelled-out times also work. Try “Check my inbox every fifteen minutes from eight am to ten pm on workdays.” Workdays mean Monday through Friday, including public holidays. An interval repeats until you pause or delete it. Requests with an unclear frequency like “every few minutes” or a temporary limit like “for two hours” ask for clarification and leave your schedules unchanged.
+
 Constrained intervals start at the opening time, or midnight for a days-only restriction. They repeat in local clock time and stop before the end time. An overnight window belongs to the day it opens. The clock skips missing daylight-saving times and uses the first occurrence of a repeated time. If your Mac wakes outside the window, the scheduler waits for the next eligible start. Queued checks that missed their window also skip that run. A check already underway can finish afterward. **Run now** still works outside the window. These limits apply to this schedule alone. The built-in brief and check-ins keep their own hours.
 
 ## How the day starts

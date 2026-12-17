@@ -114,6 +114,27 @@ test('a model that claims success without calling update_schedule cannot publish
   assert.deepEqual(s.need('routines', initial.routine!).schedule, weekday)
 })
 
+test('an unclear duration cannot authorize a new inbox watch or change an existing one', async (t) => {
+  const { store: s, worker: w, calls } = await appFixture(t)
+  const send = (text: string) => enqueue(s, { channel, text }, { desktopChat: true })
+  const first = send('Check my emails every fifteen minutes weekdays from eight am to ten pm')
+  const edit = send('Make it every two minutes for the rest of the day')
+  assert.match(edit.text, /haven’t scheduled/)
+  assert.deepEqual(s.need('routines', first.routine!).schedule, weekday)
+  let reads = 0
+  w.kit.recent = w.kit.search = async () => {
+    reads++
+    return { items: [], truncated: false, errors: [] }
+  }
+  const watch = send('Could you keep an eye on my inbox every few minutes on weekdays?')
+  w.kick()
+  await idle(s)
+  assert.match(s.need('messages', watch.id).text, /haven’t scheduled/)
+  assert.equal(reads, 0)
+  assert.equal(calls.length, 0)
+  assert.equal(s.all('routines').length, 3)
+})
+
 test('different word order and precise short times keep the same prompt and constraints', () => {
   for (const text of [
     'Check my emails every 15 minutes on weekdays from 8 am to 10 pm.',
@@ -121,6 +142,9 @@ test('different word order and precise short times keep the same prompt and cons
     'On weekdays from 08:00 to 22:00, check my emails every quarter of an hour',
     'Mon-Fri, 08:00–22:00, check my emails every 15 minutes.',
     'Every 15 minutes Monday through Friday from 08:00 until 22:00, check my emails.',
+    'Check my emails every fifteen minutes from eight am to ten pm on workdays.',
+    'Check my emails each fifteen mins during working days between 8am and ten pm.',
+    'Check my emails from Monday to Friday every fifteen minutes between eight am and 10pm.',
   ]) {
     const result = parseRoutine(text, zone)
     assert.deepEqual(result?.schedule, weekday, text)
@@ -136,6 +160,29 @@ test('different word order and precise short times keep the same prompt and cons
   })
 })
 
+test('written durations preserve the requested frequency and leave unrelated words in the prompt', (t) => {
+  const s = workspace(t)
+  const send = (text: string) => enqueue(s, { channel, text }, { desktopChat: true })
+  for (const [words, minutes] of [
+    ['a quarter of an hour', 15],
+    ['fifteen minutes', 15],
+    ['twenty five mins', 25],
+    ['forty-five minutes', 45],
+    ['Ninety minutes', 90],
+    ['other hour', 120],
+    ['two hours', 120],
+    ['single hour', 60],
+    ['one minute', 1],
+  ] as const) {
+    const reply = send('Check emails from Jo every ' + words + ' on weekdays')
+    const saved = s.need('routines', reply.routine!)
+    assert.deepEqual(saved.schedule, { type: 'interval', minutes, days }, words)
+    assert.equal(saved.prompt, 'Check emails from Jo')
+  }
+  assert.equal(s.all('jobs').length, 0)
+  assert.equal(s.all('routines').length, 9)
+})
+
 test('unresolved timing never starts an all-day routine or a one-off job', (t) => {
   const s = workspace(t)
   for (const text of [
@@ -148,9 +195,25 @@ test('unresolved timing never starts an all-day routine or a one-off job', (t) =
     'Every 15 minutes on weekdays from 9am to noon and 3pm to 4pm, check mail',
     'Check my email every 25 hours from 9am to 5pm',
     'Check my email every 15 minutes from 27:00 to 8pm',
+    'Check my mail every fifteen minutes for two hours',
+    'Check my mail every 15 minutes for the rest of the day',
+    'Check my mail hourly for an hour',
+    'Check my mail every 15 minutes for the next few hours',
+    'Check my mail every hour or two on weekdays',
+    'Check my mail every 15-30 minutes on weekdays',
+    'Check my mail every 1.5 hours on weekdays',
+    'Check my mail every one hundred minutes on weekdays',
+    'Check my mail every few minutes on weekdays',
+    'Check my mail every hour and a half on weekdays',
+    'Check my mail every two hours from the 1st to the 3rd',
+    'Check my mail every two hours from nine to five for two weeks',
+    'Check my mail every fifteen minutes at eight pm',
+    'Check my mail every zero minutes on weekdays',
   ]) {
+    assert.equal(parseRoutine(text, zone), undefined, text)
     const result = enqueue(s, { channel, text }, { desktopChat: true })
     assert.match(result.text, /haven’t scheduled/, text)
+    assert.equal(result.intervalPrompt, undefined)
   }
   for (const text of [
     'Create an hourly budget chart',
@@ -178,6 +241,8 @@ test('a typed time-only reply can complete just the preceding same-channel reque
   assert.equal(r.prompt, 'Check my mail')
   assert.match(reply.text, /8:00 AM–10:00 PM/)
   assert.equal(send('Check my mail every 15 minutes from 8am to 10pm weekdays').routine, r.id)
+  assert.match(send('Check my mail every fifteen minutes from eight to ten on weekdays').text, /Which hours/)
+  assert.equal(send('eight am to ten pm').routine, r.id)
   send(unclear)
   send('Show my scheduled tasks')
   assert.equal(send('09:00–20:00').routine, undefined)
@@ -201,9 +266,12 @@ test('an interval follow-up edits the same routine, retains limits and rejects a
   const current = () => s.need('routines', r.routine!)
   assert.equal((await send('Make it hourly')).routine, r.routine)
   assert.deepEqual(current().schedule, { ...weekday, minutes: 60 })
+  payload = { action: 'interval', minutes: 45 }
+  assert.equal((await send('Make it every forty-five minutes please')).routine, r.routine)
+  assert.deepEqual(current().schedule, { ...weekday, minutes: 45 })
   payload = { action: 'hours' }
   assert.equal((await send('Only from 9 am to 5 pm please')).routine, r.routine)
-  assert.deepEqual(current().schedule, { ...weekday, minutes: 60, window: { start: '09:00', end: '17:00' } })
+  assert.deepEqual(current().schedule, { ...weekday, minutes: 45, window: { start: '09:00', end: '17:00' } })
   payload = { action: 'interval', minutes: 30 }
   assert.equal((await send('Make it every 30 minutes from 8am to 10pm weekdays only')).routine, r.routine)
   const unchanged = { ...weekday, minutes: 30 }

@@ -210,7 +210,10 @@ export function routineRequest(
         !/^schedule\b/i.test(before) &&
         after &&
         !/^(?:(?:at|on|starting)\b|[.,:!])/i.test(after) &&
-        !(interval && /^(?:from|between|on|weekdays?|weekends?|and|only)\b/i.test(after))
+        !(
+          interval &&
+          /^(?:from|between|on|weekdays?|weekends?|work(?:ing)?\s*days?|and|only|during|for|until)\b/i.test(after)
+        )
       )
         return
       if (!before && !scheduleVerb.test((interval?.rest ?? after).replace(/^[:, ]+/, '')) && !/^at\b/i.test(after))

@@ -321,7 +321,7 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
     desktopChat &&
     schedule?.kind === 'routine' &&
     schedule.schedule.type === 'interval' &&
-    /^(?:(?:make|run|check|do|schedule) )?(?:it|that|this|the same|instead|works|please)?(?: instead)?[.!?]*$/i.test(
+    /^(?:(?:make|run|check|do|schedule) )?(?:it|that|this|the same|instead|works|please)?(?: instead)?(?:,? (?:please|pls))?[.!?]*$/i.test(
       schedule.prompt,
     )
   )
