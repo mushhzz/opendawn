@@ -1,4 +1,5 @@
 import type { ReviewAction } from '../../shared/app.ts'
+import type { Connector, GmailReply } from '../../shared/connectors.ts'
 
 export type MailDraft = {
   type: 'send_email'
@@ -7,6 +8,23 @@ export type MailDraft = {
   cc: string
   subject: string
   body: string
+  reply?: GmailReply
+  replyBlocked?: string
+}
+
+export function replyWarning(draft: MailDraft, connectors: Connector[]) {
+  if (draft.replyBlocked) return draft.replyBlocked
+  if (!draft.reply) return
+  const account = connectors.find((c) => c.id === draft.connectorId)
+  if (
+    account?.kind !== 'google' ||
+    account.name !== draft.reply.account ||
+    !account.actions.includes('send_email') ||
+    !account.sources.includes('mail') ||
+    !account.google?.services.includes('gmail') ||
+    !account.google.sendMail
+  )
+    return 'The original Gmail account is unavailable. Save a local copy or start a new reply from the latest message.'
 }
 
 export function addresses(value: string, label: string) {

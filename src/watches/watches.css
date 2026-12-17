@@ -1,0 +1,61 @@
+.conditional-watch .task-body {
+  width: 100%;
+  padding-right: 9px;
+  border-radius: 10px;
+}
+.conditional-watch .task-body:hover,
+.conditional-watch .task-body[aria-expanded='true'] {
+  background: var(--hover);
+}
+.conditional-watch .task-body > svg:last-child {
+  color: var(--muted);
+  align-self: center;
+}
+.conditional-watch .watch-details:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 9px 15px 39px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.conditional-watch .watch-details strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.conditional-watch .watch-warning {
+  color: var(--amber);
+  font-size: 13px;
+}
+.conditional-watch dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  font-size: 12px;
+  gap: 3px 10px;
+  margin: 2px 0;
+}
+.conditional-watch dd {
+  margin: 0;
+  color: var(--ink);
+}
+.conditional-watch small {
+  font-size: 12px;
+}
+.conditional-watch code {
+  user-select: text;
+}
+.conditional-watch .watch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+}
+.conditional-watch .watch-actions button {
+  min-height: 30px;
+}
+@container tasks (width < 265px) {
+  .conditional-watch .watch-details:not([hidden]) {
+    margin-left: 9px;
+  }
+}

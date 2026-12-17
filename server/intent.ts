@@ -19,6 +19,7 @@ import type { Projects } from './projects/index.ts'
 import { shortcut, shortcutMessage } from './shortcuts.ts'
 import { workflowShortcut } from './workflows/chat.ts'
 import { shouldPlan } from './goals/plan.ts'
+import { watchCandidate } from './watches/model.ts'
 import { isRemote, sameModel } from '../shared/goals.ts'
 import { ruleWindow, explainWindow } from '../shared/rules.ts'
 import { createGoal } from './goals/state.ts'
@@ -590,7 +591,36 @@ export function enqueue(
     if (!opts.routine && !opts.approvedUrl && !opts.scheduled) store.meta('lastInteraction', Date.now())
     validateSelection(store, c)
     const explicitGoal = c.intent === 'goal' || /^\/goal(?:\s|$)/i.test(c.text.trim())
+    const ordinaryRequest = Boolean(
+      opts.desktopChat &&
+      !direct &&
+      !task &&
+      !opts.scheduled &&
+      !opts.scheduledBy &&
+      !opts.routine &&
+      !opts.objective &&
+      !opts.recording &&
+      !opts.approvedUrl &&
+      !opts.noInput &&
+      !opts.reference &&
+      !opts.extraContext &&
+      !opts.threadOnly &&
+      !opts.handoffGuard &&
+      !explicitGoal &&
+      (channel.kind === 'main' || channel.kind === 'channel') &&
+      (!c.intent || c.intent === 'chat') &&
+      !c.attachments?.length &&
+      !c.skill &&
+      !c.past &&
+      !c.artifact &&
+      !c.kind &&
+      !c.browser &&
+      !c.browserSession &&
+      !c.goalModel,
+    )
+    const watchRequest = ordinaryRequest && watchCandidate(c.text)
     const goal =
+      !watchRequest &&
       !direct &&
       !opts.scheduled &&
       !opts.routine &&
@@ -622,6 +652,7 @@ export function enqueue(
       if (!c.text || c.text.length > 6000) throw new AppError('Describe the goal in 1 to 6,000 characters.')
     }
     if (
+      !watchRequest &&
       !goal &&
       !goalThread &&
       !direct &&
@@ -666,6 +697,7 @@ export function enqueue(
           task: task?.id,
           attachments: c.attachments,
           voice: opts.recording?.info,
+          command: watchRequest || undefined,
           quote: c.quote,
           internal: Boolean(task) || sameQuestion,
         })
@@ -683,6 +715,7 @@ export function enqueue(
     }
     if (goal && input) return finish(createGoal(store, c, input, newTask(store, c, 'queued', 'Making a plan')))
     const desktopChat = Boolean(
+      !watchRequest &&
       opts.desktopChat &&
       input &&
       !direct &&
@@ -702,6 +735,7 @@ export function enqueue(
       if (card) return finish(shortcutMessage(store, c, input, card))
     }
     const scoped = desktopChat && opts.chatConnections ? pluginScope(c.text, opts.chatConnections()) : undefined
+    const routed = watchRequest || !!scoped
     if (desktopChat && !scoped && input) {
       const suggestion = suggestChatMemory(store, input)
       if (suggestion)
@@ -716,7 +750,7 @@ export function enqueue(
         )
     }
     if (
-      !scoped &&
+      !routed &&
       !c.past &&
       !opts.routine &&
       !opts.approvedUrl &&
@@ -750,7 +784,7 @@ export function enqueue(
         )
       }
     }
-    if (!scoped && input && !c.past && !direct && !opts.routine && !opts.scheduled && channel.kind !== 'session') {
+    if (!routed && input && !c.past && !direct && !opts.routine && !opts.scheduled && channel.kind !== 'session') {
       const parts = splitObjective(c, (text) => actionType({ text, channel: c.channel }) || makeKind(text))
       if (parts) {
         const summary = store.addMessage({
@@ -772,12 +806,12 @@ export function enqueue(
     }
     const reference =
       opts.reference ||
-      (!scoped && !c.past && !opts.routine && !opts.scheduled && !opts.approvedUrl && !opts.objective && !direct
+      (!routed && !c.past && !opts.routine && !opts.scheduled && !opts.approvedUrl && !opts.objective && !direct
         ? followUp(store, c, task, makeKind, Boolean(actionType(c)))
         : undefined)
     if (reference) validateSelection(store, { ...c, artifact: reference.id })
     if (!goalThread && task?.sourceId && !c.sourceId) c.sourceId = task.sourceId
-    const mode = scoped
+    const mode = routed
       ? 'answer'
       : research
         ? 'readBrowser'
@@ -796,7 +830,7 @@ export function enqueue(
       (mode !== 'answer' && mode !== 'session') ||
       c.intent === 'task' ||
       !!opts.routine ||
-      (!scoped &&
+      (!routed &&
         /^(?:research|investigate|compare|analyze|analyse|plan|prepare|look into|organize|organise|track down|put together)\b/i.test(
           c.text,
         ))
@@ -820,6 +854,7 @@ export function enqueue(
       status: 'queued',
       activity: 'Waiting to start',
       searchReading: research ? true : undefined,
+      command: watchRequest || undefined,
       // A background watch can finish silently. Keep the provisional reply
       // out of the conversation until the worker decides to publish it.
       internal:
@@ -851,6 +886,7 @@ export function enqueue(
       extraContext: opts.extraContext,
       allowChatTools: (desktopChat && !task && mode === 'answer' && !reference) || undefined,
       pluginScope: scoped,
+      watchRequest: watchRequest || undefined,
       chatMemory:
         desktopChat && !task && mode === 'answer' && !reference ? chatMemorySources(store, c) : undefined,
     })

@@ -1,4 +1,4 @@
-import { addresses, mailFields, type MailDraft } from './mailDraft.ts'
+import { addresses, mailFields, replyWarning, type MailDraft } from './mailDraft.ts'
 import { Temporal } from '@js-temporal/polyfill'
 import type { ReviewAction } from '../../shared/app.ts'
 import { normalizeBrowserUrl } from '../../shared/browser.ts'
@@ -127,6 +127,8 @@ export function initialDraft(props: ReviewProps, zone: string, existing?: Review
         cc: mail?.cc?.join(', ') || '',
         subject: mail?.subject || '',
         body: mail?.body || '',
+        ...(mail?.type === 'send_email' && mail.reply && { reply: mail.reply }),
+        ...(mail?.type === 'draft_email' && mail.replyBlocked && { replyBlocked: mail.replyBlocked }),
       }
     }
   }
@@ -212,7 +214,9 @@ export function toolArgs(value: string) {
 
 export function reviewAction(draft: Draft, connectors: Connector[], extensions: string[]): ReviewAction {
   if (draft.type === 'open_browser') return { type: 'open_browser', url: normalizeBrowserUrl(draft.url) }
-  if (draft.type === 'send_email' && !draft.connectorId) return { type: 'draft_email', ...mailFields(draft) }
+  // Only the server can carry an existing reply binding across a body edit.
+  if (draft.type === 'send_email' && (!draft.connectorId || replyWarning(draft, connectors)))
+    return { type: 'draft_email', ...mailFields(draft) }
   const connector = connectors.find((c) => c.id === draft.connectorId && c.actions.includes(draft.type))
   if (!connector)
     throw new Error('Choose a connected account, folder or tool server with the required permission.')

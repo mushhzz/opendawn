@@ -168,9 +168,28 @@ export interface McpTool {
   inputSchema: Record<string, unknown>
 }
 
+/** Digests only. A changed first page can contain backdated arrivals even
+ * when the newest message itself has not changed. */
+export interface MailBoundary {
+  first: string
+  fingerprint: string
+  limit: number
+}
+
 export interface SearchOptions {
   /** Local brief opt-in for recent Gmail sent snippets. */
   includeSent?: boolean
+  /** Server-only paging for one background mailbox. Never accepted by the source search route. */
+  mailPage?: {
+    cursor?: string
+    stop?: MailBoundary
+    /** Keep some unchanged context for open suggestions and new replies. */
+    keep: number
+    /** An existing suggestion's signed inbound source. Never part of a saved cursor. */
+    recheck?: string
+    /** Recheck a local opt-in before queued metadata reads. */
+    allowed?: () => boolean
+  }
   /** Exclude sources that did not opt into briefs and background work. */
   background?: boolean
   /** Restrict a service-specific request to that provider. */
@@ -233,6 +252,18 @@ export interface SearchResult {
   errors: { connectorId: string; message: string }[]
   /** Some results were omitted by the result count or resource limits. */
   truncated: boolean
+  /** Only present on a scoped background mail page. Never a URL or a source id. */
+  mailPage?: { head?: MailBoundary; next?: string; limited?: boolean }
+}
+
+/** Issued from a full Gmail read. The signed source identifies one message in one account.
+ * RFC headers stay on the server and are read again before sending. */
+export interface GmailReply {
+  sourceId: string
+  account: string
+  threadId: string
+  receivedAt: string
+  revision: string
 }
 
 export type ConnectorAction =
@@ -246,7 +277,15 @@ export type ConnectorAction =
       notes?: string
     }
   | { type: 'create_file'; connectorId: string; filename: string; content: string }
-  | { type: 'send_email'; connectorId: string; to: string[]; subject: string; body: string; cc?: string[] }
+  | {
+      type: 'send_email'
+      connectorId: string
+      to: string[]
+      subject: string
+      body: string
+      cc?: string[]
+      reply?: GmailReply
+    }
   | { type: 'send_slack_message'; connectorId: string; body: string }
   | {
       type: 'create_event'

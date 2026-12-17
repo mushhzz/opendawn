@@ -61,6 +61,7 @@ import {
   useAutoSize,
 } from './ui.tsx'
 import { SourcesRow, Transcript } from './Chat.tsx'
+import { WatchesPanel } from './watches/WatchesPanel.tsx'
 import { isActiveGoal } from '../shared/goals.ts'
 import { Composer } from './Composer.tsx'
 import { AccountMenu } from './Navigation.tsx'
@@ -394,6 +395,9 @@ function RoutineRow({ item }: { item: Routine }) {
           ? Bell
           : CalendarBlank
   const finished = !item.enabled && item.schedule.type === 'once' && item.schedule.at <= Date.now()
+  const latest = data.messages.findLast(
+    (m) => m.routine === item.id && m.role === 'assistant' && m.status === 'done',
+  )
   const zone = data.settings.timezone
   return (
     <div className="routine-entry">
@@ -402,6 +406,7 @@ function RoutineRow({ item }: { item: Routine }) {
         <span className="task-copy">
           <strong className="truncate">{item.title}</strong>
           <span className="task-excerpt">{scheduleText(item.schedule, zone)}</span>
+          {latest?.sourceWarning && <span className="task-excerpt">{latest.sourceWarning}</span>}
           {item.enabled && item.next && <span className="task-next">Next · {timeLabel(item.next, zone)}</span>}
         </span>
       </button>
@@ -636,7 +641,10 @@ export function Tasks() {
       )}
       <div className="task-list" key={tab}>
         {tab === 'Scheduled' ? (
-          <Scheduled query={filter} current={scoped} />
+          <>
+            <WatchesPanel query={filter} current={scoped} unresolved={view === 'open'} />
+            <Scheduled query={filter} current={scoped} />
+          </>
         ) : (
           <>
             {Object.entries(groups).map(([title, items]) => (

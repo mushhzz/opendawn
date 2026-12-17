@@ -10,8 +10,10 @@ import { registerWorkConnections } from './connectors/work-routes.ts'
 import { registerGoals, cancelGoal } from './goals/state.ts'
 import { registerQuiet } from './quiet.ts'
 import { registerWorkflows } from './workflows/index.ts'
+import { observeWatches, registerWatches } from './watches/index.ts'
 import { registerChatMemory } from './memory/routes.ts'
 import { suggestMail } from './mail-suggestions.ts'
+import { reviewUpdate } from './proactive/review.ts'
 import { searchRouter } from './browser/search.ts'
 import { handoffContext, assertQueuedHandoff } from './projects/handoff.ts'
 import { Inbox, inboxRouter } from './inbox.ts'
@@ -278,6 +280,7 @@ export function routes(app: Express, w: Worker) {
   registerGoals(api, w, (token) => webSearch.consumeResearch(token))
   registerQuiet(api, s, kit)
   registerWorkflows(api, s)
+  registerWatches(api, s, kit)
   registerChatMemory(api, s)
   api.post('/messages', (req, res) => {
     const { typed, ...c } = v.message.parse(req.body)
@@ -313,6 +316,7 @@ export function routes(app: Express, w: Worker) {
     if (!job || isRunning(original.status)) throw new AppError('This message can’t be retried.')
     if (job.mode === 'goal') throw new AppError('Use the goal card to resume or start a new goal.', 409)
     if (job.phone) throw new AppError('Send a new message from the phone to retry.', 409)
+    if (job.watchRequest) throw new AppError('Send a new message in chat to request this watch again.', 409)
     if (original.searchReading)
       throw new AppError('Select your search results again to review and share fresh excerpts.', 409)
     if (
@@ -739,10 +743,17 @@ export function routes(app: Express, w: Worker) {
   api.post('/sources', async (req, res) => {
     const { query, ...options } = v.source.parse(req.body)
     const opts = { ...options, timeZone: s.settings.timezone, limit: 50, signal: sourceSignal(res) }
-    res.json(query ? await kit.search(query, opts) : await kit.recent(opts))
+    const result = query ? await kit.search(query, opts) : await kit.recent(opts)
+    opts.signal.throwIfAborted()
+    observeWatches(s, result.items)
+    res.json(result)
   })
   api.post('/sources/detail', async (req, res) => {
-    res.json(await kit.detail(z.string().max(16384).parse(req.body.id), sourceSignal(res)))
+    const signal = sourceSignal(res)
+    const item = await kit.detail(z.string().max(16384).parse(req.body.id), signal)
+    signal.throwIfAborted()
+    observeWatches(s, [item])
+    res.json(item)
   })
   api.post('/approvals', (req, res) => {
     const d = z.object({ channel: v.id, action: reviewSchema }).parse(req.body)
@@ -761,6 +772,9 @@ export function routes(app: Express, w: Worker) {
   })
   api.post('/approvals/:id/suggest', async (req, res) => {
     res.json(await suggestMail(w, req.params.id, req.body, sourceSignal(res)))
+  })
+  api.post('/approvals/:id/evidence', async (req, res) => {
+    res.json(await reviewUpdate(w, req.params.id, req.body, sourceSignal(res)))
   })
   api.put('/approvals/:id', (req, res) => {
     const a = checkReview(s, req.params.id, v.revision.parse(req.body.updatedAt))

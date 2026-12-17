@@ -26,9 +26,18 @@ import {
   timeout,
 } from './common.ts'
 import { GoogleAuth } from './google-auth.ts'
-import { encodeMessage, parseMessage } from './mail.ts'
+import { encodeMessage } from './mail.ts'
+import {
+  canReply,
+  changedReply,
+  disconnectedReply,
+  gmailDetail,
+  gmailOriginal,
+  GmailReplyBlocked,
+  unavailableReply,
+} from './gmail-reply.ts'
 import { SourceParser } from './parser.ts'
-import { bounds, DATE, inRange, instant, type Search } from './time.ts'
+import { bounds, DATE, inRange, instant, mailSlice, type Search, validMailCursor } from './time.ts'
 
 const MAIL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages'
 const EVENTS = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
@@ -51,6 +60,8 @@ function id(value: unknown): string {
   )
   return value
 }
+
+export { id as googleId }
 
 function url(value: unknown): string | undefined {
   const link = URL.parse(stringValue(value))
@@ -88,7 +99,7 @@ function emailItem(connector: Connector, message: Data): SourceItem {
       .slice(0, 32)
       .map((value) => value.address || value.name),
     unread: Array.isArray(message.labelIds) && message.labelIds.includes('UNREAD'),
-    threadId: id(message.threadId || message.id),
+    threadId: message.threadId ? id(message.threadId) : undefined,
     sentByMe: Array.isArray(message.labelIds) && message.labelIds.includes('SENT'),
     promotion: Array.isArray(message.labelIds) && message.labelIds.includes('CATEGORY_PROMOTIONS'),
     inInbox:
@@ -99,6 +110,138 @@ function emailItem(connector: Connector, message: Data): SourceItem {
 
 function blockedMail(labels: unknown[]) {
   return ['TRASH', 'SPAM', 'DRAFT'].some((label) => labels.includes(label))
+}
+
+const threadFields = 'id,threadId,internalDate,labelIds'
+const threadError = 'Gmail could not verify the conversation.'
+
+function threadMessage(value: unknown) {
+  check(
+    record(value) &&
+      !value.error &&
+      typeof value.internalDate === 'string' &&
+      /^[1-9]\d{0,14}$/.test(value.internalDate) &&
+      Array.isArray(value.labelIds) &&
+      value.labelIds.every((label) => typeof label === 'string'),
+    threadError,
+    'provider',
+  )
+  return {
+    data: value,
+    key: id(value.id),
+    thread: id(value.threadId),
+    time: Number(value.internalDate),
+    labels: value.labelIds,
+  }
+}
+
+/** Project only dates, keys and labels during a send check. A watch may also read the same
+ * short metadata as Inbox. Reject incomplete conversations instead of reporting false quiet. */
+async function readThread(get: Get, anchor: ReturnType<typeof threadMessage>, watch: boolean) {
+  const target = new URL('https://gmail.googleapis.com/gmail/v1/users/me/threads/' + anchor.thread)
+  target.searchParams.set('format', 'metadata')
+  if (watch) for (const name of ['From', 'To', 'Subject']) target.searchParams.append('metadataHeaders', name)
+  target.searchParams.set(
+    'fields',
+    'id,messages(' + threadFields + (watch ? ',snippet,payload(headers)' : '') + ')',
+  )
+  const data = await readJson(await get(target), watch ? 2 * 1024 * 1024 : 128 * 1024)
+  check(
+    data.id === anchor.thread &&
+      !data.error &&
+      !data.nextPageToken &&
+      Array.isArray(data.messages) &&
+      data.messages.length <= 200,
+    threadError,
+    'provider',
+  )
+  const rows = data.messages.map(threadMessage)
+  const keys = new Set<string>()
+  for (const row of rows) {
+    check(!keys.has(row.key) && row.thread === anchor.thread, threadError, 'provider')
+    keys.add(row.key)
+    if (row.key === anchor.key) {
+      check(
+        row.time === anchor.time &&
+          !blockedMail(row.labels) &&
+          row.labels.includes('SENT') === anchor.labels.includes('SENT'),
+        threadError,
+        'provider',
+      )
+    }
+  }
+  check(keys.has(anchor.key), threadError, 'provider')
+  return rows
+}
+
+async function readMail(connector: Connector, key: string, get: Get) {
+  const data = await readJson(await get(gmailItemURL(key) + '?format=raw'), 8 * 1024 * 1024)
+  check(data.id === key && !data.error, threadError, 'provider')
+  const item = emailItem(connector, data)
+  check(typeof data.raw === 'string' && data.raw, 'The message content is unavailable.', 'missing')
+  const raw = Buffer.from(data.raw, 'base64url')
+  const eligible =
+    raw.length > 0 &&
+    raw.toString('base64url') === data.raw.replace(/={1,2}$/, '') &&
+    Array.isArray(data.labelIds) &&
+    data.labelIds.every((label) => typeof label === 'string') &&
+    !blockedMail(data.labelIds) &&
+    typeof data.internalDate === 'string' &&
+    /^[1-9]\d{0,14}$/.test(data.internalDate)
+  return { item: await gmailDetail(item, raw, eligible), data }
+}
+
+async function replyPayload(
+  connector: Connector,
+  action: Extract<ConnectorAction, { type: 'send_email' }>,
+  key: string | undefined,
+  get: Get,
+) {
+  const reply = action.reply!
+  try {
+    check(key && canReply(connector, reply.account), disconnectedReply, 'denied')
+    // Check the live mailbox with the exact credential used for the POST.
+    const profile = await readJson(
+      await get('https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress'),
+      4096,
+    )
+    check(
+      !profile.error && stringValue(profile.emailAddress).toLowerCase() === reply.account.toLowerCase(),
+      disconnectedReply,
+      'denied',
+    )
+    const { item, data } = await readMail(connector, key, get)
+    const current = gmailOriginal(item)
+    check(
+      current &&
+        current.threadId === reply.threadId &&
+        current.receivedAt === reply.receivedAt &&
+        current.revision === reply.revision,
+      changedReply,
+      'denied',
+    )
+    const anchor = threadMessage(data)
+    const rows = await readThread(get, anchor, false)
+    const position = rows.findIndex((row) => row.key === key)
+    check(
+      !rows.some(
+        (row, i) => row.key !== key && !row.labels.includes('DRAFT') && (i > position || row.time >= anchor.time),
+      ),
+      changedReply,
+      'denied',
+    )
+    return {
+      payload: { raw: encodeMessage(connector.name, action, current.headers), threadId: reply.threadId },
+      existing: new Set(rows.map((row) => row.key)),
+    }
+  } catch (error) {
+    if (error instanceof ConnectorError && (error.message === changedReply || error.message === disconnectedReply))
+      throw new GmailReplyBlocked(error.message, 'denied')
+    throw new GmailReplyBlocked(
+      'Gmail could not verify this reply. Nothing was sent. ' + unavailableReply,
+      'denied',
+    )
+  }
 }
 
 export function gmailItemURL(key: string) {
@@ -122,6 +265,37 @@ export function gmailLabels(data: Data, key: string) {
   return { historyId: data.historyId, inInbox: labels.includes('INBOX') }
 }
 
+/** Recheck a signed, previously incoming message before reading even its
+ * snippet. A removed Inbox label, a sent message or an expired item cannot
+ * supply context for scheduled preparation. */
+async function inboxReference(key: string, search: Search, get: Get): Promise<Data> {
+  const url = new URL(gmailItemURL(key))
+  url.searchParams.set('format', 'metadata')
+  url.searchParams.set('fields', 'id,internalDate,labelIds')
+  const mail = await readJson(await get(url), 8192)
+  const labels = mail.labelIds ?? []
+  check(
+    mail.id === key &&
+      !mail.error &&
+      typeof mail.internalDate === 'string' &&
+      /^[1-9]\d{0,14}$/.test(mail.internalDate) &&
+      Array.isArray(labels) &&
+      labels.every((label) => typeof label === 'string'),
+    'Gmail could not recheck an Inbox message.',
+    'provider',
+  )
+  const date = Number(mail.internalDate)
+  if (
+    !labels.includes('INBOX') ||
+    labels.includes('SENT') ||
+    blockedMail(labels) ||
+    date < search.from! ||
+    date >= search.until!
+  )
+    return {}
+  return { messages: [{ id: key }] }
+}
+
 async function messages(connector: Connector, search: Search, get: Get): Promise<SearchResult> {
   const { from, until } = bounds(search, 'mail')
   const terms = [
@@ -131,22 +305,47 @@ async function messages(connector: Connector, search: Search, get: Get): Promise
     until === undefined ? '' : 'before:' + Math.ceil(until / 1000),
   ]
   const request = new URL(MAIL)
-  request.searchParams.set('maxResults', String(Math.min(search.limit, 40)))
+  const limit = Math.min(search.limit, 40)
+  request.searchParams.set('maxResults', String(limit))
   request.searchParams.set('q', terms.filter(Boolean).join(' '))
-  const data = await readJson(await get(request))
+  if (search.mailPage?.cursor) request.searchParams.set('pageToken', search.mailPage.cursor)
+  const data = search.mailKey ? await inboxReference(search.mailKey, search, get) : await readJson(await get(request))
   const items: SourceItem[] = []
   const errors = new Set<string>()
   const page = collection(data.messages)
-  await pool(page.slice(0, 40), 4, async (entry) => {
+  if (search.mailPage)
+    check(!data.error && page.length <= limit, 'Gmail returned an invalid mail page.', 'provider')
+  const { rows, head, stopped } = mailSlice(search, page.slice(0, 40), (entry) => id(entry.id))
+  let next: string | undefined
+  if (search.mailPage && !stopped && data.nextPageToken !== undefined) {
+    check(
+      validMailCursor(data.nextPageToken) && data.nextPageToken !== search.mailPage.cursor,
+      'Gmail returned an invalid mail cursor.',
+      'provider',
+    )
+    next = data.nextPageToken
+  }
+  await pool(rows, 4, async (entry) => {
     search.signal?.throwIfAborted()
     try {
+      check(search.mailPage?.allowed?.() !== false, 'Background mail access changed.', 'denied')
       const metadata = new URL(MAIL + '/' + id(entry.id))
       metadata.searchParams.set('format', 'metadata')
       for (const name of ['From', 'To', 'Subject']) metadata.searchParams.append('metadataHeaders', name)
       const data = await readJson(await get(metadata))
+      if (search.mailPage)
+        check(
+          !data.error &&
+            data.id === entry.id &&
+            (data.labelIds === undefined ||
+              (Array.isArray(data.labelIds) && data.labelIds.every((v) => typeof v === 'string'))),
+          'Gmail could not verify a listed message.',
+          'provider',
+        )
       if (search.recent && Array.isArray(data.labelIds) && blockedMail(data.labelIds)) return
       const item = emailItem(connector, data)
-      if (search.includeSent && !item.inInbox && !item.sentByMe) return
+      if (search.mailKey && item.sentByMe) return
+      if ((search.mailPage || search.includeSent) && !item.inInbox && !(search.includeSent && item.sentByMe)) return
       if (inRange(item, search)) items.push(item)
     } catch (error) {
       search.signal?.throwIfAborted()
@@ -156,7 +355,8 @@ async function messages(connector: Connector, search: Search, get: Get): Promise
   return {
     items,
     errors: [...errors].map((message) => ({ connectorId: connector.id, message: 'Gmail: ' + message })),
-    truncated: Boolean(data.nextPageToken) || page.length > 40,
+    truncated: (!stopped && Boolean(data.nextPageToken)) || page.length > 40,
+    ...(search.mailPage && { mailPage: { head, next } }),
   }
 }
 
@@ -316,6 +516,7 @@ export class Google {
       entries.map(async ([name, run]) => {
         try {
           const value = await run(connector, search, get)
+          if (value.mailPage) results.mailPage = value.mailPage
           results.items.push(...value.items)
           results.errors.push(...value.errors)
           results.truncated ||= value.truncated
@@ -329,6 +530,32 @@ export class Google {
       }),
     )
     return results
+  }
+
+  async watchThread(
+    connector: Connector,
+    key: string,
+    signal: AbortSignal,
+    requireSent = false,
+  ): Promise<SearchResult> {
+    const get = this.#get(connector, signal)
+    const anchor = threadMessage(
+      await readJson(await get(gmailItemURL(key) + '?format=metadata&fields=' + threadFields), 4096),
+    )
+    check(
+      anchor.key === key && !blockedMail(anchor.labels) && (!requireSent || anchor.labels.includes('SENT')),
+      threadError,
+      'provider',
+    )
+    const rows = await readThread(get, anchor, true)
+    const items = rows
+      .filter((row) => !blockedMail(row.labels))
+      .sort((a, b) => b.time - a.time)
+      .map(({ data }) => {
+        check(record(data.payload) && Array.isArray(data.payload.headers), threadError, 'provider')
+        return emailItem(connector, data)
+      })
+    return { items, errors: [], truncated: false }
   }
 
   /** Check for any new activity in one thread. Do not retrieve recipients,
@@ -380,13 +607,7 @@ export class Google {
 
   async detail(connector: Connector, kind: SourceKind, key: string, signal?: AbortSignal): Promise<SourceItem> {
     const get = this.#get(connector, signal)
-    if (kind === 'mail') {
-      const data = await readJson(await get(MAIL + '/' + id(key) + '?format=raw'), 8 * 1024 * 1024)
-      const item = emailItem(connector, data)
-      check(typeof data.raw === 'string' && data.raw, 'The message content is unavailable.', 'missing')
-      const mail = await parseMessage(Buffer.from(data.raw, 'base64url'), item.date)
-      return { ...item, ...mail, date: item.date }
-    }
+    if (kind === 'mail') return (await readMail(connector, key, get)).item
     if (kind === 'event') {
       const [eventId, timeZone] = JSON.parse(key)
       const target = new URL(EVENTS + '/' + id(eventId))
@@ -417,8 +638,12 @@ export class Google {
     connector: Connector,
     action: Extract<ConnectorAction, { type: 'send_email' | 'create_event' }>,
     signal?: AbortSignal,
+    send?: { originalKey?: string; beforePost: () => void },
   ): Promise<ActionResult> {
-    const token = await this.auth.accessToken(connector, signal)
+    const token = await this.auth.accessToken(connector, signal).catch((error) => {
+      if (action.type === 'send_email' && action.reply) throw new GmailReplyBlocked(disconnectedReply, 'denied')
+      throw error
+    })
     const post = async (url: string, payload: Data) => {
       const result = await readJson(
         await request(
@@ -440,11 +665,42 @@ export class Google {
       return result
     }
     if (action.type === 'send_email') {
-      const data = await post(MAIL + '/send', { raw: encodeMessage(connector.name, action) })
-      return {
-        message: 'Gmail accepted the message for sending.',
-        id: id(data.id),
-        url: mailUrl(connector.name, id(data.threadId || data.id)),
+      const verified = action.reply
+        ? await replyPayload(connector, action, send?.originalKey, (url) =>
+            request(
+              url,
+              { signal: timeout(15_000, signal), headers: { Authorization: 'Bearer ' + token } },
+              'Gmail',
+            ),
+          )
+        : undefined
+      const payload = verified?.payload ?? { raw: encodeMessage(connector.name, action) }
+      if (verified && signal?.aborted) throw new GmailReplyBlocked(disconnectedReply, 'denied')
+      signal?.throwIfAborted()
+      send?.beforePost()
+      try {
+        const data = await post(MAIL + '/send', payload)
+        const messageId = id(data.id)
+        if (verified) {
+          check(
+            data.threadId === verified.payload.threadId && !verified.existing.has(messageId),
+            threadError,
+            'provider',
+          )
+        }
+        return {
+          message: action.reply
+            ? 'Gmail accepted the reply in the original conversation for sending.'
+            : 'Gmail accepted the message for sending.',
+          id: messageId,
+          url: mailUrl(connector.name, id(data.threadId || data.id)),
+        }
+      } catch (error) {
+        if (!action.reply) throw error
+        throw new ConnectorError(
+          'Gmail did not confirm the reply in the original conversation. It may have been sent. Check Sent in Gmail before taking any further action.',
+          'provider',
+        )
       }
     }
     const time = (value: string) =>

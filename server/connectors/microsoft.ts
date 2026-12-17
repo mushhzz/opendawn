@@ -15,15 +15,36 @@ import {
 } from './common.ts'
 import { MicrosoftAuth } from './microsoft-auth.ts'
 import { validMailbox } from './mail.ts'
-import { bounds, DAY, instant, type Search } from './time.ts'
+import { bounds, DAY, instant, mailSlice, type Search } from './time.ts'
 import { cleanText, collect, empty, label, timestamp } from './work-common.ts'
 
 const graph = 'https://graph.microsoft.com/v1.0/me/'
+const inbox = 'mailFolders/inbox/messages'
 const fields = {
   mail: 'id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,webLink',
   event: 'id,subject,start,end,isAllDay,isCancelled,organizer,attendees,location,bodyPreview,webLink',
 }
 type Kind = keyof typeof fields
+
+/** Graph's skip count can exceed the number of messages in a page.
+ * Extract only that count and rebuild the next request on the fixed Inbox endpoint. */
+function nextSkip(value: unknown, current = '0') {
+  const url = typeof value === 'string' && value.length <= 8192 ? URL.parse(value) : null
+  const offsets = url?.searchParams.getAll('$skip') ?? []
+  check(
+    url &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      (url.origin + url.pathname).toLowerCase() === (graph + inbox).toLowerCase() &&
+      offsets.length === 1 &&
+      /^[1-9]\d{0,9}$/.test(offsets[0]) &&
+      Number(offsets[0]) > Number(current),
+    'Outlook returned an invalid Inbox page.',
+    'provider',
+  )
+  return offsets[0]
+}
 
 function kind(value: SourceKind): value is Kind {
   return value === 'mail' || value === 'event'
@@ -174,7 +195,13 @@ export class Microsoft {
   }
 
   async #list(connector: Connector, service: Kind, search: Search): Promise<SearchResult> {
-    const params = new URLSearchParams({ $select: fields[service], $top: '80' })
+    const page = service === 'mail' ? search.mailPage : undefined
+    const top = page ? Math.min(search.limit, 80) : 80
+    const params = new URLSearchParams({ $select: fields[service], $top: String(top) })
+    if (page?.cursor) {
+      check(/^[1-9]\d{0,9}$/.test(page.cursor), 'Invalid Outlook mail cursor.')
+      params.set('$skip', page.cursor)
+    }
     const { from, until } = bounds(search, service)
     if (service === 'mail') {
       params.set('$orderby', 'receivedDateTime desc')
@@ -188,13 +215,15 @@ export class Microsoft {
       params.set('startDateTime', new Date(recent ? search.now - 14 * DAY : from!).toISOString())
       params.set('endDateTime', new Date(recent ? search.now + 45 * DAY : until!).toISOString())
     }
-    const path = service === 'mail' ? 'mailFolders/inbox/messages' : 'calendar/calendarView'
+    const path = service === 'mail' ? inbox : 'calendar/calendarView'
     const data = await this.#get(connector, path, params, search.signal)
     const result = empty()
-    check(Array.isArray(data.value) && data.value.length <= 80, 'Outlook returned an invalid list.', 'provider')
-    // Never use provider-supplied continuation URLs. A partial result is visible in the UI.
-    result.truncated = Boolean(data['@odata.nextLink'])
-    for (const row of data.value) {
+    check(Array.isArray(data.value) && data.value.length <= top, 'Outlook returned an invalid list.', 'provider')
+    const { rows, head, stopped } = mailSlice(search, data.value, (row) => key(row?.id))
+    const link = data['@odata.nextLink']
+    result.truncated = !stopped && Boolean(link)
+    if (page) result.mailPage = { head, next: result.truncated ? nextSkip(link, page.cursor) : undefined }
+    for (const row of rows) {
       const item = source(connector, service, row, search.timeZone)
       if (item) collect(result, item, search)
     }
@@ -207,6 +236,7 @@ export class Microsoft {
       if (!kind(service) || (search.kind && service !== search.kind)) continue
       try {
         const found = await this.#list(connector, service, search)
+        if (found.mailPage) result.mailPage = found.mailPage
         result.items.push(...found.items)
         result.truncated ||= found.truncated
       } catch (error) {

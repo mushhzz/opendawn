@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { accessSync, constants, lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -16,7 +16,7 @@ import { BINARY_EXTENSIONS, SourceParser } from './parser.ts'
 import { basicItem, check, clip, compact, ConnectorError, matches, singleLine, snippet } from './common.ts'
 import { parseMessage } from './mail.ts'
 import type { ConnectionStore } from './storage.ts'
-import { bounds, inRange, searchOptions, type Search } from './time.ts'
+import { bounds, inRange, mailSlice, searchOptions, type Search } from './time.ts'
 
 const TEXT_LIMIT = 1024 * 1024
 const BINARY_LIMIT = 8 * TEXT_LIMIT
@@ -199,10 +199,18 @@ export class Folders {
   }
 
   async search(connector: Connector, search: Search): Promise<SearchResult> {
+    if (search.mailKey) {
+      // Local .eml files must be parsed even for a snippet. Use the same
+      // signed-path and file checks as opening a citation, then drop the body.
+      const item = await this.detail(connector, 'mail', search.mailKey, search.signal)
+      delete item.body
+      return { items: inRange(item, search) ? [item] : [], errors: [], truncated: false }
+    }
     const root = this.#trusted(connector)
     const queue = ['']
     const parser = new SourceParser()
     const items: SourceItem[] = []
+    const mail: { path: string; position: string; size: number }[] = []
     const { signal, ...options } = search
     let remaining = SCAN_BYTES
     let entries = 0
@@ -239,6 +247,21 @@ export class Folders {
           const kind = sourceKind(path)
           if (!file.isFile() || !kind || (search.kind && search.kind !== kind)) continue
           try {
+            if (search.mailPage) {
+              // New imports can have old Date headers or preserved mtimes. Visit by
+              // filesystem change time, breaking ties without storing the path.
+              const stat = await lstat(this.#resolve(root, path), { bigint: true })
+              if (!stat.isFile() || stat.nlink !== 1n) continue
+              if (stat.size > BINARY_LIMIT) {
+                truncated = true
+                continue
+              }
+              const position =
+                String(stat.ctimeNs).padStart(24, '0') + '-' + createHash('sha256').update(path).digest('hex')
+              if (!search.mailPage.cursor || position < search.mailPage.cursor)
+                mail.push({ path, position, size: Number(stat.size) })
+              continue
+            }
             const { data, modified } = await this.#read(root, path, remaining)
             remaining -= data.length
             if (kind === 'event') {
@@ -268,10 +291,37 @@ export class Folders {
           }
         }
       }
+      let mailPage: SearchResult['mailPage']
+      if (search.mailPage) {
+        mail.sort((a, b) => (a.position > b.position ? -1 : a.position < b.position ? 1 : 0))
+        const { rows, head, stopped } = mailSlice(search, mail.slice(0, search.limit), (row) => row.position)
+        let consumed = 0
+        for (const row of rows) {
+          signal?.throwIfAborted()
+          if (row.size > remaining) break
+          try {
+            const { data, modified } = await this.#read(root, row.path, remaining)
+            remaining -= data.length
+            const item = await this.#text(connector, row.path, data, modified, parser, signal)
+            if (inRange(item, search)) {
+              delete item.body
+              items.push(item)
+            }
+          } catch {
+            signal?.throwIfAborted()
+            invalid++
+          }
+          consumed++
+        }
+        const more = consumed < rows.length || (!stopped && mail.length > search.limit)
+        mailPage = { head, next: more ? rows[consumed - 1]?.position : undefined, limited: truncated }
+        truncated ||= more
+      }
       this.#trusted(connector)
       return {
         items,
         truncated,
+        ...(mailPage && { mailPage }),
         errors: invalid
           ? [
               {

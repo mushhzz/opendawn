@@ -9,6 +9,7 @@ import type {
   GmailInboxRequest,
   GmailInboxProposal,
   GmailInboxResult,
+  GmailReply,
   GoogleAccess,
   McpInput,
   MicrosoftAccess,
@@ -29,9 +30,10 @@ import { check, ConnectorError, describe, pool, singleLine, timeout } from './co
 import { ensureFolder, Folders } from './folder.ts'
 import { MicrosoftAuth } from './microsoft-auth.ts'
 import { Microsoft } from './microsoft.ts'
-import { Google } from './google.ts'
+import { Google, googleId } from './google.ts'
 import { GoogleAuth } from './google-auth.ts'
 import { GmailInbox } from './gmail-inbox.ts'
+import { canReply, changedReply, disconnectedReply, GmailReplyBlocked, issuedReply } from './gmail-reply.ts'
 import { Mcp, mcpOrigins } from './mcp.ts'
 import type { McpImport, McpScan, McpSignInRequest } from '../../shared/mcp.ts'
 import { ConnectionStore } from './storage.ts'
@@ -156,6 +158,41 @@ export class Connectors {
   /** Only the manual Inbox route can prepare this review, after checking its displayed item. */
   proposeGmailInbox(input: GmailInboxRequest, signal?: AbortSignal): Promise<GmailInboxProposal> {
     return this.#inbox.propose(input, signal)
+  }
+
+  /** Server-only. The calling watch must first verify the approved same-channel receipt.
+   * The signed key carries no content. Check SENT with watchThread before using the message. */
+  sentMailSource(connectorId: string, sentId: string): string {
+    const account = this.#store.get(connectorId)
+    check(canReply(account, account.name), 'The original Gmail account is unavailable.', 'missing')
+    return this.#store.itemId({
+      id: googleId(sentId),
+      connectorId,
+      kind: 'mail',
+      source: account.name,
+      date: '',
+      title: '',
+      snippet: '',
+    })
+  }
+
+  /** Look up only the conversation identified by a server-signed Gmail source. */
+  async watchThread(sourceId: string, signal: AbortSignal, requireSent = false): Promise<SearchResult> {
+    signal.throwIfAborted()
+    const [id, kind, key] = this.#store.parseId(sourceId)
+    const account = this.#store.get(id)
+    check(
+      kind === 'mail' &&
+        account.kind === 'google' &&
+        account.sources.includes('mail') &&
+        account.google?.services.includes('gmail'),
+      'The original Gmail connection is unavailable.',
+      'missing',
+    )
+    const active = this.#signal(id, timeout(25_000, signal))
+    const result = await this.#google.watchThread(account, key, active, requireSent)
+    active.throwIfAborted()
+    return { ...result, items: result.items.map((item) => ({ ...item, id: this.#store.itemId(item) })) }
   }
 
   /** Only the local follow-up worker calls this, using an accepted send receipt. */
@@ -368,8 +405,18 @@ export class Connectors {
         if (!available(current)) return
         const signal = this.#signal(connectorId, deadline)
         const options = { ...search, signal }
+        if (search.mailPage?.recheck) {
+          const [owner, kind, key] = this.#store.parseId(search.mailPage.recheck)
+          check(
+            owner === connectorId && kind === 'mail' && (current.kind === 'folder' || current.kind === 'google'),
+            'The original Inbox message is unavailable.',
+            'missing',
+          )
+          options.mailKey = key
+        }
         const found = await this.#read(current, options)
         signal.throwIfAborted()
+        if (search.mailPage && found.mailPage) result.mailPage = found.mailPage
         result.truncated ||= found.truncated || found.items.length > search.limit
         result.items.push(...rank(found.items, search))
         result.errors.push(...found.errors)
@@ -393,8 +440,14 @@ export class Connectors {
     return result
   }
 
-  async detail(itemId: string, signal?: AbortSignal, background = false): Promise<SourceItem> {
+  async detail(
+    itemId: string,
+    signal?: AbortSignal,
+    background = false,
+    expectedKind?: SourceKind,
+  ): Promise<SourceItem> {
     const [id, kind, key] = this.#store.parseId(itemId)
+    check(expectedKind === undefined || kind === expectedKind, 'The selected source has the wrong type.', 'denied')
     const connector = this.#store.get(id)
     check(connector.sources.includes(kind), 'This source is no longer available.', 'missing')
     check(
@@ -428,8 +481,32 @@ export class Connectors {
     return { ...item, id: itemId }
   }
 
-  propose(input: ConnectorAction): ConnectorProposal {
+  #replyKey(connector: Connector, reply: GmailReply) {
+    const [id, kind, key] = this.#store.parseId(reply.sourceId)
+    check(id === connector.id && kind === 'mail' && connector.name === reply.account, changedReply, 'denied')
+    return key
+  }
+
+  propose(input: ConnectorAction, previous?: ConnectorProposal): ConnectorProposal {
     const connector = this.#store.get(input?.connectorId)
+    if (input.type === 'send_email' && input.reply) {
+      const key = this.#replyKey(connector, input.reply)
+      if (previous) {
+        this.#store.verify(previous)
+        const prior = previous.action
+        check(
+          prior.type === 'send_email' &&
+            prior.reply &&
+            JSON.stringify(prior.reply) === JSON.stringify(input.reply) &&
+            prior.connectorId === input.connectorId &&
+            prior.subject === input.subject &&
+            JSON.stringify(prior.to) === JSON.stringify(input.to) &&
+            !input.cc?.length,
+          changedReply,
+          'denied',
+        )
+      } else check(issuedReply(input, key), changedReply, 'denied')
+    }
     const proposal = propose(this.#apple.status(connector), input)
     if (connector.apple) proposal.appleGrant = this.#apple.authorization(connector)
     return { ...proposal, signature: this.#store.sign(proposal) }
@@ -440,6 +517,7 @@ export class Connectors {
     input: ConnectorProposal,
     approvalId: string,
     signal?: AbortSignal,
+    beforeSend?: () => void,
   ): Promise<ActionResult> {
     signal?.throwIfAborted()
     const proposal = structuredClone(input)
@@ -460,7 +538,18 @@ export class Connectors {
     const action = normalized.action
     const active = this.#signal(connector.id, signal)
     active.throwIfAborted()
-    this.#store.claim(proposal.id, singleLine(approvalId, 256, 'approval id'))
+    const approval = singleLine(approvalId, 256, 'approval id')
+    const reply = action.type === 'send_email' && action.reply
+    const originalKey = reply ? this.#replyKey(connector, reply) : undefined
+    // Competing reviews of one incoming message share a durable reservation. Wait until
+    // the read-only checks finish so a blocked review never consumes a send.
+    const claim = reply ? 'gmail-reply:' + reply.sourceId : proposal.id
+    let reserved = false
+    const reserve = () => {
+      this.#store.claim(claim, approval)
+      reserved = true
+    }
+    if (action.type !== 'send_email') reserve()
     try {
       let result: ActionResult
       if (connector.apple) result = await this.#apple.execute(connector, proposal, active)
@@ -470,12 +559,22 @@ export class Connectors {
         result = await this.#work.sendSlack(connector, action.body, active)
       else {
         check(action.type !== 'create_reminder', 'A reminder requires Apple Reminders.', 'denied')
-        result = await this.#google.execute(connector, action, active)
+        result = await this.#google.execute(connector, action, active, {
+          originalKey,
+          beforePost: () => {
+            if (reply) {
+              const current = this.#store.list().find((c) => c.id === connector.id)
+              if (!canReply(current, reply.account)) throw new GmailReplyBlocked(disconnectedReply, 'denied')
+            }
+            beforeSend?.()
+            reserve()
+          },
+        })
       }
-      this.#store.settle(proposal.id, 'succeeded')
+      this.#store.settle(claim, 'succeeded')
       return result
     } catch (error) {
-      this.#store.settle(proposal.id, 'failed')
+      if (reserved) this.#store.settle(claim, 'failed')
       if (error instanceof ConnectorError) throw error
       throw new ConnectorError('Could not confirm the action. Check the destination before retrying.', 'provider')
     }

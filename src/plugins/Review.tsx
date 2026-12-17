@@ -1,10 +1,10 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { CircleNotch, DownloadSimple, WarningCircle } from '@phosphor-icons/react'
+import { CircleNotch, Copy, DownloadSimple, WarningCircle } from '@phosphor-icons/react'
 import type { Approval } from '../../shared/app.ts'
 import type { Connector } from '../../shared/connectors.ts'
-import { Empty, IconButton, Modal, Segments, Switch } from '../ui.tsx'
+import { copyText, Empty, IconButton, Modal, Segments, Switch } from '../ui.tsx'
 import { useApp } from '../workspace.tsx'
-import { downloadDraft, type MailDraft } from './mailDraft.ts'
+import { downloadDraft, replyWarning, type MailDraft } from './mailDraft.ts'
 import {
   initialDraft,
   reviewAction,
@@ -47,6 +47,22 @@ function DestinationPicker({ draft, change }: { draft: Destination; change: Chan
   const available = connectors.filter((c) => c.actions.includes(draft.type))
   const current = available.find((c) => c.id === draft.connectorId)
   const mail = draft.type === 'send_email'
+  if (mail && (draft.reply || draft.replyBlocked)) {
+    const reason = replyWarning(draft, connectors)
+    return (
+      <div className="dp-destination">
+        <label className="field">
+          From
+          <input readOnly value={draft.reply?.account || 'Local draft'} />
+        </label>
+        {reason && (
+          <p className="form-note danger" role="status">
+            {reason}
+          </p>
+        )}
+      </div>
+    )
+  }
   function choose(connectorId: string) {
     if (draft.type === 'call_tool') change({ ...draft, connectorId, tool: '', args: '{}' })
     else change({ ...draft, connectorId })
@@ -111,22 +127,24 @@ function DestinationPicker({ draft, change }: { draft: Destination; change: Chan
 
 function EmailFields({ draft, change }: { draft: MailDraft; change: Change }) {
   const [cc, showCc] = useState(!!draft.cc)
+  const reply = !!(draft.reply || draft.replyBlocked)
   return (
     <>
       <div className="dp-mail-address">
         <label className="field">
           To
           <input
-            data-autofocus
+            readOnly={reply}
+            data-autofocus={!reply || undefined}
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="name@example.com"
+            placeholder={reply ? 'Sender unavailable' : 'name@example.com'}
             maxLength={8300}
             value={draft.to}
             onChange={(e) => change({ ...draft, to: e.target.value })}
           />
         </label>
-        {!cc && (
+        {!cc && !reply && (
           <button type="button" className="text-btn" onClick={() => showCc(true)}>
             Cc
           </button>
@@ -136,6 +154,7 @@ function EmailFields({ draft, change }: { draft: MailDraft; change: Change }) {
         <label className="field">
           Cc
           <input
+            readOnly={reply}
             spellCheck={false}
             autoCapitalize="none"
             placeholder="Separate addresses with commas"
@@ -149,6 +168,8 @@ function EmailFields({ draft, change }: { draft: MailDraft; change: Change }) {
         Subject
         <input
           maxLength={512}
+          readOnly={reply}
+          placeholder={reply ? 'No subject' : undefined}
           value={draft.subject}
           onChange={(e) => change({ ...draft, subject: e.target.value })}
         />
@@ -157,6 +178,7 @@ function EmailFields({ draft, change }: { draft: MailDraft; change: Change }) {
         Message
         <textarea
           aria-label="Message"
+          data-autofocus={reply || undefined}
           rows={8}
           maxLength={90000}
           placeholder="Write your message…"
@@ -165,9 +187,11 @@ function EmailFields({ draft, change }: { draft: MailDraft; change: Change }) {
         />
       </label>
       <p className="form-note">
-        {draft.connectorId
-          ? 'Review the sender and recipients in chat before sending.'
-          : 'This draft stays in OpenDawn. Select a Gmail account with send access to prepare it for sending.'}
+        {reply
+          ? 'You can edit the message. The original sender, recipient and subject stay fixed.'
+          : draft.connectorId
+            ? 'Review the sender and recipients in chat before sending.'
+            : 'This draft stays in OpenDawn. Select a Gmail account with send access to prepare it for sending.'}
       </p>
     </>
   )
@@ -575,7 +599,7 @@ function Fields({ draft, change }: { draft: Draft; change: Change }) {
 }
 
 function Editor({ props, approval }: { props: ReviewProps; approval?: Approval }) {
-  const { channel, data, mutate, go, open } = useApp()
+  const { channel, data, mutate, go, open, notice } = useApp()
   const [version] = useState(approval?.updatedAt)
   const [initial] = useState(() => initialDraft(props, data.settings.timezone, approval?.action))
   const [draft, setDraft] = useState(initial)
@@ -584,10 +608,18 @@ function Editor({ props, approval }: { props: ReviewProps; approval?: Approval }
   const [discard, setDiscard] = useState(false)
   const stale = version !== approval?.updatedAt
   const local = draft.type === 'send_email' && !draft.connectorId
-  const label = approval ? 'Save changes' : local ? 'Save draft' : 'Review in chat'
+  const reply = draft.type === 'send_email' && !!(draft.reply || draft.replyBlocked)
+  const saveLocal = draft.type === 'send_email' && !!draft.reply && !!replyWarning(draft, data.connectors)
+  const label = saveLocal
+    ? 'Save local draft'
+    : approval
+      ? 'Save changes'
+      : local
+        ? 'Save draft'
+        : 'Review in chat'
   const close = () => {
     if (busy) return
-    if (!stale && JSON.stringify(draft) !== JSON.stringify(initial)) setDiscard(true)
+    if ((!stale || reply) && JSON.stringify(draft) !== JSON.stringify(initial)) setDiscard(true)
     else open(null)
   }
   function change(next: Draft) {
@@ -626,10 +658,14 @@ function Editor({ props, approval }: { props: ReviewProps; approval?: Approval }
       setError(e instanceof Error ? e.message : 'Couldn’t download this draft.')
     }
   }
-  const warning = stale ? 'This request changed in another window. Reopen the latest review to continue.' : error
+  const warning = stale
+    ? reply
+      ? 'This reply changed. Copy or download your edits before reopening the latest review.'
+      : 'This request changed in another window. Reopen the latest review to continue.'
+    : error
   return (
     <Modal
-      title={labels[draft.type]}
+      title={reply ? 'Edit reply' : labels[draft.type]}
       close={close}
       className="dp-review"
       footer={
@@ -637,7 +673,7 @@ function Editor({ props, approval }: { props: ReviewProps; approval?: Approval }
           <div className="dp-confirm-discard">
             <p>Discard your changes?</p>
             <button className="btn" onClick={() => setDiscard(false)}>
-              Keep editing
+              {stale ? 'Back to draft' : 'Keep editing'}
             </button>
             <button className="btn destructive" onClick={() => open(null)}>
               Discard
@@ -652,6 +688,14 @@ function Editor({ props, approval }: { props: ReviewProps; approval?: Approval }
               </div>
             )}
             <div className="dp-review-buttons">
+              {reply && (
+                <IconButton
+                  icon={Copy}
+                  label="Copy reply text"
+                  onClick={() => copyText(draft.body, notice)}
+                  disabled={busy || !draft.body}
+                />
+              )}
               {draft.type === 'send_email' && (
                 <IconButton
                   icon={DownloadSimple}

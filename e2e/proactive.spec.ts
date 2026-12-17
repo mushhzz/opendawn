@@ -48,7 +48,9 @@ for (const width of [1280, 375])
       w.kit.detail = async (id) => rows.find((r) => r.id === id)!
       const original = w.stream
       w.stream = async function* (r) {
-        if (r.system.includes('Triage recent records'))
+        if (r.system.includes('Revise one unsent'))
+          yield JSON.stringify({ body: 'Thanks for the update. I understand the press is available.' })
+        else if (r.system.includes('Triage recent records'))
           yield JSON.stringify({
             actions: [
               {
@@ -96,5 +98,28 @@ for (const width of [1280, 375])
       await expect(page.locator('.task-detail .approval-card')).toContainText('ana@example.org')
       expect(s.all('tasks').filter((t) => t.finding)).toHaveLength(1)
       expect(s.all('approvals').map((a) => a.state)).toEqual(['pending'])
+      const card = page.locator('.task-detail .approval-card')
+      await expect(button(card, 'Choose account')).toHaveCount(0)
+      await expect(button(card, 'Connect Gmail')).toHaveCount(0)
+      rows.unshift({
+        ...first,
+        id: 'latest',
+        date: new Date(Date.now() + 1000).toISOString(),
+        snippet: 'The press is available.',
+      })
+      w.runRoutine(s.need('routines', 'checkin'), false)
+      w.kick()
+      await expect(card).toContainText('The press is available.')
+      const draft = s.all('approvals')[0]
+      await button(card, 'Preview update').click()
+      await expect(card).toContainText('Thanks for the update.')
+      expect(s.need('approvals', draft.id)).toEqual(draft)
+      await button(card, 'Use updated draft').click()
+      await expect(button(card, 'Preview update')).toHaveCount(0)
+      await expect(card).toContainText('Thanks for the update.')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      expect(s.need('approvals', draft.id).state).toBe('pending')
+      expect(s.need('approvals', draft.id).evidenceChange).toBeUndefined()
+      expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBeTruthy()
     },
   )

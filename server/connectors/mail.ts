@@ -1,6 +1,6 @@
-import PostalMime, { type Address } from 'postal-mime'
+import PostalMime, { addressParser, decodeWords, type Address, type Header } from 'postal-mime'
 import type { ConnectorAction, SourceItem } from '../../shared/connectors.ts'
-import { check, clip, compact, plain, snippet } from './common.ts'
+import { check, clip, compact, plain, singleLine, snippet } from './common.ts'
 
 function address(value: Address): string {
   if (value.group) return clip(value.group.slice(0, 32).map(address).join(', '), 500)
@@ -10,6 +10,7 @@ function address(value: Address): string {
 export async function parseMessage(
   data: Buffer,
   fallback: string,
+  readHeaders?: (headers: Header[]) => void,
 ): Promise<Pick<SourceItem, 'title' | 'body' | 'snippet' | 'date' | 'from' | 'to'>> {
   const mail = await PostalMime.parse(data, {
     maxNestingDepth: 24,
@@ -18,6 +19,7 @@ export async function parseMessage(
     maxRfc822NestingDepth: 3,
     maxForwardedAddresses: 128,
   })
+  readHeaders?.(mail.headers)
   const body = (mail.text || plain(mail.html || '')).replace(/\r\n?/g, '\n').trim()
   const date = Date.parse(mail.date || '')
   return {
@@ -68,13 +70,81 @@ function subjectHeader(subject: string): string {
   return words.map((part) => '=?UTF-8?B?' + Buffer.from(part).toString('base64') + '?=').join('\r\n ')
 }
 
-export function encodeMessage(from: string, action: Extract<ConnectorAction, { type: 'send_email' }>): string {
+const badHeader = 'Gmail could not verify the original message headers.'
+
+// Accept only complete RFC 5322 dot-atom IDs. Never interpolate an arbitrary header value
+// or synthesize a Message-ID from a Gmail message key.
+function messageId(value: string) {
+  const [left, right, extra] = value.slice(1, -1).split('@')
+  const dotAtom = (s: string) =>
+    s && s.split('.').every((atom) => /^[a-zA-Z0-9!#$%&'*+/=?^_\x60{|}~-]+$/.test(atom))
+  check(
+    value.length <= 980 &&
+      value.startsWith('<') &&
+      value.endsWith('>') &&
+      extra === undefined &&
+      dotAtom(left) &&
+      dotAtom(right),
+    badHeader,
+    'denied',
+  )
+  return value
+}
+
+export function replyHeaders(headers: Pick<Header, 'key' | 'value'>[]) {
+  const header = (key: string) => {
+    const found = headers.filter((h) => h.key === key)
+    check(found.length <= 1, badHeader, 'denied')
+    return found[0]?.value.trim()
+  }
+  const mailbox = (value: string) => {
+    const addresses = addressParser(value)
+    check(addresses.length === 1 && !addresses[0].group, badHeader, 'denied')
+    return validMailbox(addresses[0].address)
+  }
+  const sender = mailbox(header('from') || '')
+  const replyTo = header('reply-to')
+  check(replyTo === undefined || mailbox(replyTo).toLowerCase() === sender.toLowerCase(), badHeader, 'denied')
+  const subject = singleLine(decodeWords(header('subject') || ''), 512, 'subject')
+  const parent = messageId(header('message-id') || '')
+  const references = header('references')
+  const prior = header('in-reply-to')
+  // RFC 5322 §3.6.4. A single In-Reply-To can start the chain if References is absent.
+  const chain = references === undefined ? (prior === undefined ? [] : [prior]) : references.split(/[ \t]+/)
+  check(chain.length <= 200 && !chain.includes(parent), badHeader, 'denied')
+  return { sender, subject, parent, references: [...chain.map(messageId), parent] }
+}
+
+export function encodeMessage(
+  from: string,
+  action: Extract<ConnectorAction, { type: 'send_email' }>,
+  original?: ReturnType<typeof replyHeaders>,
+): string {
+  check(!!action.reply === !!original, badHeader, 'denied')
+  if (original) {
+    check(
+      action.reply?.account === from &&
+        action.to.length === 1 &&
+        action.to[0] === original.sender &&
+        !action.cc?.length &&
+        action.subject === original.subject &&
+        original.references.at(-1) === original.parent,
+      badHeader,
+      'denied',
+    )
+  }
   const encoded = Buffer.from(action.body.replace(/\r\n?|\n/g, '\r\n'), 'utf8').toString('base64')
   const headers = [
     'From: ' + validMailbox(from),
     'To: ' + action.to.map(validMailbox).join(',\r\n '),
     ...(action.cc?.length ? ['Cc: ' + action.cc.map(validMailbox).join(',\r\n ')] : []),
     'Subject: ' + subjectHeader(action.subject),
+    ...(original
+      ? [
+          'In-Reply-To: ' + messageId(original.parent),
+          'References: ' + original.references.map(messageId).join('\r\n '),
+        ]
+      : []),
     'Date: ' + new Date().toUTCString(),
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',

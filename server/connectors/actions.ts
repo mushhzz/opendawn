@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Connector, ConnectorAction, ConnectorProposal } from '../../shared/connectors.ts'
 import { check, ConnectorError, record, singleLine } from './common.ts'
 import { validMailbox } from './mail.ts'
+import { canReply, disconnectedReply } from './gmail-reply.ts'
 import { DATE, instant, zone } from './time.ts'
 import { appleProposal } from './apple-actions.ts'
 
@@ -170,8 +171,14 @@ export function propose(connector: Connector, input: ConnectorAction): Omit<Conn
       const cc = recipients(input.cc, true)
       const subject = singleLine(input.subject, 512, 'subject')
       const body = bodyText(input.body)
+      const reply = input.reply
+      if (reply) {
+        check(canReply(connector, reply.account), disconnectedReply, 'denied')
+        check(to.length === 1 && !cc?.length, 'Reply to the original sender only.', 'denied')
+      }
       const preview = [
         'From: ' + connector.name,
+        ...(reply ? ['Gmail reply to the message received ' + reply.receivedAt] : []),
         'To: ' + to.join(', '),
         ...(cc?.length ? ['Cc: ' + cc.join(', ')] : []),
         'Subject: ' + subject,
@@ -182,7 +189,7 @@ export function propose(connector: Connector, input: ConnectorAction): Omit<Conn
         ...base,
         title: 'Send email from ' + connector.name,
         preview,
-        action: { type, connectorId, to, cc, subject, body },
+        action: { type, connectorId, to, cc, subject, body, ...(reply && { reply }) },
       }
     }
     case 'create_event': {

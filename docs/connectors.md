@@ -72,9 +72,17 @@ Disconnect removes the local grant and stops subsequent use. It leaves the origi
 
 Use an explicit address list, for example “Draft an email to Sam <sam@example.org> cc priya@example.org saying ‘The venue is confirmed.’” OpenDawn fills **To** and **Cc** from your request. For a reply it can use a single identifiable sender from the original email. Model-suggested addresses are ignored. Names alone, complicated phrasing and quoted address lists can leave fields empty. Review every address and edit it if necessary. Bcc requires downloading the draft and adding private recipients in your mail app.
 
-For replies, OpenDawn can preselect only the original Gmail connection with send access. If the source is ambiguous, read-only, disconnected or replaced, the reply stays a local draft. For a new message you can specify the sender with “Draft an email from work@example.org to sam@example.org.” If several accounts can send and you leave the sender out, choose one in the editor.
+For a new message you can specify the sender with “Draft an email from work@example.org to sam@example.org.” If several accounts can send and you leave the sender out, choose one in the editor.
 
-To use a different account, choose **Edit**, select a Gmail account under **From**, then **Save changes**. Check the sender, recipients, subject and body in the updated review card. Only **Send** approves delivery. To keep the message local, choose **Local draft** under **From**. You can download an unsent `.eml` file without connecting an account.
+To change accounts on a new message, choose **Edit**, select a Gmail account under **From**, then **Save changes**. Check the sender, recipients, subject and body in the updated review card. Only **Send** authorizes submission to Gmail. To keep the message local, choose **Local draft** under **From**. You can download an unsent `.eml` file without connecting an account.
+
+### Replies in the original Gmail conversation
+
+Choose **Draft reply** on a received Gmail message. OpenDawn reads the original message and keeps the sending account, original sender and decoded subject fixed. You can edit the body and review it in chat. A reply goes to one sender. If the message lacks a usable Message-ID, has conflicting From and Reply-To addresses, needs additional recipients, or the original account lacks Gmail read and send permissions, the draft stays local. You can still edit the body, copy the draft or download an unsent file. A download carries the text and visible address fields. Open the original conversation in Gmail to reply manually.
+
+When you choose **Send**, OpenDawn checks the mailbox identity and reads the original message again. It compares the message content, thread and received time with the signed review, then checks the conversation for later mail, including your own sent messages. This last read requests only identifiers, dates and labels. If the original changed, another message arrived or the checks cannot finish, OpenDawn keeps the draft and stops. Review any flagged updates or request a new reply from the latest message. Saving changes never sends the reply.
+
+For a verified reply, OpenDawn sends Gmail the [original thread ID](https://developers.google.com/workspace/gmail/api/guides/threads) and includes [In-Reply-To and References](https://www.rfc-editor.org/rfc/rfc5322#section-3.6.4) from the original headers. Gmail must return a message ID and the same thread ID. Acceptance by Gmail does not establish delivery or a response. The thread can change between the last read and the send. If confirmation is missing or the thread differs, **check Sent in Gmail**. OpenDawn will not retry the submission or send another approval for the same incoming message on that connection.
 
 ### Optional Gmail archive and restore
 

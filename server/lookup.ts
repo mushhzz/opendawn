@@ -273,6 +273,7 @@ export async function sourcesFor(
   zone: string,
   signal: AbortSignal,
   includeSent = false,
+  mailAlreadyRead = false,
 ): Promise<Lookup> {
   const c = j.compose
   const none: SearchResult = { items: [], errors: [], truncated: false }
@@ -341,6 +342,7 @@ export async function sourcesFor(
   const now = Date.now()
   const results: SearchResult[] = []
   const fetchKind = async (kind: SourceKind, term: string) => {
+    if (brief && mailAlreadyRead && kind === 'mail') return none
     if (!available.has(kind)) return none
     const dateBound =
       kind === 'event' ||

@@ -59,6 +59,7 @@ import {
   scheduleText,
 } from '../shared/app.ts'
 import { useApp, useSmall } from './workspace.tsx'
+import { EvidenceReview } from './plugins/EvidenceReview.tsx'
 import {
   cx,
   ChannelMark,
@@ -200,7 +201,8 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
     pending && (action.type === 'send_email' || action.type === 'create_event')
       ? matchingRule(data.notes, action, data.settings.timezone)
       : undefined
-  const label = mail ? 'Email' : site ? 'Browser' : a.title
+  const label =
+    action.type === 'send_email' && action.reply ? 'Gmail reply' : mail ? 'Email' : site ? 'Browser' : a.title
   const content = mail ? action.body : a.preview
   const decide = async (decision: 'approve' | 'decline' | 'later' | 'undo') => {
     const result = await mutate<Approval>('/approvals/' + a.id + '/decide', { decision, updatedAt: a.updatedAt })
@@ -244,7 +246,7 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
             <strong>
               {a.evidenceChange.settled ? 'This may already be settled.' : 'New mail arrived about this draft.'}
             </strong>
-            <p>{a.evidenceChange.sources[0].snippet}</p>
+            <p>{a.evidenceChange.sources[0]?.snippet}</p>
             <SourcesRow items={a.evidenceChange.sources} />
           </div>
         )}
@@ -274,6 +276,12 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
             </button>
           )}
         </div>
+        {draft && action.replyBlocked && (
+          <p className="review-limit" role="status">
+            {action.replyBlocked}
+          </p>
+        )}
+        {pending && mail && a.evidenceChange && <EvidenceReview key={a.updatedAt} approval={a} />}
         {blocked && (
           <p className="review-limit" role="status">
             Blocked by your rule “{blocked.body}”{' '}
@@ -290,7 +298,7 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
             <button className="btn" onClick={() => open({ name: 'review', id: a.id })}>
               Edit
             </button>
-            {a.evidenceChange ? null : draft ? (
+            {a.evidenceChange || (draft && action.replyBlocked) ? null : draft ? (
               <button
                 className="btn primary"
                 onClick={() => open(gmail ? { name: 'review', id: a.id } : { name: 'plugins' })}
@@ -772,10 +780,10 @@ function LaunchCard({ m }: { m: Message }) {
         () => open({ name: 'plugins', id: link.type === 'plugins' ? link.id : undefined }),
       ],
       tasks: [
-        'Open tasks',
+        link.type === 'tasks' && link.tab ? 'View scheduled tasks' : 'Open tasks',
         ListChecks,
         () => {
-          setTasksTab('All')
+          setTasksTab(link.type === 'tasks' && link.tab ? link.tab : 'All')
           go({ view: 'tasks', channel: m.channel })
         },
       ],

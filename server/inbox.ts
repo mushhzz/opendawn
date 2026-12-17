@@ -5,6 +5,7 @@ import type { GmailInboxProposal, SourceItem } from '../shared/connectors.ts'
 import type { InboxGroup, InboxReview, InboxRow, InboxView } from '../shared/inbox.ts'
 import type { Connectors } from './connectors/index.ts'
 import { Store, AppError, short } from './store.ts'
+import { observeWatches } from './watches/engine.ts'
 
 const dataKey = 'inbox:resolved'
 const freshness = 10 * 60 * 1000
@@ -124,6 +125,7 @@ export class Inbox {
       signal: AbortSignal.timeout(30000),
     })
     if (generation !== this.generation) throw new AppError('Your inbox changed. Refresh to continue.', 409)
+    observeWatches(this.store, result.items)
     const accounts = new Map(this.kit.list().map((c) => [c.id, c]))
     const prior = latest(this.store)
     const rows: InboxRow[] = []

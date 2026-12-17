@@ -108,7 +108,7 @@ export type ChatLink =
   | { type: 'quickbooks' }
   | { type: 'docusign' }
   | { type: 'inbox' }
-  | { type: 'tasks' }
+  | { type: 'tasks'; tab?: 'Scheduled' }
   | { type: 'session'; id: string }
   | { type: 'newSession'; title?: string }
   | { type: 'import' }
@@ -304,7 +304,7 @@ export interface Routine extends Entity {
 export type ReviewAction =
   | ConnectorAction
   | { type: 'open_browser'; url: string }
-  | { type: 'draft_email'; to: string[]; subject: string; body: string; cc?: string[] }
+  | { type: 'draft_email'; to: string[]; subject: string; body: string; cc?: string[]; replyBlocked?: string }
 export interface Approval extends Entity {
   channel: string
   task?: string

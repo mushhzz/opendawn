@@ -28,6 +28,8 @@ import { nextDue, allDays } from './time.ts'
 
 export interface Job extends Entity {
   allowChatTools?: boolean
+  /** Only a typed desktop turn can request a conditional watch. */
+  watchRequest?: boolean
   /** Candidate destinations from the user's current, plain desktop message. */
   pluginScope?: import('./plugin-targets.ts').PluginScope
   compose: Compose

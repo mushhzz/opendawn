@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { Temporal } from '@js-temporal/polyfill'
-import type { SearchOptions, SourceItem } from '../../shared/connectors.ts'
+import type { MailBoundary, SearchOptions, SourceItem } from '../../shared/connectors.ts'
 import { check, ConnectorError } from './common.ts'
 
 export const DAY = 86_400_000
@@ -32,6 +33,9 @@ export function instant(value: unknown, timeZone: string): number {
 
 export interface Search {
   includeSent?: boolean
+  mailPage?: SearchOptions['mailPage']
+  /** Set by the connector engine after verifying a signed reference. */
+  mailKey?: string
   background?: boolean
   provider?: SearchOptions['provider']
   hubspotType?: SearchOptions['hubspotType']
@@ -60,6 +64,29 @@ export function searchOptions(query: string, options: SearchOptions, recent: boo
   const from = options.from === undefined ? undefined : instant(options.from, timeZone)
   const until = options.until === undefined ? undefined : instant(options.until, timeZone)
   check(from === undefined || until === undefined || from < until, 'End must be after the start.')
+  const page = options.mailPage
+  if (page)
+    check(
+      recent &&
+        options.background &&
+        kind === 'mail' &&
+        connectorId &&
+        from !== undefined &&
+        until !== undefined &&
+        (page.cursor === undefined || validMailCursor(page.cursor)) &&
+        (page.stop === undefined || validMailBoundary(page.stop)) &&
+        (page.recheck === undefined ||
+          (typeof page.recheck === 'string' &&
+            page.recheck &&
+            !page.cursor &&
+            !page.stop &&
+            !options.includeSent &&
+            limit === 1)) &&
+        Number.isInteger(page.keep) &&
+        page.keep >= 0 &&
+        page.keep <= limit,
+      'Invalid background mail page.',
+    )
   return {
     query: query.trim(),
     connectorId,
@@ -72,10 +99,47 @@ export function searchOptions(query: string, options: SearchOptions, recent: boo
     now: Date.now(),
     signal,
     background: options.background,
+    mailPage: page,
     includeSent: Boolean(options.includeSent && recent && options.background && kind === 'mail'),
     provider: options.provider,
     hubspotType: options.hubspotType,
   }
+}
+
+/** Provider cursors are opaque parameters. Never follow provider-supplied URLs. */
+export function validMailCursor(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_+./=~-]{1,2048}$/.test(value)
+}
+
+export function validMailBoundary(marker: MailBoundary) {
+  return (
+    /^[a-f0-9]{64}$/.test(marker.first) &&
+    /^[a-f0-9]{64}$/.test(marker.fingerprint) &&
+    Number.isInteger(marker.limit) &&
+    marker.limit > 0 &&
+    marker.limit <= 100
+  )
+}
+
+/** Stop before fetching unchanged metadata. Keep a small amount of context
+ * when there is a new reply, or the caller needs to refresh an open task. */
+export function mailSlice<T>(search: Search, records: T[], key: (row: T) => string) {
+  const page = search.mailPage
+  if (!page) return { rows: records, stopped: false }
+  const hashes = records.map((row) => createHash('sha256').update(key(row)).digest('hex'))
+  const head: MailBoundary | undefined = hashes.length
+    ? {
+        first: hashes[0],
+        fingerprint: createHash('sha256').update(hashes.join('')).digest('hex'),
+        limit: search.limit,
+      }
+    : undefined
+  let match = page.stop ? hashes.indexOf(page.stop.first) : -1
+  // A new message can be inserted below the first row, including when
+  // timestamps tie. Resume the scan if a comparable page has shifted.
+  if (match === 0 && page.stop?.limit === search.limit && page.stop.fingerprint !== head?.fingerprint) match = -1
+  const end = match < 0 ? records.length : Math.max(page.keep, match + (match > 0 ? 2 : 0))
+  return { rows: records.slice(0, end), stopped: match >= 0, head }
 }
 
 export function bounds(search: Search, kind: SourceItem['kind']): { from?: number; until?: number } {

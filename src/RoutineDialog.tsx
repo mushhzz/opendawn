@@ -88,6 +88,7 @@ function RoutineHistory({ item }: { item: Routine }) {
           <div>
             <strong>{timeLabel(m.createdAt, data.settings.timezone)}</strong>
             <p className="truncate">{m.error || m.activity || m.text.replace(/[*#]/g, '')}</p>
+            {m.sourceWarning && <p>{m.sourceWarning}</p>}
           </div>
           <CaretRight size={15} />
         </button>

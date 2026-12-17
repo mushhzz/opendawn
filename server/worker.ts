@@ -5,10 +5,12 @@ import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
 import { linkedFinding, readEvidence, verifySelection } from './proactive/evidence.ts'
 import { mailMonitor } from './proactive/monitor.ts'
+import { mailCoverage, type MailCoverage } from './proactive/coverage.ts'
+import { checkWatches, hasDueWatches, observeWatches, watchTurn } from './watches/index.ts'
 import { candidates, flagNewReplies, pendingPreparation, reconcile } from './proactive/state.ts'
 import { renderUpdate, historySummary } from './proactive/brief.ts'
 import { runGoal } from './goals/execute.ts'
-import { isRemote } from '../shared/goals.ts'
+import { isRemote, sameModel } from '../shared/goals.ts'
 import type { ModelConfig } from '../shared/providers.ts'
 import { expireGoals } from './goals/state.ts'
 import { answerPhone } from './companion/chat.ts'
@@ -169,6 +171,13 @@ export class Worker {
       }
     }
     this.kick()
+    if (!this.active.size && !s.liveJobs().length && hasDueWatches(s, now)) {
+      // A watch shares the model's capacity, shutdown and cancellation path.
+      // The engine records provider failures and schedules the next check.
+      void this.withModelPreview(settings.model, new AbortController().signal, (signal) =>
+        checkWatches(s, this.kit, this.stream, signal, now),
+      ).catch(() => {})
+    }
     recordHostTick(this)
   }
   runRoutine(r: Routine, manual = true) {
@@ -351,6 +360,13 @@ export class Worker {
         this.finish(j, { text })
         return
       }
+      if (j.watchRequest) {
+        const turn = await watchTurn(s, this.kit, j, this.stream, signal)
+        signal.throwIfAborted()
+        if (!turn) throw new AppError('Ask again in a regular chat to set up this watch.')
+        s.atomic(() => this.finish(j, turn(), 'done'))
+        return
+      }
       if (j.allowChatTools) {
         const connection =
           (await connectionTurn(s, this.kit, j, this.stream, signal)) ??
@@ -507,9 +523,18 @@ export class Worker {
       const linked = linkedFinding(s, j)
       if (linked?.evidence?.some((ref) => ref.outgoing) && !s.settings.sentMailBriefs)
         throw new AppError('This item used sent mail. Review your sent mail preference before continuing.')
-      let sources: Awaited<ReturnType<typeof sourcesFor>> = watch
-        ? await this.kit.recent({ kind: 'mail', timeZone: zone, signal, background: true, limit: 10 })
-        : await sourcesFor(this.kit, j, zone, signal, includeSent)
+      const paged = !isRemote(j.model) && (watch || digestJob)
+      const [mail, rest] = await Promise.all([
+        paged ? mailCoverage(s, this.kit, j, signal, includeSent, readStartedAt) : undefined,
+        watch ? undefined : sourcesFor(this.kit, j, zone, signal, includeSent, !!paged),
+      ])
+      let sources: Awaited<ReturnType<typeof sourcesFor>> = mail
+        ? {
+            items: [...mail.items, ...(rest?.items || [])],
+            errors: [...mail.errors, ...(rest?.errors || [])],
+            truncated: mail.truncated || !!rest?.truncated,
+          }
+        : rest!
       signal.throwIfAborted()
       if (linked) {
         const group = await readEvidence(s, this.kit, linked.sources, signal, readStartedAt, sources.items)
@@ -550,7 +575,9 @@ export class Worker {
       if (sources.errors.length || sources.truncated) {
         const message = sources.errors.length
           ? 'Some connected sources could not be read. This result may be incomplete.'
-          : 'Only a selection of matching results was used.'
+          : mail?.truncated
+            ? 'Some mail is still unchecked. I’ll continue at the next check.'
+            : 'Only a selection of matching results was used.'
         s.patch('messages', j.output, { sourceWarning: message })
       }
       if (sources.meeting === 'choose' || sources.meeting === 'none') {
@@ -583,10 +610,12 @@ export class Worker {
               (!i.sentByMe || i.inInbox || (includeSent && s.settings.sentMailBriefs)),
           ),
         }
-      if ((digestJob || watch) && !isRemote(j.model) && sources.items.length) {
-        await this.localUpdate(j, sources, checks, readStartedAt, signal)
+      observeWatches(s, sources.items)
+      if (mail && sources.items.length) {
+        await this.localUpdate(j, sources, checks, readStartedAt, signal, mail)
         return
       }
+      if (mail && sameModel(s.settings.model, j.model)) s.atomic(() => this.commitMail(j, mail, []))
       if (watch) {
         if (sources.errors.length) throw new AppError('I couldn’t read the connected mailbox. Check Plugins.')
         this.finish(j, {}, 'done', [], true)
@@ -950,12 +979,20 @@ export class Worker {
       })
     }
   }
+  private commitMail(j: Job, mail: MailCoverage, rows: SourceItem[]) {
+    const s = this.store
+    if (!mail.commit(rows) && !s.need('messages', j.output).sourceWarning)
+      s.patch('messages', j.output, {
+        sourceWarning: 'Some mail is still unchecked. I’ll continue at the next check.',
+      })
+  }
   private async localUpdate(
     j: Job,
     result: SearchResult,
     checks: Awaited<ReturnType<typeof checkQuiet>>,
     readStartedAt: number,
     signal: AbortSignal,
+    mail: MailCoverage,
   ) {
     const s = this.store
     const rows = candidates(s, j, result.items, Date.now())
@@ -966,7 +1003,7 @@ export class Worker {
     const current = this.backgroundItems(result.items, readStartedAt).filter(
       (i) => !i.sentByMe || i.inInbox || sent,
     )
-    if (!actions || current.length !== result.items.length) {
+    if (!actions || current.length !== result.items.length || !sameModel(j.model, s.settings.model)) {
       // A changed grant invalidates every model inference, including grouping.
       // Keep literal evidence only, with no second call or automatic draft.
       const tasks = s.all('tasks').filter((t) => t.channel === j.compose.channel)
@@ -1014,6 +1051,7 @@ export class Worker {
     s.atomic(() => {
       const now = Date.now()
       const changes = reconcile(s, j, current, rows, actions, now, outlook)
+      this.commitMail(j, mail, rows)
       const update = renderUpdate(s, j, current, changes, now)
       this.finish(j, update || { text: historySummary(changes) }, 'done', checks, !update)
       for (const { task: t, item: i } of pendingPreparation(s, j, current, outlook)) {
