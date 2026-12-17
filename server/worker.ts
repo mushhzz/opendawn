@@ -1278,13 +1278,14 @@ export class Worker {
         )
         return
       }
-      if (!current.length && (j.mode !== 'brief' || !openBriefTasks(s, j).length)) {
+      const relevant = current.filter((i) => !routineMail(i))
+      if (!relevant.length && (j.mode !== 'brief' || !openBriefTasks(s, j).length)) {
         const saved = withEarlierSuggestions(s, this.kit, j, current)
         this.finish(j, saved ?? {}, 'done', checks, !saved)
         return
       }
       const fallback =
-        j.mode !== 'brief' ? this.checkChanges(j, { ...result, items: current }, checks)?.items : current
+        j.mode !== 'brief' ? this.checkChanges(j, { ...result, items: relevant }, checks)?.items : relevant
       if (!fallback) return
       const seen = s.getMeta<Record<string, string>>('seen', {})
       for (const i of fallback) seen[i.id] = digest(i)
@@ -1292,7 +1293,7 @@ export class Worker {
       this.finish(
         j,
         {
-          ...withEarlierSuggestions(s, this.kit, j, fallback, localBrief(s, j, fallback)),
+          ...withEarlierSuggestions(s, this.kit, j, current, localBrief(s, j, fallback)),
           sourceWarning: 'I could only verify source excerpts on this pass.',
         },
         'done',

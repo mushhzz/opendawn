@@ -755,6 +755,37 @@ test('later mail flags an edited review once and preserves the wording, recipien
   assert.deepEqual(s.need('approvals', a.id), changed)
 })
 
+test('offline briefs hide routine context while still using it to suppress superseded suggestions', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { run, store: s, worker: w, set, findings } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  await run()
+  const original = findings()
+  assert.equal(original.length, 1)
+  w.stream = async function* () {
+    throw Error('Offline')
+  }
+  const receipt = mail('receipt', 'Urgent receipt for today', 'Payment received. No action needed.')
+  const request = mail('art', 'Tuesday artwork', 'Please approve the revised artwork today.')
+  const cancellation = mail('cancelled', 'Cedar print run', 'The order was cancelled. No reply needed.', {
+    threadId: finish.threadId,
+    date: new Date(now + 60000).toISOString(),
+  })
+  set([receipt], [])
+  assert.equal((await run()).internal, true)
+  set([receipt, cancellation, request], [])
+  const brief = await run('brief')
+  assert.match(brief.sourceWarning!, /excerpts/)
+  assert.deepEqual(
+    brief.sources?.map((i) => i.id),
+    [request.id],
+  )
+  assert.equal(brief.brief?.earlier, undefined)
+  assert.match(brief.text, /artwork/)
+  assert.doesNotMatch(brief.text, /receipt|print run|earlier suggestion/i)
+  assert.deepEqual(findings(), original)
+  assert.deepEqual(s.all('approvals'), [])
+})
+
 test('new mail in the tracked account holds a draft even when the model is offline', async (t) => {
   const { run, store: s, worker: w, set } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
   s.meta('preferences', { ...s.settings, prepare: true })

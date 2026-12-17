@@ -78,6 +78,8 @@ export interface BriefItem {
   source?: number
   message?: string
   task?: string
+  /** Only offer a shortcut for the exact suggestion described in this brief. */
+  taskUpdatedAt?: number
   status?: TaskStatus
 }
 export const taskViews = ['open', 'suggested', 'important', 'review', 'later', 'done', 'today', 'overdue'] as const
@@ -325,6 +327,10 @@ export interface Task extends Entity {
   sourceId?: string
   steps: { text: string; at: number }[]
   attachments?: string[]
+}
+/** A shortcut can start only the original suggestion, with no intervening mail to check. */
+export function hasStartSource(t: Task): t is Task & { finding: Finding; sourceId: string } {
+  return !!t.sourceId && !!t.finding && !t.finding.needsCheck && t.finding.sources[0]?.id === t.sourceId
 }
 export type Schedule =
   | { type: 'once'; at: number }

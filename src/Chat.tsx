@@ -55,6 +55,7 @@ import {
   type Artifact,
   type Citation,
   artifactLabels,
+  hasStartSource,
   taskDeadline,
   taskLabels,
   isRunning,
@@ -593,11 +594,12 @@ function BriefBody({ m }: { m: Message }) {
     .filter((t): t is Task => !!t)
   const earlier = (m.brief.earlier || []).flatMap(({ id, updatedAt }) => {
     const t = data.tasks.find((t) => t.id === id && t.channel === m.channel && t.updatedAt === updatedAt)
-    if (!t?.finding || t.status !== 'suggested' || t.finding.needsCheck) return []
+    if (!t || t.status !== 'suggested' || !hasStartSource(t)) return []
     return taskVisible(data, t) ? [t] : []
   })
   const start = async (task: Task) => {
-    if (await mutate('/tasks/' + task.id + '/start')) go({ view: 'task', channel: task.channel, id: task.id })
+    if (await mutate('/tasks/' + task.id + '/start', { updatedAt: task.updatedAt }))
+      go({ view: 'task', channel: task.channel, id: task.id })
   }
   return (
     <>
@@ -645,16 +647,22 @@ function BriefBody({ m }: { m: Message }) {
                   ) : (
                     <strong>{item.title}</strong>
                   )}
-                  {m.brief?.intro && task?.status === 'suggested' && task.finding && !task.finding.needsCheck && (
-                    <button
-                      type="button"
-                      className="brief-start"
-                      aria-label={'Start ' + task.title}
-                      onClick={() => start(task)}
-                    >
-                      Start
-                    </button>
-                  )}
+                  {m.brief?.intro &&
+                    task?.status === 'suggested' &&
+                    task.channel === m.channel &&
+                    task.updatedAt === item.taskUpdatedAt &&
+                    !isRemote(data.settings.model) &&
+                    taskVisible(data, task) &&
+                    hasStartSource(task) && (
+                      <button
+                        type="button"
+                        className="brief-start"
+                        aria-label={'Start ' + task.title}
+                        onClick={() => start(task)}
+                      >
+                        Start
+                      </button>
+                    )}
                   <span className="brief-detail">
                     {!m.brief?.intro && ' · '}
                     {item.detail}
@@ -902,9 +910,7 @@ function TaskListCard({ m }: { m: Message }) {
             t.updatedAt === updatedAt &&
             !isRemote(data.settings.model) &&
             (t.status === 'suggested' || t.status === 'later') &&
-            t.sourceId &&
-            t.finding &&
-            !t.finding.needsCheck
+            hasStartSource(t)
           const info = [
             taskLabels[t.status],
             t.priority && 'Important',

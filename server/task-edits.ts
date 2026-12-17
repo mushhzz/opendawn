@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { taskDeadline, type Task } from '../shared/app.ts'
+import { hasStartSource, taskDeadline, type Task } from '../shared/app.ts'
 import type { ModelRequest } from '../shared/providers.ts'
 import { enqueue, newTask } from './intent.ts'
 import { dataBlock } from './context.ts'
@@ -258,7 +258,7 @@ export function editChoices(
     title: positions ? undefined : t.title,
     status: t.status,
     due: t.due,
-    canStart: !!t.finding && !t.finding.needsCheck,
+    canStart: hasStartSource(t),
     mentioned: !!positions || links?.includes(t.id),
   }))
   const apply = () => {
@@ -309,12 +309,9 @@ export function editChoices(
         (change.action === 'update' && !due && !change.note) ||
         (change.action === 'complete' && due) ||
         (change.action === 'start' &&
-          (!live.finding ||
-            live.finding.needsCheck ||
-            !live.sourceId ||
+          (!hasStartSource(live) ||
             due ||
             change.note ||
-            live.finding.sources[0]?.id !== live.sourceId ||
             live.finding.sources.some(({ id }) => sources.has(id)) ||
             live.finding.threads.some((id) => threads.has(id)) ||
             /\b(?:don['’]t start|do not start|unstarted|without starting)\b/i.test(j.compose.text)))

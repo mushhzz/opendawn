@@ -1,4 +1,4 @@
-import { taskDeadline, taskLabels, type Message, type Task, type TaskList } from '../shared/app.ts'
+import { hasStartSource, taskDeadline, taskLabels, type Message, type Task, type TaskList } from '../shared/app.ts'
 import { isRemote } from '../shared/goals.ts'
 import type { ModelRequest } from '../shared/providers.ts'
 import type { Connectors } from './connectors/index.ts'
@@ -219,8 +219,7 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
     tasks.length <= maxLinkedStarts &&
     tasks.every(
       (t) =>
-        t.finding &&
-        !t.finding.needsCheck &&
+        hasStartSource(t) &&
         (!/\b(?:repl(?:y|ies)|respond|draft|responses?)\b/i.test(q) ||
           (t.finding.sources[0]?.kind === 'mail' && !['waiting', 'commitment'].includes(t.finding.kind))),
     ) &&

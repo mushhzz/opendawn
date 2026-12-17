@@ -6,6 +6,7 @@ import { agenda } from './structured.ts'
 import { visibleTasks, citation } from './context.ts'
 import { pendingFollowUps, supersededReviews } from './attention.ts'
 import { workBriefPolicy } from './memory/work.ts'
+import { routineMail } from './proactive/judgment.ts'
 
 /** A digest is a set of links to actual records. The model can rank and
  * choose excerpts, never write statuses, times, source IDs or quotations. */
@@ -26,7 +27,7 @@ function excerpts(items: SourceItem[], zone: string) {
   const out: Option[] = []
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' })
   items.forEach((item, i) => {
-    if (item.kind === 'event' || item.kind === 'tool') return
+    if (item.kind === 'event' || item.kind === 'tool' || routineMail(item)) return
     const title = short(item.title, 90)
     const due = item.due?.includes('T')
       ? new Date(item.due).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone })

@@ -502,6 +502,55 @@ test('an unrelated activity rules out a priority list even if the model recommen
   assert.deepEqual(reads, [])
 })
 
+test('catch-up cannot bury a new decision below a full page of stale and held suggestions', async (t) => {
+  const { s, items, selection, send, reads } = await fixture(t, 9)
+  const now = Date.now()
+  for (const [n, { task, row }] of items.entries()) {
+    const f = task.finding!
+    const old = n < 6
+    s.put('tasks', {
+      ...task,
+      priority: old,
+      due: undefined,
+      updatedAt: now + (old ? 100 : 0) - n,
+      finding: {
+        ...f,
+        observedAt: now - (old ? 7 * 86_400_000 : 1000 * n),
+        kind: n === 8 ? 'decision' : n === 6 ? 'waiting' : 'request',
+        ...(n < 3 && { needsCheck: { source: row, thread: 'pending' } }),
+      },
+    })
+  }
+  const before = s.all('tasks')
+  selection.view = 'next'
+  selection.intent = 'recommend'
+  const out = await send('What should I do first?')
+  assert.equal(out.taskList?.total, 9)
+  assert.equal(out.taskFocus?.id, items[8].task.id)
+  assert.equal(out.taskFocus?.position, 1)
+  assert.match(out.text, /asks for a decision/)
+  assert.equal(out.taskList?.rows[1].id, items[7].task.id)
+  assert.deepEqual(s.all('tasks'), before)
+  assert.deepEqual(reads, [])
+})
+
+test('an explicit list preserves numbers when its best available task is not the first', async (t) => {
+  const { s, items, send, selection, reads } = await fixture(t)
+  const [a, b, c] = items
+  s.patch('tasks', a.task.id, { finding: { ...a.task.finding!, needsCheck: { source: a.row, thread: 'newer' } } })
+  s.patch('tasks', b.task.id, { finding: { ...b.task.finding!, kind: 'waiting' } })
+  const list = await send('Show my suggested tasks')
+  assert.equal(list.taskList?.rows[0].id, a.task.id)
+  selection.view = 'next'
+  const pick = await send('Which of these should I tackle first?')
+  assert.deepEqual(pick.taskFocus, { ...list.taskList!.rows[2], position: 3 })
+  assert.match(pick.text, /#3/)
+  selection.actions = ['start']
+  selection.changes = [{ id: '3', action: 'start' }]
+  assert.deepEqual((await send('Go for it')).plan, [c.task.id])
+  assert.deepEqual(reads, [c.row.id])
+})
+
 test('a short acceptance starts only the offered task once, using structured arguments on local OpenAI', async (t) => {
   const { s, send, items, selection, reads, calls } = await fixture(t)
   s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'fixture' } })

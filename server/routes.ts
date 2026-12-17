@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { Store, entity, AppError } from './store.ts'
 import type { Worker } from './worker.ts'
 import { discoverProviders } from './providers/index.ts'
-import { isRunning, artifactKinds } from '../shared/app.ts'
+import { isRunning, artifactKinds, hasStartSource } from '../shared/app.ts'
 import { isRemote } from '../shared/goals.ts'
 import { nextTaskPage } from './task-list.ts'
 import { availableFindings } from './proactive/evidence.ts'
@@ -426,9 +426,7 @@ export function routes(app: Express, w: Worker) {
       req.body?.updatedAt !== undefined &&
       (t.updatedAt !== req.body.updatedAt ||
         !['suggested', 'later'].includes(t.status) ||
-        !t.finding ||
-        !t.sourceId ||
-        t.finding.needsCheck ||
+        !hasStartSource(t) ||
         isRemote(s.settings.model) ||
         !availableFindings(s, kit, [t], Date.now()).has(t.id))
     )

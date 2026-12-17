@@ -11,16 +11,9 @@ import { workBriefPolicy } from '../memory/work.ts'
 import { agenda } from '../structured.ts'
 import { zoned } from '../time.ts'
 import type { Job, Store } from '../store.ts'
-import { changedSince, dueTime, hash, revision } from './assess.ts'
+import { changedSince, hash, revision } from './assess.ts'
+import { rankedSuggestions } from './order.ts'
 import type { Changes } from './state.ts'
-
-function sortByPriority(a: Task, b: Task, zone: string) {
-  return (
-    Number(b.priority) - Number(a.priority) ||
-    (dueTime(a.due, zone) ?? Infinity) - (dueTime(b.due, zone) ?? Infinity) ||
-    b.updatedAt - a.updatedAt
-  )
-}
 
 /** A daily mail read may cover just one page of a backlog. Show saved
  * suggestions separately from fresh excerpts, including when only part of
@@ -62,11 +55,13 @@ export function withEarlierSuggestions(
   if (!pending.length) return update
   const allowed = availableFindings(s, kit, pending, now)
   const zone = s.settings.timezone
-  const earlier = workBriefPolicy(s, channel, j.model)
-    .rank(
-      pending.filter((t) => allowed.has(t.id)).sort((a, b) => sortByPriority(a, b, zone)),
-      (t) => t.finding!.sources,
-    )
+  const policy = workBriefPolicy(s, channel, j.model)
+  const earlier = rankedSuggestions(
+    pending.filter((t) => allowed.has(t.id)),
+    zone,
+    now,
+    (t) => policy.attention(t.finding!.sources),
+  )
     .slice(0, 3)
     .map(({ id, updatedAt }) => ({ id, updatedAt }))
   if (!earlier.length) return update
@@ -121,6 +116,13 @@ export function renderUpdate(
   const itemsById = new Map(rows.map((i) => [i.id, i]))
   const policy = workBriefPolicy(s, j.compose.channel, j.model)
   const evidence = (task: Task) => task.finding?.sources.map((i) => itemsById.get(i.id) || i) || []
+  // Reconciliation can hold a newly created suggestion again when another
+  // page contains newer mail in the same group. Use its final state here.
+  const current = (tasks: Task[]) =>
+    tasks.flatMap(({ id }) => {
+      const t = s.get('tasks', id)
+      return t?.channel === j.compose.channel && t.status === 'suggested' && t.finding ? [t] : []
+    })
   const pending = daily
     ? s
         .all('tasks')
@@ -130,11 +132,8 @@ export function renderUpdate(
             t.status === 'suggested' &&
             t.finding?.sources.every((i) => itemsById.has(i.id)),
         )
-    : changes.urgent
-  const ranked = policy.rank(
-    pending.toSorted((a, b) => sortByPriority(a, b, zone)),
-    evidence,
-  )
+    : current(changes.urgent)
+  const ranked = rankedSuggestions(pending, zone, now, (t) => policy.attention(evidence(t)))
   const visible = ranked.slice(0, 3)
   const events = calendarItems(
     s,
@@ -155,6 +154,7 @@ export function renderUpdate(
     return {
       title: t.title,
       task: t.id,
+      taskUpdatedAt: t.updatedAt,
       status: t.status,
       detail: due + t.summary + ' ' + nextStep(t),
       source: source || undefined,
@@ -181,9 +181,11 @@ export function renderUpdate(
   const shown = new Set(main.map((i) => i.task))
   const other = daily
     ? []
-    : policy.rank(
-        changes.added.filter((t) => !t.priority),
-        evidence,
+    : rankedSuggestions(
+        current(changes.added).filter((t) => !t.priority),
+        zone,
+        now,
+        (t) => policy.attention(evidence(t)),
       )
   const extra = new Set([
     ...ordered.slice(3).flatMap((i) => (i.task ? [i.task] : [])),

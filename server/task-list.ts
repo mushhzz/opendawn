@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  hasStartSource,
   taskDeadline,
   taskLabels,
   taskViews,
@@ -16,8 +17,9 @@ import { needsSources } from './lookup.ts'
 import { workPriorities } from './memory/work.ts'
 import { requestText } from './plugin-targets.ts'
 import { malformedChoice } from './providers/wire.ts'
-import { dueTime, hash } from './proactive/assess.ts'
+import { hash } from './proactive/assess.ts'
 import { availableFindings } from './proactive/evidence.ts'
+import { compareWork, workRank } from './proactive/order.ts'
 import { AppError, type Job, type Store } from './store.ts'
 import { activeChannel } from './memory/scope.ts'
 import { currentTaskRequest } from './task-selection.ts'
@@ -73,9 +75,10 @@ export function describeTask(t: Task, position: number, zone: string, recommend 
   ].filter(Boolean)
   const open = t.status === 'suggested' || t.status === 'later'
   const help =
-    f &&
     open &&
-    !f.needsCheck &&
+    f &&
+    hasStartSource(t) &&
+    (f.kind !== 'prepare' || workRank(t, zone, Date.now()).eligible) &&
     (f.kind === 'prepare'
       ? 'I can prepare a meeting agenda.'
       : f.kind === 'waiting'
@@ -139,8 +142,8 @@ export function taskPage(
   const ordered = tasks
     .flatMap((t) => {
       if (t.finding && !available.has(t.id)) return []
-      const due = dueTime(t.due, zone) ?? Infinity
-      const review = t.status === 'input' || t.status === 'review'
+      const rank = workRank(t, zone, now, t.finding && attention(t.finding.sources))
+      const { due, review } = rank
       if (
         (view === 'suggested' && t.status !== 'suggested') ||
         (view === 'later' && t.status !== 'later') ||
@@ -151,14 +154,19 @@ export function taskPage(
       )
         return []
       // Explicit list requests can still find quiet topics.
-      const promoted = t.finding && attention(t.finding.sources) === 'prioritize'
-      return [{ t, due, rank: (promoted ? 4 : 0) + (t.priority ? 2 : 0) + Number(review) }]
+      return [{ t, rank }]
     })
     .sort(
       (a, b) =>
         (view === 'done'
           ? (b.t.resolvedAt ?? b.t.updatedAt) - (a.t.resolvedAt ?? a.t.updatedAt)
-          : b.rank - a.rank || a.due - b.due || b.t.updatedAt - a.t.updatedAt) || a.t.id.localeCompare(b.t.id),
+          : view === 'open'
+            ? compareWork(a.rank, b.rank)
+            : Number(b.rank.promoted) - Number(a.rank.promoted) ||
+              Number(b.t.priority) - Number(a.t.priority) ||
+              Number(b.rank.review) - Number(a.rank.review) ||
+              a.rank.due - b.rank.due ||
+              b.rank.observed - a.rank.observed) || a.t.id.localeCompare(b.t.id),
     )
   const all = ordered.map(({ t: { id, updatedAt } }) => ({ id, updatedAt }))
   const total = all.length
@@ -422,7 +430,17 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
       tasks.map((item) => item.t),
       Date.now(),
     )
-    const first = tasks.find(({ t }) => !t.finding || allowed.has(t.id))
+    const attention = workPriorities(s, j.compose.channel, j.model)
+    const now = Date.now()
+    const first = tasks
+      .filter(({ t }) => !t.finding || allowed.has(t.id))
+      .map(({ t, position }) => ({
+        t,
+        position,
+        rank: workRank(t, s.settings.timezone, now, t.finding && attention(t.finding.sources)),
+      }))
+      .filter(({ rank }) => rank.eligible)
+      .sort((a, b) => compareWork(a.rank, b.rank))[0]
     if (!first)
       return (
         page ?? {
@@ -431,6 +449,7 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
         }
       )
     const pick = describeTask(first.t, first.position, s.settings.timezone, true)
+    if (first.rank.promoted) pick.text += ' It matches one of your work priorities.'
     return page ? { ...page, ...pick, text: page.text + ' ' + pick.text } : { ...pick, taskListOrigin: prior?.id }
   }
   if (selected.view === 'more') {
