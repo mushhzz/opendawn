@@ -14,8 +14,9 @@ The script reports the OS and WebKit versions. A successful run verifies the fol
 1. The production HTML and its same-origin connection policy load. The sidebar and composer have measurable layout in a detached web view. Eight inline SVG controls must have visible geometry at 18 by 18 pixels.
 2. The isolated native receiver stages the approved synthetic file **Finder review.txt** once. Replaying the approval fails. The test removes the attachment and verifies the outgoing message contains no files.
 3. The script enters a synthetic message through the composer and clicks Send. The server holds the final fragment until the web view displays the middle fragment. The fixture checks that the production event stream carried a reply frame and SQLite contains the completed response.
-4. The client opens and closes Settings, switches to Make and returns to the conversation with the final reply intact.
-5. The launcher’s URL policy rejects a different loopback port in memory. The live navigation delegate cancels an attempt to open an API endpoint as a document. The original chat stays loaded.
+4. **Settings → Plugins → Connect with OAuth** opens the OAuth tab. A simulated Google registration puts Gmail, Drive and Calendar in **Direct sign-in**. The check verifies that each hosted service has a labelled button with measurable width and Slack appears under **Requires app registration**. No sign-in starts.
+5. The client closes Plugins, switches to Make and returns to the conversation with the final reply intact.
+6. The launcher’s URL policy rejects a different loopback port in memory. The live navigation delegate cancels an attempt to open an API endpoint as a document. The original chat stays loaded.
 
 ## Isolation and cleanup
 

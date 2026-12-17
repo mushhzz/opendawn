@@ -140,6 +140,9 @@ test('Mac preferences use explicit gestures, handle login approvals and errors, 
     await expect(login).not.toBeChecked()
     await expect(area).toContainText('needs your approval')
     await page.setViewportSize({ width: 390, height: 790 })
+    // The login controls exist at both widths. Wait for the mobile Settings
+    // layout to replace the desktop sidebar before measuring the available space.
+    await expect(page.getByRole('dialog', { name: 'Settings' }).locator('.pref-back')).toBeVisible()
     await expect(area.getByRole('button', { name: 'Remove login item' })).toBeVisible()
     expect(await area.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     if (process.env.OPENDAWN_TEXT_AXE) {

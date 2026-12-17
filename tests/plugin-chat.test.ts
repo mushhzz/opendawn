@@ -79,6 +79,46 @@ test('chat opens the OAuth directory or a specific hosted setup without authoriz
   assert.equal(s.all('approvals').length, 0)
 })
 
+test('ordinary words, quoted examples and competing service names cannot silently redirect chat', async (t) => {
+  const { send, s, kit, p, calls } = await linear(t)
+  const server = kit.list().find((c) => c.kind === 'mcp')!
+  const list = [
+    server,
+    ...['Square', 'Resend', 'Work'].map((name) => ({ ...server, name, id: name, oauth: undefined })),
+  ]
+  for (const text of [
+    'What is the area in square feet?',
+    'What is a linear equation?',
+    'Check my linear regression.',
+    'Please resend the report',
+    'Please resend my email',
+    'What is the formula for my linear regression project?',
+    'Create a task for work',
+    "Write a story about 'Linear'",
+    'He said ‘search Linear’',
+  ]) {
+    assert.equal(pluginScope(text, []), undefined, text)
+    assert.equal(pluginScope(text, list), undefined, text)
+  }
+  for (const text of [
+    'Check if any Linear tickets are blocked',
+    'Show my open linear bugs',
+    'Find issues in linear',
+  ])
+    assert.equal(pluginScope(text, list)?.ids.length, 1, text)
+  for (const text of ['Add a task in Todoist to finish work', 'Create a Todoist task to buy granola'])
+    assert.equal(pluginScope(text, list)?.missing, 'todoist', text)
+  for (const text of ['Move the Linear issue to Todoist', 'Add a task in Todoist and Linear']) {
+    const reply = await send(text)
+    assert.match(reply.text, /multiple services/)
+    assert.equal(reply.link?.type, 'plugins')
+    assert.equal(reply.link.id, 'oauth')
+  }
+  assert.equal(s.all('approvals').length, 0)
+  assert.equal(calls.length, 0)
+  assert.ok(!p.log.includes('tools/call'))
+})
+
 test('only the current typed request and relevant schemas reach the model, a signed review runs nothing', async (t) => {
   const { p, id, calls, s, send } = await linear(t)
   s.addMessage({ channel, role: 'assistant', text: '- Private earlier list\n- Another private task' })

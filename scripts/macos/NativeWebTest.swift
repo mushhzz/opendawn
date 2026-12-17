@@ -13,6 +13,7 @@ private struct Fixture: Decodable {
     let prompt: String
     let middle: String
     let last: String
+    let hostedServices: Int
 }
 
 /// The view has no NSWindow. Test the production push-only file receiver with a
@@ -239,10 +240,41 @@ private final class WebCheck: NSObject, WKNavigationDelegate, WKUIDelegate {
         step("Settings", body: """
             const close = find('[role="dialog"] button[aria-label="Close dialog"]')
             if (!close || !find('.pref-nav[aria-label="Settings"]')) return false
-            close.click()
+            const plugins = [...document.querySelectorAll('.pref-nav-item')].find(b => b.textContent.trim().startsWith('Plugins'))
+            if (!plugins) return false
+            plugins.click()
             return true
             """) {
-            self.make()
+            self.oauthDirectory()
+        }
+    }
+
+    private func oauthDirectory() {
+        step("OAuth shortcut in Settings", body: """
+            const shortcut = [...document.querySelectorAll('.settings-plugin')].find(b => b.textContent.includes('Connect with OAuth'))
+            if (!shortcut || shortcut.getBoundingClientRect().width < 80) return false
+            shortcut.click()
+            return true
+            """) {
+            self.step("OAuth catalog in Plugins", body: """
+                const close = find('[role="dialog"] button[aria-label="Close plugins"]')
+                const active = find('.dp-filter-bar button[aria-pressed="true"]')
+                if (!close || active?.textContent.trim() !== 'OAuth') return false
+                const rows = [...document.querySelectorAll('.dp-grid .dp-hosted-mark')].map(mark => mark.closest('button'))
+                if (!rows.length || rows.length !== \(self.fixture.hostedServices)) return false
+                if (rows.some(b => !b || !b.textContent.trim() || b.getBoundingClientRect().width < 80)) return false
+                const groups = [...document.querySelectorAll('.dp-direct-group')]
+                const ready = groups.find(group => group.querySelector('h3')?.textContent === 'Direct sign-in')
+                const setup = groups.find(group => group.querySelector('h3')?.textContent === 'Requires app registration')
+                if (!ready || !setup?.textContent.includes('Slack')) return false
+                const direct = [...ready.querySelectorAll('button')].map(b => b.textContent)
+                if (!['Gmail', 'Google Drive', 'Google Calendar'].every(name => direct.some(text => text.startsWith(name)))) return false
+                close.click()
+                return true
+                """) {
+                print("PASS  Settings → Plugins opened OAuth with Google, all \(self.fixture.hostedServices) hosted services and registration options.")
+                self.make()
+            }
         }
     }
 

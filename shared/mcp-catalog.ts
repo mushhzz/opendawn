@@ -88,7 +88,7 @@ export const hostedMcp: HostedMcp[] = [
   {
     id: 'linear',
     name: 'Linear',
-    description: 'Projects, teams and issues',
+    description: 'Projects, teams, issues and bug tickets',
     url: 'https://mcp.linear.app/mcp',
     doc: 'https://linear.app/docs/mcp',
     scope: 'read',

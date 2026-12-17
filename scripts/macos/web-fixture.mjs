@@ -64,8 +64,12 @@ cpSync('dist/client', join(fixture, 'dist/client'), {
   },
 })
 process.chdir(fixture)
+// Exercise both registration states. The gate below rejects all sign-in requests.
+process.env.OPENDAWN_GOOGLE_CLIENT_ID = 'native-fixture.invalid'
+process.env.OPENDAWN_GOOGLE_CLIENT_SECRET = 'native-fixture-placeholder'
 const { application, listen } = await import('../../server/app.ts')
 const { mainId } = await import('../../shared/app.ts')
+const { hostedMcp } = await import('../../shared/mcp-catalog.ts')
 const secret = randomBytes(24).toString('hex')
 const prompt = 'This is a local native check. Please reply in two parts.'
 const first = 'Native reply has started.'
@@ -218,7 +222,16 @@ try {
   child = spawn(binary, [], { stdio: ['pipe', 'inherit', 'inherit'], timeout: 45000, killSignal: 'SIGKILL' })
   const exit = once(child, 'exit')
   child.stdin.on('error', () => {})
-  child.stdin.end(JSON.stringify({ port: Number(new URL(origin).port), secret, prompt, middle, last }))
+  child.stdin.end(
+    JSON.stringify({
+      port: Number(new URL(origin).port),
+      secret,
+      prompt,
+      middle,
+      last,
+      hostedServices: hostedMcp.length,
+    }),
+  )
   const [code, signal] = await exit
   if (rejected) throw Error('Native fixture request failed: ' + rejected)
   if (code !== 0) throw Error('WKWebView harness exited with ' + (signal || code) + '.')

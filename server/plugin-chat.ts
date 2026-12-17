@@ -120,6 +120,11 @@ export async function pluginTurn(
     return help(
       'More than one connection matches. Which account should I use? Include its connection name in your request.',
     )
+  if (kind === 'mcp' && !ids.length)
+    return {
+      text: 'You mentioned multiple services. Which one should I use first? I haven’t run any tools.',
+      link: { type: 'plugins', id: 'oauth', title: 'OAuth connections' },
+    }
   if (kind === 'slack' && !ids.length)
     return help(
       'Name one connected Slack channel with #channel. Posting requires “Send as me” on that connection. I haven’t sent anything.',
