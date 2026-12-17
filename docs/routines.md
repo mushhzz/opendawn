@@ -10,6 +10,8 @@ The model chooses the view from your question. OpenDawn gets the rows from your 
 
 Select **Show more tasks** or type “Show more” for the next page. Each page starts at 1. If the order or contents change between pages, OpenDawn starts from the top. A moved or deleted task leaves a gap in its old list.
 
+Ask “Which should I tackle first?” to see the highest-ranked available task on the current page. Ask “Why did you flag #2?” to see its status, any deadline and the saved excerpt for a source-linked suggestion. OpenDawn shows the earlier evidence without refreshing your mailbox. A follow-up like “Go ahead and start it” refers to the row you just inspected. A different conversation or a change to that row breaks the reference.
+
 Try “Mark #1 done”, “Save the second one for later” or “Move the deadline for #3 to Friday.” For a linked suggestion, choose **Start** or type “Start the second one.” OpenDawn prepares the original task and checks its linked sources. You review any draft before sending. If a row changed, ask for the list again. A group edit requires every selected row to be available and unstarted.
 
 After a local model suggests a list, try “Make the tasks” or “Save the first and last for later.” OpenDawn uses the latest eligible list in that chat. You can also name an earlier list. The saved tasks stay unstarted. To report progress, try “I finished the intake form.” Check the linked task in the reply to see what changed.

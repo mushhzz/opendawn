@@ -6,7 +6,7 @@ import { requestText } from './plugin-targets.ts'
 import { availableFindings } from './proactive/evidence.ts'
 import type { Job, Store } from './store.ts'
 import { editChoices, unstarted } from './task-edits.ts'
-import { latestList } from './task-list.ts'
+import { describeTask, latestList } from './task-list.ts'
 import { currentTaskRequest, taskIntent, taskSelection } from './task-selection.ts'
 import type { Stream } from './worker.ts'
 
@@ -24,7 +24,7 @@ const bareNumber =
 const context = new Set(
   (
     'a an the my this it that i we you me us and or of all both those these them on for as to with in from at by is was are were have has ' +
-    'task tasks item items suggestion suggestions one ones list number please pls now just already instead today tomorrow next later ' +
+    'task tasks item items suggestion suggestions one ones list number please pls now just already instead today tomorrow next later go ahead yes okay ok ' +
     'can could will would should do did done start begin work take care handle draft reply respond prepare response email mark ' +
     'save keep add make move update set change finish finished complete completed resolved resolve cross off date deadline due ' +
     'monday tuesday wednesday thursday friday saturday sunday morning afternoon noon tonight pm am'
@@ -44,8 +44,7 @@ function hasSubject(q: string) {
  * to #2" cannot fall through to an unscoped search for a recent email. */
 export function listReference(s: Store, channel: string, text: string) {
   const q = requestText(text)
-  if (q !== text.trim() || q.length > 600 || !q || /[@\n\r]|^(?:explain|teach|imagine|suppose|why|how)\b/i.test(q))
-    return
+  if (q !== text.trim() || q.length > 600 || !q || /[@\n\r]|^(?:teach|imagine|suppose)\b/i.test(q)) return
   const numbered =
     /#\s*\d|\b(?:item|task|number|no\.?)\s*\d|\b(?:first|second|third|fourth|fifth|sixth|last|\d+(?:st|nd|rd|th)) (?:one|task|item|suggestion)s?\b/i.test(
       q,
@@ -56,12 +55,12 @@ export function listReference(s: Store, channel: string, text: string) {
     (!operation.test(q) || !(q.match(position) || plural.test(q) || singular.test(q)) || hasSubject(q))
   )
     return
-  return latestList(s, channel)?.id
+  return latestList(s, channel)?.messageId
 }
 
 // Select the displayed positions before filtering by status. Reindexing an
 // editable subset could turn "finish #2" into a change to a different task.
-function positions(q: string, list: TaskList) {
+function positions(q: string, list: TaskList, focus?: Message['taskFocus']) {
   const { rows, total } = list
   const bare = bareNumber.exec(q)
   if (bare) return Number(bare[1]) > 0 && Number(bare[1]) <= rows.length ? [Number(bare[1])] : undefined
@@ -83,7 +82,15 @@ function positions(q: string, list: TaskList) {
     if (rows.length !== total || (/\bboth\b/i.test(q) && rows.length !== 2)) return
     return rows.map((_, i) => i + 1)
   }
-  if (singular.test(q) && rows.length === 1) return [1]
+  if (singular.test(q)) {
+    if (
+      focus &&
+      rows[focus.position - 1]?.id === focus.id &&
+      rows[focus.position - 1]?.updatedAt === focus.updatedAt
+    )
+      return [focus.position]
+    if (rows.length === 1) return [1]
+  }
 }
 
 function status(tasks: Task[], zone: string) {
@@ -103,14 +110,14 @@ function status(tasks: Task[], zone: string) {
 export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, stream: Stream, signal: AbortSignal) {
   const bound = latestList(s, j.compose.channel, j.input)
   const q = j.compose.text.trim().replaceAll('’', "'")
-  const reply = (value: Partial<Message>) => () => ({ ...value, command: true, taskListOrigin: j.taskListId })
+  const reply = (value: Partial<Message>) => () => ({ ...value, command: true, taskListOrigin: bound?.id })
   const stale = reply({
     text: 'That list or task changed. Ask for a fresh list before making changes. I left your tasks unchanged.',
   })
   const clarify = reply({ text: 'Which task number did you mean? I left your tasks unchanged.' })
   if (
     !bound ||
-    bound.id !== j.taskListId ||
+    bound.messageId !== j.taskListId ||
     !j.allowChatTools ||
     j.pluginScope ||
     j.task ||
@@ -120,7 +127,7 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
     !currentTaskRequest(s, j)
   )
     return stale
-  const indexes = positions(q, bound.list)
+  const indexes = positions(q, bound.list, bound.focus)
   if (!indexes?.length) return clarify
   const tasks: Task[] = []
   for (const n of indexes) {
@@ -131,17 +138,23 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
     tasks.push(t)
   }
   const current = () => {
-    if (!currentTaskRequest(s, j) || latestList(s, j.compose.channel, j.input)?.id !== bound.id) return false
+    if (!currentTaskRequest(s, j) || latestList(s, j.compose.channel, j.input)?.messageId !== bound.messageId)
+      return false
     const available = availableFindings(s, kit, tasks, Date.now())
     return tasks.every(
       (t) => s.get('tasks', t.id)?.updatedAt === t.updatedAt && (!t.finding || available.has(t.id)),
     )
   }
   if (!current()) return stale
-  const read = () => reply(status(tasks, s.settings.timezone))
+  const read = () =>
+    reply(
+      tasks.length === 1
+        ? describeTask(tasks[0], indexes[0], s.settings.timezone)
+        : status(tasks, s.settings.timezone),
+    )
   if (
     !operation.test(q) ||
-    /^(?:what|which|when|where|who|is|are|should|did|do i|have i|can i)\b/i.test(q) ||
+    /^(?:what|which|when|where|who|why|how|explain|describe|is|are|should|did|do i|have i|can i)\b/i.test(q) ||
     /\b(?:if|unless|never|not|without|don't|didn't|haven't|isn't|almost|nearly|partially|maybe|suppose|pretend|example|wish)\b/i.test(
       q,
     ) ||

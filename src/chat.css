@@ -943,6 +943,7 @@
 }
 .chat-task-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   min-height: 52px;
@@ -975,6 +976,21 @@
 .chat-task-list > .text-btn {
   align-self: flex-start;
   margin: 2px 0 7px;
+}
+.task-evidence {
+  flex-basis: 100%;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding: 9px 0 5px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.task-evidence small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-evidence p {
+  margin: 4px 0 10px;
 }
 .task-plan {
   display: flex;

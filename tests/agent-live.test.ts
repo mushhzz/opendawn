@@ -102,7 +102,11 @@ test(
         list.text,
       )
     }
-    assert.doesNotMatch(JSON.stringify(calls), /Cedar|Oriole|Alpine|Casey/)
+    const next = await send('What should I do first?')
+    assert.equal(next.taskFocus?.id, items[0].task.id, next.text)
+    const why = await send('Why did you flag #2?')
+    assert.equal(why.taskFocus?.id, items[1].task.id, why.text)
+    assert.doesNotMatch(JSON.stringify([calls, next, why]), /Cedar|Oriole|Alpine|Casey/)
     const update = await send('Save the first and third for later')
     assert.deepEqual(update.plan, [items[0].task.id, items[2].task.id], update.text)
     assert.deepEqual(reads, [])

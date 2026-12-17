@@ -97,6 +97,50 @@ test('the local list tool selects a view without receiving tasks, history, mail 
   assert.equal(s.all('approvals').length, 0)
 })
 
+test('why, what next and start it stay bound to the inspected position without copying mail into chat', async (t) => {
+  const { s, items, send, selection, calls, reads } = await fixture(t)
+  const list = await send('What have you already picked up that I need to deal with?')
+  selection.view = 'next'
+  const first = await send('Which one would you tackle first and why?')
+  assert.equal(first.taskFocus?.id, items[0].task.id)
+  assert.match(first.text, /important/)
+  assert.equal(first.taskListOrigin, list.id)
+  const details = await send('Why did you flag #2?')
+  assert.equal(details.taskListOrigin, list.id)
+  assert.deepEqual(details.taskFocus, { ...list.taskList!.rows[1], position: 2 })
+  assert.equal(details.command, true)
+  assert.equal(details.sources, undefined)
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify([details, calls]), /mail-2|Cedar|Casey|confirm the details/)
+  assert.deepEqual(reads, [])
+  selection.actions = ['start']
+  selection.changes = [{ id: '2', action: 'start' }]
+  const result = await send('Go ahead and start it')
+  assert.deepEqual(result.plan, [items[1].task.id])
+  assert.deepEqual(reads, [items[1].row.id])
+  assert.equal(s.all('jobs').filter((j) => j.task).length, 1)
+})
+
+test('losing a focused message or its source while the model selects an action invalidates the reference', async (t) => {
+  const { s, kit, send, selection, reads } = await fixture(t)
+  selection.actions = ['start']
+  selection.changes = [{ id: '2', action: 'start' }]
+  for (const remove of [true, false]) {
+    await send('Show my suggested tasks')
+    await send('What is the first one about?')
+    const focus = await send('What did they ask for on the second one?')
+    selection.duringEdit = () => {
+      if (remove) s.remove('messages', focus.id)
+      else kit.list = () => []
+    }
+    const result = await send('Start it')
+    assert.match(result.text, /changed/)
+    assert.equal(result.plan, undefined)
+    assert.deepEqual(reads, [])
+    assert.ok(s.all('jobs').every((j) => !j.task))
+  }
+})
+
 test('task views use workspace dates, real statuses and current channel only', (t) => {
   const s = workspace(t)
   s.meta('preferences', { ...s.settings, timezone: 'Australia/Melbourne', history: true })

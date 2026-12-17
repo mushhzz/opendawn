@@ -1,5 +1,13 @@
 import { z } from 'zod'
-import { taskViews, type Message, type TaskList, type TaskView } from '../shared/app.ts'
+import {
+  taskDeadline,
+  taskLabels,
+  taskViews,
+  type Message,
+  type Task,
+  type TaskList,
+  type TaskView,
+} from '../shared/app.ts'
 import { isRemote } from '../shared/goals.ts'
 import type { ModelRequest } from '../shared/providers.ts'
 import { supersededReviews } from './attention.ts'
@@ -42,7 +50,54 @@ export function latestList(s: Store, channel: string, before?: string) {
     source.role === 'assistant' &&
     source.taskList
   )
-    return { id: source.id, list: source.taskList }
+    return { id: source.id, messageId: m.id, list: source.taskList, focus: m.taskFocus }
+}
+
+/** The reader can see the linked evidence on the card. Keep excerpts out
+ * of the chat transcript, quoted replies and subsequent model requests. */
+export function describeTask(t: Task, position: number, zone: string, recommend = false): Partial<Message> {
+  const f = t.finding
+  const due = t.due && taskDeadline(t.due, zone)
+  const reasons = [
+    t.priority && 'It’s marked important.',
+    due && 'It’s due ' + due + '.',
+    t.status === 'review' && 'It’s ready for your review.',
+    t.status === 'input' && 'It needs your input.',
+  ].filter(Boolean)
+  const open = t.status === 'suggested' || t.status === 'later'
+  const help =
+    f &&
+    open &&
+    !f.needsCheck &&
+    (f.kind === 'prepare'
+      ? 'I can prepare a meeting agenda.'
+      : f.kind === 'waiting'
+        ? 'I can outline what you’re waiting for and suggest a follow-up.'
+        : f.kind === 'commitment'
+          ? 'I can outline the next steps for this commitment.'
+          : f.sources[0]?.kind === 'mail'
+            ? 'I can draft a reply for your review.'
+            : 'I can prepare the next steps.')
+  const lead = recommend
+    ? 'I’d start with #' + position + ' on this page.'
+    : 'Task #' + position + ' · ' + taskLabels[t.status] + '.'
+  const reason = f?.needsCheck
+    ? 'New mail needs a check before starting.'
+    : f && open
+      ? {
+          blocked: 'Someone is waiting on this work.',
+          decision: 'The message asks for a decision.',
+          request: 'I picked up a request for you.',
+          prepare: 'You have a meeting to prepare for.',
+          waiting: 'This was a follow-up you were waiting for.',
+          commitment: 'I picked up a commitment in your earlier message.',
+        }[f.kind]
+      : undefined
+  return {
+    text: [lead, ...reasons, reason, help].filter(Boolean).join(' '),
+    command: true,
+    taskFocus: { id: t.id, updatedAt: t.updatedAt, position },
+  }
 }
 
 // This is a read of the workspace. No mailbox refresh or model-generated
@@ -135,13 +190,14 @@ export function nextTaskPage(s: Store, kit: Pick<Connectors, 'list'>, id: string
   return s.addMessage({ channel, role: 'assistant', ...page })
 }
 
-const choice = z.strictObject({ view: z.enum([...taskViews, 'more', 'none']) })
+const choice = z.strictObject({ view: z.enum([...taskViews, 'more', 'next', 'none']) })
 const parameters = z.toJSONSchema(choice, { target: 'draft-7' })
 const description = [
   'Read existing OpenDawn tasks in this chat. Choose open for general attention, outstanding work, priorities or to-do lists.',
   'suggested means tasks already proposed or picked up by the assistant, including a short query like “suggested tasks?”.',
   'review means waiting for input or review. important means explicitly marked important. later means saved for later.',
   'today and overdue filter by deadline. done means resolved. more means the next page of an existing list.',
+  'next recommends one existing task to tackle first. Use next for “What should I do first?” or “Which is most urgent?” after a list.',
   'Choose none for new ideas, examples, advice, a specific named task, edits, hypothetical or unrelated requests.',
 ].join(' ')
 
@@ -155,7 +211,14 @@ function listTopic(text: string, previous?: TaskList) {
     /\b(?:this week|last week|past week|yesterday|scheduled tasks|remind me|show me how)\b/i.test(text)
   )
     return false
-  if (previous && /\b(?:more|rest|others|next page|remaining)\b/i.test(text)) return true
+  if (
+    previous &&
+    /\b(?:more|rest|others|next|remaining|most urgent|most important|first|tackle|focus on|prioriti[sz]e)\b/i.test(
+      text,
+    ) &&
+    /^(?:what|which|where|should|is|any|and|more|show|next|tell|give|can|could|please|the rest)\b/i.test(text)
+  )
+    return true
   return (
     /\b(?:tasks?|to[- ]?dos?|attention|priorit(?:y|ies)|action items?|pending|outstanding|overdue|on my (?:plate|list)|picked up|deal with|flagged|waiting (?:for|on) me|due today|my backlog)\b/i.test(
       text,
@@ -193,7 +256,8 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
   )
     return
   const raw = j.compose.text.trim()
-  const previous = latestList(s, j.compose.channel, j.input)?.list
+  const prior = latestList(s, j.compose.channel, j.input)
+  const previous = prior?.list
   if (!listTopic(raw, previous) || !currentTaskRequest(s, j)) return
   const system =
     'Classify this request. Call list_tasks once with the best view. Never answer the question yourself.'
@@ -250,6 +314,34 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
       command: true,
     }
   if (parsed.data.view === 'none') return
+  if (previous && latestList(s, j.compose.channel, j.input)?.messageId !== prior?.messageId)
+    return { text: 'The list changed. Ask for a fresh list.', command: true }
+  if (parsed.data.view === 'next') {
+    if (!previous) return taskPage(s, kit, j, 'open')
+    const tasks = previous.rows.flatMap(({ id, updatedAt }, n) => {
+      const t = s.get('tasks', id)
+      return t &&
+        t.channel === j.compose.channel &&
+        t.updatedAt === updatedAt &&
+        ['suggested', 'later', 'input', 'review'].includes(t.status) &&
+        !t.finding?.needsCheck
+        ? [{ t, position: n + 1 }]
+        : []
+    })
+    const allowed = availableFindings(
+      s,
+      kit,
+      tasks.map((item) => item.t),
+      Date.now(),
+    )
+    const first = tasks.find(({ t }) => !t.finding || allowed.has(t.id))
+    if (!first)
+      return {
+        text: 'I couldn’t verify an open task to recommend on this page. Ask for your current open tasks.',
+        command: true,
+      }
+    return { ...describeTask(first.t, first.position, s.settings.timezone, true), taskListOrigin: prior.id }
+  }
   if (parsed.data.view === 'more') {
     if (!previous) return
     if (previous.offset + previous.rows.length >= previous.total)

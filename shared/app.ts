@@ -177,6 +177,8 @@ export interface Message extends Entity, ToolLinks {
   taskList?: TaskList
   /** Replies to list items can refer back to the same numbered rows. */
   taskListOrigin?: string
+  /** Render the saved evidence only while this exact row is still available. */
+  taskFocus?: Pick<Task, 'id' | 'updatedAt'> & { position: number }
   goal?: import('./goals.ts').GoalCard
   webSources?: { title: string; url: string }[]
   sourceWarning?: string

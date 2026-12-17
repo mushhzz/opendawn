@@ -877,14 +877,20 @@ function LaunchCard({ m }: { m: Message }) {
 function TaskListCard({ m }: { m: Message }) {
   const { data, go, mutate } = useApp()
   const list = m.taskList
-  if (!list?.rows.length) return null
+  const focus = m.taskFocus
+  const rows = focus ? [focus] : list?.rows
+  if (!rows?.length) return null
   const latest = data.messages.findLast((row) => row.channel === m.channel && !row.internal)?.id === m.id
   return (
-    <div className="message-card chat-task-list" role="group" aria-label="Tasks in this chat">
+    <div
+      className="message-card chat-task-list"
+      role="group"
+      aria-label={focus ? 'Task details' : 'Tasks in this chat'}
+    >
       <ol>
-        {list.rows.map(({ id, updatedAt }, index) => {
+        {rows.map(({ id, updatedAt }, index) => {
           const t = data.tasks.find((t) => t.id === id && t.channel === m.channel && t.status !== 'archived')
-          const number = <span className="list-position">{index + 1}</span>
+          const number = <span className="list-position">{focus?.position ?? index + 1}</span>
           if (!t || !taskVisible(data, t))
             return (
               <li key={id}>
@@ -907,6 +913,7 @@ function TaskListCard({ m }: { m: Message }) {
           ]
             .filter(Boolean)
             .join(' · ')
+          const evidence = focus && t.updatedAt === updatedAt && t.finding
           return (
             <li key={id}>
               {number}
@@ -926,11 +933,18 @@ function TaskListCard({ m }: { m: Message }) {
                   Start
                 </Submit>
               )}
+              {evidence && (
+                <div className="task-evidence">
+                  <small>From the saved source{evidence.sources.length === 1 ? '' : 's'}</small>
+                  <p>{evidence.sources[0]?.snippet || t.summary}</p>
+                  <SourcesRow items={evidence.sources} />
+                </div>
+              )}
             </li>
           )
         })}
       </ol>
-      {latest && list.offset + list.rows.length < list.total && (
+      {latest && list && list.offset + list.rows.length < list.total && (
         <Submit className="text-btn" onClick={() => mutate('/messages/' + m.id + '/more-tasks')}>
           Show more tasks <CaretRight size={13} />
         </Submit>
@@ -1227,7 +1241,7 @@ export function Bubble({
         </div>
       )}
       {m.link && <LaunchCard m={m} />}
-      {m.taskList && <TaskListCard m={m} />}
+      {(m.taskList || m.taskFocus) && <TaskListCard m={m} />}
       {m.plan && <TaskPlan ids={m.plan} />}
       {m.goal && <GoalCardView message={m} card={m.goal} />}
       {suggestion &&
