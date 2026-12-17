@@ -83,7 +83,7 @@ export interface Finding {
   kind: FindingKind
   sources: Citation[]
   /** Parallel to sources. Hashes are used to recheck the exact grouped records. */
-  evidence?: { thread: string; revision: string }[]
+  evidence?: { thread: string; revision: string; outgoing?: boolean }[]
   /** Only a scheduled brief or check-in can consume this opt-in preparation. */
   prepareOnCheck?: boolean
   /** Account-scoped hashes let later replies update a suggestion in place. */

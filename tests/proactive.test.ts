@@ -452,3 +452,53 @@ test('extra suggestions carry forward within the draft limit but never run after
   assert.equal(s.need('tasks', todo[0].id).title, 'Edited')
   assert.equal(s.need('tasks', todo[1].id).status, 'archived')
 })
+
+test('starting a grouped decision reads linked evidence, keeps the original recipient and cites both records', async (t) => {
+  const print = { ...finish, body: 'Which finish do you prefer?' }
+  const costs = { ...second, body: 'Internal estimate $135. Matte fits. Order code CF9814.' }
+  const { store: s, worker: w, run, findings, calls } = await fixture(t, [print, costs], [decision])
+  const detail = w.kit.detail
+  const read: string[] = []
+  w.kit.detail = async (id, signal, background) => {
+    assert.ok(background)
+    read.push(id)
+    return detail(id, signal, background)
+  }
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  assert.deepEqual(read, ['ana', 'jo'])
+  assert.equal(calls.length, 2)
+  assert.match(JSON.stringify(calls[1].messages), /CF9814/)
+  assert.equal(findings().length, 1)
+  const [a] = s.all('approvals')
+  assert.equal(a.state, 'pending')
+  assert.equal(a.action.type, 'draft_email')
+  assert.deepEqual(a.action.to, ['ana@example.org'])
+  assert.deepEqual(
+    s
+      .all('messages')
+      .find((m) => m.approval === a.id)
+      ?.sources?.map((i) => i.id),
+    ['ana', 'jo'],
+  )
+})
+
+test('losing a supporting grant after the primary read aborts the whole grouped preparation without publishing', async (t) => {
+  const extra = { ...second, connectorId: 'other' }
+  const { store: s, worker: w, run, calls } = await fixture(t, [finish, extra], [decision])
+  w.kit.list = () => [account, { ...account, id: 'other' }]
+  const read = w.kit.detail
+  w.kit.detail = async (id, signal, background) => {
+    if (id === 'jo') w.kit.list = () => [account]
+    return read(id, signal, background)
+  }
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  assert.equal(calls.length, 1)
+  assert.equal(s.all('approvals').length, 0)
+  const job = s.all('jobs').find((j) => j.scheduledBy)
+  assert.equal(job?.state, 'error')
+  const message = s.need('messages', job!.output)
+  assert.equal(message.sources, undefined)
+  assert.doesNotMatch(JSON.stringify(message), /Cedar|gloss|Jo <|Ana </)
+})

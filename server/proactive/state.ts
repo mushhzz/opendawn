@@ -123,7 +123,11 @@ export function reconcile(
     const finding: Finding = {
       kind,
       sources: items.map(citation),
-      evidence: items.map((i) => ({ thread: thread(i), revision: revision(i) })),
+      evidence: items.map((i) => ({
+        thread: thread(i),
+        revision: revision(i),
+        outgoing: i.sentByMe && !i.inInbox,
+      })),
       prepareOnCheck: Boolean(s.settings.prepare && j.scheduled && j.routine),
       threads: [...new Set([...keys, ...(prior?.threads || [])])].slice(0, 8),
       observedAt,

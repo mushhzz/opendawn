@@ -2,6 +2,7 @@ import { chatTools } from './chat-tools.ts'
 import { connectionTurn } from './connection-tools.ts'
 import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
+import { linkedFinding, readEvidence, verifySelection } from './proactive/evidence.ts'
 import { mailMonitor } from './proactive/monitor.ts'
 import { candidates, pendingPreparation, reconcile } from './proactive/state.ts'
 import { renderUpdate, historySummary } from './proactive/brief.ts'
@@ -501,13 +502,24 @@ export class Worker {
       signal.throwIfAborted()
       const digestJob = j.mode === 'brief' || j.mode === 'checkin'
       const includeSent = Boolean(digestJob && !isRemote(j.model) && s.settings.sentMailBriefs)
+      const linked = linkedFinding(s, j)
+      if (linked?.evidence?.some((ref) => ref.outgoing) && !s.settings.sentMailBriefs)
+        throw new AppError('This item used sent mail. Review your sent mail preference before continuing.')
       let sources: Awaited<ReturnType<typeof sourcesFor>> = watch
         ? await this.kit.recent({ kind: 'mail', timeZone: zone, signal, background: true, limit: 10 })
         : await sourcesFor(this.kit, j, zone, signal, includeSent)
       signal.throwIfAborted()
+      if (linked) {
+        const group = await readEvidence(s, this.kit, linked.sources, signal, readStartedAt, sources.items)
+        sources = {
+          ...sources,
+          items: [...group, ...sources.items.filter((row) => !group.some((ref) => ref.id === row.id))],
+        }
+      }
       const automatic = !!(j.scheduled || j.scheduledBy || j.routine)
       const checkAutomatic = () => {
         signal.throwIfAborted()
+        if (linked) verifySelection(s, this.kit, j, linked, sources.items, readStartedAt)
         if (!automatic || digestJob || watch) return
         if (j.scheduledBy && !s.settings.prepare)
           throw new AppError('Automatic preparation was switched off. Start this task manually to continue.')
@@ -648,7 +660,7 @@ export class Worker {
         this.suggest(j, current)
         return
       }
-      const deferSources = automatic && sources.items.length > 0
+      const deferSources = (automatic || !!linked) && sources.items.length > 0
       if (sources.items.length) {
         this.activity(j, `Reviewing ${sources.items.length} source${sources.items.length === 1 ? '' : 's'}`)
         if (!deferSources) s.patch('messages', j.output, { sources: sources.items.map(citation) })
@@ -691,6 +703,9 @@ export class Worker {
       else if (sources.items.length)
         guide =
           'Ground facts in the provided items. Use [1], [2] etc. for relevant source numbers. Do not add a bibliography.'
+      if (linked && j.mode === 'action')
+        guide +=
+          ' Reply only to the first message. Use the other linked sources for context, including corrections, deadlines and dependencies. Do not disclose internal budgets, private comments or contact details from other conversations. Never invent a decision, a promise, or a completed step. If a decision is missing, acknowledge it is open.'
       if (j.research && file && c.kind === 'document') guide += ' ' + researchGuide(j.research, c.text, true)
       else if (webSources && file)
         guide +=
