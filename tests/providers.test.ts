@@ -45,14 +45,18 @@ interface Call {
   auth?: string
 }
 
-async function server(t: TestContext, respond: (res: ServerResponse, call: Call) => void) {
+async function server(
+  t: TestContext,
+  respond: (res: ServerResponse, call: Call) => void,
+  model = 'studio/vision',
+) {
   const calls: Call[] = []
   const http = createServer(async (request, response) => {
     let body = ''
     for await (const chunk of request) body += chunk
     const call = { path: request.url || '', body, auth: request.headers.authorization }
     calls.push(call)
-    if (call.path === '/v1/models') response.end(JSON.stringify({ data: [{ id: 'studio/vision' }] }))
+    if (call.path === '/v1/models') response.end(JSON.stringify({ data: [{ id: model }] }))
     else respond(response, call)
   })
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
@@ -511,4 +515,66 @@ test('local tools capture only a complete single function call, including split 
   }
   index = 1
   await assert.rejects(collect({ ...compatible, tools: [{ definition }] }), /Unexpected tool call/)
+})
+
+test('local Qwen receives the actual output contract and the task thinking preference', async (t) => {
+  const model = 'local/Qwen4-35B'
+  const calls = await server(
+    t,
+    (res) => res.end('data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}\n\n'),
+    model,
+  )
+  const jsonSchema = { type: 'object', additionalProperties: false, properties: {} }
+  const data: ModelRequest = {
+    ...compatible,
+    config: { provider: 'openai', model },
+    responseFormat: 'json',
+    jsonSchema,
+    thinking: false,
+  }
+  assert.deepEqual(await collect(data), ['{}'])
+  const body = JSON.parse(calls[1].body)
+  assert.deepEqual(body.response_format, {
+    type: 'json_schema',
+    json_schema: { name: 'opendawn', strict: true, schema: jsonSchema },
+  })
+  assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false })
+  await collect({ ...data, thinking: true })
+  assert.equal(JSON.parse(calls[3].body).chat_template_kwargs, undefined)
+})
+
+test('unsupported local options degrade individually on explicit validation errors only', async (t) => {
+  const model = 'qwen3.5'
+  const errors = ['Unknown argument chat_template_kwargs', 'Unsupported response_format.type json_schema']
+  const calls = await server(
+    t,
+    (res) => {
+      const error = errors.shift()
+      if (error) {
+        res.statusCode = 422
+        res.end(JSON.stringify({ error }))
+        return
+      }
+      res.end('data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}\n\n')
+    },
+    model,
+  )
+  const options: ModelRequest = {
+    ...compatible,
+    config: { provider: 'openai', model },
+    responseFormat: 'json',
+    thinking: false,
+    jsonSchema: { type: 'object' },
+  }
+  await collect(options)
+  assert.equal(calls.length, 4)
+  const [first, second, plain] = calls.slice(1).map((c) => JSON.parse(c.body))
+  assert.deepEqual(
+    second,
+    Object.fromEntries(Object.entries(first).filter(([key]) => key !== 'chat_template_kwargs')),
+  )
+  assert.deepEqual(plain, { ...second, response_format: { type: 'json_object' } })
+  errors.push('Private example exceeds context')
+  await assert.rejects(collect(options), /model rejected this request/)
+  assert.equal(calls.length, 6)
 })

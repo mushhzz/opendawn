@@ -67,9 +67,9 @@ export interface ModelRequest {
   signal?: AbortSignal
   /** Local servers use JSON object mode. For CLIs the prompt must request JSON. */
   responseFormat?: 'json'
-  /** Optional server-provided schema for Ollama's structured JSON mode. */
+  /** Optional server-provided schema for local structured output. */
   jsonSchema?: Record<string, unknown>
-  /** Ask a compatible Ollama model to think internally. Reasoning stays private. */
+  /** Request task-specific thinking on compatible local runtimes. */
   thinking?: boolean
   /** Maximum completion length for local servers, from 1 through 8192 tokens. */
   maxTokens?: number

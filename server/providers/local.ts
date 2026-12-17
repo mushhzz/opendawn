@@ -52,6 +52,34 @@ async function request(
     throw new ModelError(offline[provider])
   }
   if (!response.ok || !response.body) {
+    // Local OpenAI-compatible servers vary in support for constrained JSON
+    // and Qwen's template. Only remove an explicitly rejected option before
+    // generation. Never replay a stream, a tool result, or an unrelated error.
+    if (
+      provider === 'openai' &&
+      path === '/chat/completions' &&
+      response.body &&
+      [400, 422].includes(response.status)
+    ) {
+      const options = object(body)
+      const template = !!options.chat_template_kwargs
+      const schema = object(options.response_format).type === 'json_schema'
+      if (schema || template) {
+        let reason = ''
+        for await (const chunk of response.body) {
+          reason += Buffer.from(chunk).toString('utf8')
+          if (reason.length > 8192) break
+        }
+        signal.throwIfAborted()
+        if (template && /chat_template_kwargs|enable_thinking/i.test(reason)) {
+          const { chat_template_kwargs, ...plain } = options
+          return request(provider, path, signal, plain)
+        }
+        if (schema && /json[_ -]schema|response_format/i.test(reason))
+          return request(provider, path, signal, { ...options, response_format: { type: 'json_object' } })
+      } else await response.body.cancel()
+      throw new ModelError('The model rejected this request. Check its context size, image and JSON support.')
+    }
     // Some local Ollama backends reject format before generation. Only retry
     // that specific refusal on the same loopback server. streamModel still
     // requires valid JSON and the caller still validates its schema.
@@ -331,6 +359,8 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
   let name = '',
     args = ''
   const stream = await request('openai', '/chat/completions', signal, {
+    ...(requestData.thinking === false &&
+      /(?:^|[/:._-])qwen/i.test(model) && { chat_template_kwargs: { enable_thinking: false } }),
     ...(tools && {
       tools: tools.map((t) => ({ type: 'function', function: t.definition })),
       parallel_tool_calls: false,
@@ -338,7 +368,12 @@ async function* openai(requestData: ModelRequest, model: string, signal: AbortSi
     model,
     stream: true,
     max_tokens: maxTokens ?? 4096,
-    ...(responseFormat === 'json' ? { response_format: { type: 'json_object' }, temperature: 0.1 } : {}),
+    ...(responseFormat === 'json' && {
+      response_format: requestData.jsonSchema
+        ? { type: 'json_schema', json_schema: { name: 'opendawn', strict: true, schema: requestData.jsonSchema } }
+        : { type: 'json_object' },
+      temperature: 0.1,
+    }),
     messages: [
       { role: 'system', content: system },
       ...messages.map(({ role, content, images }) => ({
