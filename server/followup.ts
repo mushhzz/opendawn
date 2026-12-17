@@ -39,6 +39,30 @@ const question =
 const deny =
   /\b(?:do not|don['’]t|never|without|avoid|no need to)\s+(?:edit|updat|chang|rewrit|modify|touch|revis|us(?:e|ing)|alter)/i
 
+// A conversion names two different roles. Use the normal file classifier
+// for each, so "that proposal" cannot silently bind a recent spreadsheet.
+function conversionKinds(text: string, kindOf: (text: string) => ArtifactKind | undefined) {
+  if (/[\n:]/.test(text)) return // The request may supply its own content.
+  const forward = text.match(
+    /^(?:turn|convert|transform|adapt|repurpose|export)\s+([^.!?;]{1,100}?)\s+(?:into|as|to)\s+(.+)/i,
+  )
+  const parts =
+    forward ??
+    text.match(/^(?:create|make|write|draft|prepare|build)\s+([^.!?;]{1,100}?)\s+(?:from|using|based on)\s+(.+)/i)
+  if (!parts) return
+  const [, left, right] = parts
+  const source = (forward ? left : right).split(/[.!?,;]/, 1)[0].trim()
+  if (
+    !/^(?:this|that|these|those|the) (?:(?:revised|updated|last|previous|above|attached|original|current) )?\p{L}+(?: \p{L}+)?$/iu.test(
+      source,
+    )
+  )
+    return
+  const input = kindOf('Create ' + source)
+  const output = kindOf('Create ' + (forward ? right : left))
+  if (input && output) return { input, output }
+}
+
 /** Only resolve an implicit file against the immediately preceding visible
  * assistant turn in the same channel. A quoted message overrides recency. */
 export function followUp(
@@ -47,7 +71,8 @@ export function followUp(
   task: Task | undefined,
   kindOf: (text: string) => ArtifactKind | undefined,
   action: boolean,
-): Job['reference'] {
+  desktopChat = false,
+): Job['reference'] | 'missingFile' {
   if (
     c.browser ||
     c.intent === 'brief' ||
@@ -69,12 +94,20 @@ export function followUp(
     kindOf(text) === 'data'
   const dashboard =
     /\bdashboard\b/i.test(text) && !question.test(text) && !deny.test(text) && kindOf(text) === 'page'
+  const conversion = desktopChat && !action && !deny.test(text) ? conversionKinds(text, kindOf) : undefined
   const target =
-    c.kind || (chart ? 'data' : dashboard ? 'page' : convert ? kindOf('Create ' + convert) : undefined)
+    c.kind ||
+    conversion?.output ||
+    (chart ? 'data' : dashboard ? 'page' : convert ? kindOf('Create ' + convert) : undefined)
   const explicit = !!(c.artifact || c.quote || task?.artifact || task?.goal)
   // In "Write a new proposal and make it short", "it" is the new file.
   // Do not silently include the contents of a previous, unrelated file.
-  if ((!explicit || (task?.goal && !c.artifact && !c.quote)) && newRequest.test(text) && !useRecent.test(text))
+  if (
+    !conversion &&
+    (!explicit || (task?.goal && !c.artifact && !c.quote)) &&
+    newRequest.test(text) &&
+    !useRecent.test(text)
+  )
     return
   if (
     !explicit &&
@@ -87,7 +120,7 @@ export function followUp(
   const cellEdit = cellOperation.test(text)
   const quotedSwap =
     /^(?:replace|change) (?:all (?:occurrences of )?)?["“][^"”]+["”] (?:with|to) ["“][^"”]*["”][.!?]?$/i.test(text)
-  const ref = refers.test(text) || specific.test(text) || slideEdit || cellEdit || quotedSwap
+  const ref = !!conversion || refers.test(text) || specific.test(text) || slideEdit || cellEdit || quotedSwap
   if (!explicit && (c.attachments?.length || c.sourceId || !ref)) return
   let file: Artifact | undefined
   if (c.artifact) file = s.need('artifacts', c.artifact)
@@ -113,6 +146,11 @@ export function followUp(
       if (id) file = s.get('artifacts', id)
     }
   }
+  if (
+    conversion &&
+    (!file || (file.kind !== conversion.input && !(conversion.input === 'sheet' && file.kind === 'data')))
+  )
+    return 'missingFile'
   if (!file || !allowed(s, file.channel, c.channel)) return
   if (
     !explicit &&

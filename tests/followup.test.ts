@@ -74,6 +74,48 @@ test('follow-ups pin and query the actual document, create a version for edits a
   assert.match(request.messages.at(-1)!.content, /842/)
 })
 
+test('a direct conversion needs a matching current file, and an explicit quote can select an older versioned file', (t) => {
+  const s = workspace(t)
+  const original = s.all('tasks')
+  const ask = (text: string) => enqueue(s, { channel: mainId, text }, { desktopChat: true })
+  const missing = (text: string) => {
+    const m = ask(text)
+    assert.match(m.text, /reply to the message|attach/i, text)
+    assert.equal(m.task, undefined)
+    assert.equal(m.goal, undefined)
+    assert.equal(s.jobForMessage(m.id), undefined)
+  }
+  const convert = 'Turn that proposal into a 3-slide deck. Include the updated budget number.'
+  missing(convert)
+  const proposal = writeArtifact(s, { title: 'Film', kind: 'document', channel: mainId }, '# Film', 'you')
+  const receipt = s.addMessage({
+    role: 'assistant',
+    channel: mainId,
+    text: 'Ready',
+    artifact: proposal.id,
+    updatedAt: Date.now() - 91 * 60_000,
+  })
+  missing(convert)
+  s.addMessage({ role: 'assistant', channel: mainId, text: 'Updated', artifact: proposal.id })
+  s.addMessage({ role: 'assistant', channel: mainId, text: 'Unrelated turn.' })
+  missing(convert)
+  const sheet = writeArtifact(s, { title: 'Other', kind: 'sheet', channel: mainId }, 'Name,Count\nA,5', 'you')
+  for (const text of [convert, 'Make a presentation from that proposal.']) {
+    s.addMessage({ role: 'assistant', channel: mainId, text: 'Ready', artifact: sheet.id })
+    missing(text)
+  }
+  assert.deepEqual(s.all('tasks'), original)
+  assert.equal(s.all('jobs').length, 0)
+  const quoted = enqueue(s, { channel: mainId, text: convert, quote: receipt.id }, { desktopChat: true })
+  assert.deepEqual(s.jobForMessage(quoted.id)?.reference, { id: proposal.id, version: 1 })
+  s.addMessage({ role: 'assistant', channel: mainId, text: 'Here it is.', artifact: proposal.id })
+  const current = ask('Please turn the revised report into a presentation.')
+  assert.deepEqual(s.jobForMessage(current.id)?.reference, { id: proposal.id, version: 1 })
+  const fresh = ask('Turn this text into a deck: our presentation will cover three ideas.')
+  assert.equal(s.jobForMessage(fresh.id)?.mode, 'artifact')
+  assert.equal(s.jobForMessage(fresh.id)?.reference, undefined)
+})
+
 test('questions and conversions inside a task do not overwrite its original file', (t) => {
   const s = workspace(t)
   const item = writeArtifact(

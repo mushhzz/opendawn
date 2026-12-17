@@ -882,8 +882,16 @@ export function enqueue(
     const reference =
       opts.reference ||
       (!routed && !c.past && !opts.routine && !opts.scheduled && !opts.approvedUrl && !opts.objective && !direct
-        ? followUp(store, c, task, makeKind, Boolean(actionType(c)))
+        ? followUp(store, c, task, makeKind, Boolean(actionType(c)), desktopChat)
         : undefined)
+    if (reference === 'missingFile')
+      return finish(
+        store.addMessage({
+          channel: c.channel,
+          role: 'assistant',
+          text: 'I couldn’t match that request to a recent file. Reply to the message with the file or attach it here.',
+        }),
+      )
     if (reference) validateSelection(store, { ...c, artifact: reference.id })
     if (!goalThread && task?.sourceId && !c.sourceId) c.sourceId = task.sourceId
     const mode = routed

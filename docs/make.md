@@ -10,6 +10,8 @@ Drop a supported file onto Make or start from a file attached to a message. Revi
 
 A quote or an open file identifies the revision for a follow-up. A clear reference to the preceding assistant response in the same conversation can also select a recent file. An edit based on a stale revision fails if the file changed in the meantime. A conversion creates a separate file. Follow-up questions about the contents can leave the file unchanged.
 
+Try “Turn that proposal into a three-slide deck. Include the updated budget.” OpenDawn can use the proposal’s current revision directly. If a direct conversion names a file type that doesn’t match the latest result, chat asks for the source. Reply to the message with that file or attach it again.
+
 A clear follow-up such as “Make a chart from this CSV” can reuse the preceding upload within 90 minutes when history is enabled. Check the repeated attachment chip. The app requires attaching it again after a model change. An ordinary model reply can include selected data, so choose a local model before adding sensitive material.
 
 ## Precise edits
