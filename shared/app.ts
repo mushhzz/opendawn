@@ -179,6 +179,8 @@ export interface Message extends Entity, ToolLinks {
   taskListOrigin?: string
   /** Render the saved evidence only while this exact row is still available. */
   taskFocus?: Pick<Task, 'id' | 'updatedAt'> & { position: number }
+  /** The assistant explicitly offered to prepare this exact focused task. */
+  taskStartOffered?: true
   goal?: import('./goals.ts').GoalCard
   webSources?: { title: string; url: string }[]
   sourceWarning?: string

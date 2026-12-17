@@ -5,7 +5,7 @@ import type { Connectors } from './connectors/index.ts'
 import { requestText } from './plugin-targets.ts'
 import { availableFindings } from './proactive/evidence.ts'
 import type { Job, Store } from './store.ts'
-import { editChoices, unstarted } from './task-edits.ts'
+import { deferredStart, editChoices, maxLinkedStarts, unstarted } from './task-edits.ts'
 import { describeTask, latestList } from './task-list.ts'
 import { currentTaskRequest, taskIntent, taskSelection } from './task-selection.ts'
 import type { Stream } from './worker.ts'
@@ -15,10 +15,18 @@ const position =
   /#\s*(\d+)\b|\b(?:task|item|number|no\.?)\s*(\d+)\b|\b(\d+)(?:st|nd|rd|th)\b|\b(first|second|third|fourth|fifth|sixth|last)\b/gi
 const plural = /\b(?:both|them|these|those|all|the tasks|the suggestions)\b/i
 const singular = /\b(?:it|this|that)(?: one)?\b/i
+// Acceptance is scoped to one recent, explicit server-authored offer. An
+// acknowledgement after a list, reminder, review or another topic is inert.
+function acceptsOffer(q: string) {
+  const words = q.replace(/[\s,.!]+/g, ' ').trim()
+  return /^(?:(?:yes|yep|yeah|sure|okay|ok|please) )?(?:yes|yep|yeah|sure|okay|ok|go ahead|go for it|do it|proceed|let['’]s do it|sounds good)(?: please)?$/i.test(
+    words,
+  )
+}
 const operation =
-  /\b(?:start|begin|work on|take care of|handle|draft|reply|respond|prepare|mark|save|keep|add|make|move|update|change|set|finish(?:ed)?|complete[d]?|done|resolve[d]?|cross off|do)\b/i
-const bareNumber =
-  /^(?:(?:can|could|would|will) you |please )*(?:start|begin|mark|save|keep|finish|complete|do|handle)\s+(\d+)(?:\s+(?:done|for later|please|now))?[.!?]*$/i
+  /\b(?:start(?:ed)?|begin|work on|take care of|handle|draft|repl(?:y|ies)|respond|prepare|mark|save|keep|add|make|move|update|change|set|finish(?:ed)?|complete[d]?|done|resolve[d]?|cross off|do|go ahead|proceed)\b/i
+const bareNumbers =
+  /^(?:(?:can|could|would|will) you |please )*(?:start|begin|mark|save|keep|finish|complete|do|handle|draft (?:replies|responses) to)\s+(?:on )?(?:(?:items?|tasks?|numbers?) )?((?:#?\d+)(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+)#?\d+)*)(?:\s+(?:as done|done|for later))?(?:\s+(?:please|now|for me))?[.!?]*$/i
 // The intent model cannot verify a referent it hasn't seen. An ordinal
 // modifying a new subject ("start the second chapter") is not a selection.
 const context = new Set(
@@ -32,7 +40,7 @@ const context = new Set(
 )
 
 function hasSubject(q: string) {
-  if (bareNumber.test(q)) return false
+  if (bareNumbers.test(q)) return false
   const rest = q.replace(position, ' ').replace(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b/gi, ' ')
   return rest
     .toLowerCase()
@@ -45,34 +53,51 @@ function hasSubject(q: string) {
 export function listReference(s: Store, channel: string, text: string) {
   const q = requestText(text)
   if (q !== text.trim() || q.length > 600 || !q || /[@\n\r]|^(?:teach|imagine|suppose)\b/i.test(q)) return
+  const list = latestList(s, channel)
+  if (!list) return
+  if (acceptsOffer(q)) return list.offered ? list.messageId : undefined
   const numbered =
     /#\s*\d|\b(?:item|task|number|no\.?)\s*\d|\b(?:first|second|third|fourth|fifth|sixth|last|\d+(?:st|nd|rd|th)) (?:one|task|item|suggestion)s?\b/i.test(
       q,
     )
   if (
     !numbered &&
-    !bareNumber.test(q) &&
+    !bareNumbers.test(q) &&
+    !(q.match(position) && operation.test(q) && /\b(?:replies|responses)\b/i.test(q)) &&
+    !(list.offered && singular.test(q) && /\b(?:start(?:ed)?|begin|handle|prepare|proceed)\b/i.test(q)) &&
     (!operation.test(q) || !(q.match(position) || plural.test(q) || singular.test(q)) || hasSubject(q))
   )
     return
-  return latestList(s, channel)?.messageId
+  return list.messageId
 }
 
 // Select the displayed positions before filtering by status. Reindexing an
 // editable subset could turn "finish #2" into a change to a different task.
 function positions(q: string, list: TaskList, focus?: Message['taskFocus']) {
   const { rows, total } = list
-  const bare = bareNumber.exec(q)
-  if (bare) return Number(bare[1]) > 0 && Number(bare[1]) <= rows.length ? [Number(bare[1])] : undefined
-  const numbers = Array.from(q.matchAll(position), (m) => {
-    const word = m[4]?.toLowerCase()
-    return word === 'last' ? rows.length : word ? ordinals.indexOf(word) + 1 : Number(m[1] ?? m[2] ?? m[3])
-  })
+  const bare = bareNumbers.exec(q)
+  // Never silently turn a partially understood range or mixed enumeration
+  // into a single edit. A date or clock literal can still modify a deadline.
+  if (!bare) {
+    const leftovers = q.replace(position, '@')
+    if (
+      /@\s*(?:[-–—/]\s*|to\s+)@|@\s*(?:[-–—\/&+,]|and\b|to\b)\s*(?:and\s+)?\d|\d\s*(?:[-–—\/&+,]|and\b|to\b)\s*(?:and\s+)?@/i.test(
+        leftovers,
+      )
+    )
+      return
+  }
+  const numbers = bare
+    ? Array.from(bare[1].matchAll(/\d+/g), (m) => Number(m[0]))
+    : Array.from(q.matchAll(position), (m) => {
+        const word = m[4]?.toLowerCase()
+        return word === 'last' ? rows.length : word ? ordinals.indexOf(word) + 1 : Number(m[1] ?? m[2] ?? m[3])
+      })
   if (numbers.length) {
     if (
       numbers.some((n) => n < 1 || n > rows.length) ||
       new Set(numbers).size !== numbers.length ||
-      /\b(?:or|except|through|first (?:two|three|four|five)|last (?:two|three|four|five))\b|#\d+\s*[-–]/i.test(q)
+      /\b(?:or|except|through|first (?:two|three|four|five)|last (?:two|three|four|five))\b/i.test(q)
     )
       return
     if (numbers.length === 1 && /\b(?:both|all)\b/i.test(q)) return
@@ -127,7 +152,9 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
     !currentTaskRequest(s, j)
   )
     return stale
-  const indexes = positions(q, bound.list, bound.focus)
+  const accepts = acceptsOffer(q)
+  if (accepts && !bound.offered) return stale
+  const indexes = positions(accepts ? 'it' : q, bound.list, bound.focus)
   if (!indexes?.length) return clarify
   const tasks: Task[] = []
   for (const n of indexes) {
@@ -138,7 +165,8 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
     tasks.push(t)
   }
   const current = () => {
-    if (!currentTaskRequest(s, j) || latestList(s, j.compose.channel, j.input)?.messageId !== bound.messageId)
+    const latest = latestList(s, j.compose.channel, j.input)
+    if (!currentTaskRequest(s, j) || latest?.messageId !== bound.messageId || (accepts && !latest.offered))
       return false
     const available = availableFindings(s, kit, tasks, Date.now())
     return tasks.every(
@@ -153,9 +181,8 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
         : status(tasks, s.settings.timezone),
     )
   if (
-    !operation.test(q) ||
     /^(?:what|which|when|where|who|why|how|explain|describe|is|are|should|did|do i|have i|can i)\b/i.test(q) ||
-    /\b(?:if|unless|never|not|without|don't|didn't|haven't|isn't|almost|nearly|partially|maybe|suppose|pretend|example|wish)\b/i.test(
+    /\b(?:if|unless|never|not|without|don't|didn't|haven't|isn't|can't|won't|wouldn't|shouldn't|couldn't|almost|nearly|partially|maybe|suppose|pretend|example|wish)\b/i.test(
       q,
     ) ||
     (q.endsWith('?') && !/^(?:(?:can|could|would|will) you|please)\b/i.test(q))
@@ -166,46 +193,51 @@ export async function taskReferenceTurn(s: Store, kit: Connectors, j: Job, strea
       text: 'Open the task to review that action. I left your tasks unchanged.',
       plan: tasks.map((t) => t.id),
     })
-  if (hasSubject(q)) return clarify
+  if (/\b(?:take|remove)\b.*\b(?:off|from)\b.*\blist\b/i.test(q))
+    return reply({ text: 'Did you finish it, or do you want it removed? I left your tasks unchanged.' })
+  if (deferredStart(q, s.settings.timezone, j.createdAt))
+    return reply({
+      text: 'That would start later. I left the tasks unchanged. You can save them for later or ask me to start now.',
+    })
+  if (!accepts && !operation.test(q) && !hasSubject(q)) return read()
+  const context = {
+    offered: bound.offered && indexes.length === 1 && indexes[0] === bound.focus?.position,
+    checkSubject: !accepts && !!hasSubject(q),
+  }
   const available = unstarted(s, j)
   if (!tasks.every((t) => available.some((row) => row.id === t.id))) return read()
-  const allowed = await taskIntent(s, j, stream, signal)
+  const allowed = await taskIntent(s, j, stream, signal, context)
   signal.throwIfAborted()
   if (!current()) return stale
-  if (!allowed.length) return read()
+  if (!allowed.length) return context.checkSubject ? clarify : read()
+  if (accepts && (allowed.length !== 1 || allowed[0] !== 'start')) return clarify
   const request: ModelRequest = { config: j.model, signal, system: '', messages: [] }
   if (allowed.length > 1)
     return reply({ text: 'Please ask for one kind of change at a time. I left your tasks unchanged.' })
   const edits = editChoices(request, s, j, tasks, { positions: indexes.map(String) })
   const start =
-    tasks.length === 1 &&
-    !!tasks[0].finding &&
-    !tasks[0].finding.needsCheck &&
-    /\b(?:start|begin|work on|take care of|handle|draft|reply|respond|prepare|do)\b/i.test(q) &&
-    (!/\b(?:reply|respond|draft)\b/i.test(q) || tasks[0].finding.sources[0]?.kind === 'mail')
+    tasks.length <= maxLinkedStarts &&
+    tasks.every(
+      (t) =>
+        t.finding &&
+        !t.finding.needsCheck &&
+        (!/\b(?:repl(?:y|ies)|respond|draft|responses?)\b/i.test(q) ||
+          (t.finding.sources[0]?.kind === 'mail' && !['waiting', 'commitment'].includes(t.finding.kind))),
+    ) &&
+    (accepts ||
+      /\b(?:start(?:ed)?|begin|work on|take care of|handle|draft|repl(?:y|ies)|respond|prepare|do|go ahead|proceed)\b/i.test(
+        q,
+      ))
   if (!edits.restrict(allowed.filter((action) => action !== 'start' || start)))
     return reply({
-      text: 'I can start one linked suggestion at a time. Open the task to see what it needs.',
+      text:
+        tasks.length > maxLinkedStarts
+          ? 'I can prepare up to three tasks together. Choose the task numbers to start.'
+          : 'I couldn’t start that selection. Open the task to see what it needs.',
       plan: tasks.map((t) => t.id),
     })
-  const selection = taskSelection(request, s, j, edits.choices)!
-  const started = Date.now()
-  let output = ''
-  for await (const chunk of stream(request)) {
-    signal.throwIfAborted()
-    output += chunk
-    if (output.length > 4096) return clarify
-  }
-  signal.throwIfAborted()
-  s.countUsage(
-    j.model,
-    request.system.length + request.messages[0].content.length,
-    output.length + JSON.stringify(selection.tool.call ?? {}).length,
-    Date.now() - started,
-  )
-  if (!current() || !edits.current()) return stale
-  if (selection.tool.call === undefined && !/^(?:none|no change)[.!]?$/i.test(output.trim()))
-    await selection.recover(stream, signal)
+  const selection = taskSelection(request, s, j, edits.choices, context, () => current() && edits.current())!
+  await selection.select(stream, signal)
   return () => {
     signal.throwIfAborted()
     if (!current() || !edits.current()) return stale()

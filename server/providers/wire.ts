@@ -16,6 +16,11 @@ export class InvalidToolCall extends ModelError {
 /** The provider stopped at the token budget. Partial tool arguments are unusable. */
 export class ModelOutputLimit extends ModelError {}
 
+/** Only an output-format failure is eligible for a new selection. Connection,
+ * provider and access errors cannot be resolved by changing the format. */
+export const malformedChoice = (error: unknown) =>
+  error instanceof InvalidToolCall || error instanceof InvalidModelJson || error instanceof ModelOutputLimit
+
 export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }

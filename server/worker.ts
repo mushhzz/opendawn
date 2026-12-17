@@ -922,7 +922,26 @@ export class Worker {
           this.finish(j, { text: 'The request, model or task changed. I left your tasks unchanged.' })
           return
         }
-        if (tools.mention.restrict(allowed)) selection = taskSelection(params, s, j, tools.mention.choices)
+        if (tools.mention.restrict(allowed))
+          selection = taskSelection(params, s, j, tools.mention.choices, undefined, tools.mention.current)
+      }
+      // Keep unverified model prose out of chat. Only the server can issue
+      // a receipt, after checking the original turn and the live selection.
+      if (selection) {
+        await selection.select(stream, signal)
+        signal.throwIfAborted()
+        if (!selection.current()) {
+          this.finish(j, {
+            text: tools?.update_schedule
+              ? 'The request, model or schedule changed. I left the schedule unchanged.'
+              : 'The request, model or task changed. I left your tasks unchanged.',
+          })
+          return
+        }
+        const apply = tools?.[selection.tool.definition.name as keyof NonNullable<typeof tools>]
+        if (typeof apply !== 'function') throw new AppError('That tool is unavailable.')
+        s.atomic(() => this.finish(j, apply(s, j)))
+        return
       }
       const start = Date.now()
       const structured = structuredArtifact
@@ -960,8 +979,7 @@ export class Worker {
         }
       signal.throwIfAborted()
       const called = params.tools?.find((t) => t.call !== undefined)
-      if (!called && !text.trim() && !tools?.update_schedule && !selection)
-        throw new AppError('The selected model did not return any text.')
+      if (!called && !text.trim()) throw new AppError('The selected model did not return any text.')
       if (structured)
         for (const usage of structured.usage) s.countUsage(j.model, usage.input, usage.output, usage.duration)
       else
@@ -971,22 +989,8 @@ export class Worker {
           text.length + (called ? JSON.stringify(called.call).length : 0),
           Date.now() - start,
         )
-      // Only publish the app's receipt for a task or schedule operation.
-      // A model can announce success even when no tool call took place.
-      if (selection && !called && !/^(?:none|no change)[.!]?$/i.test(text.trim())) {
-        this.activity(j, 'Checking the task request')
-        await selection.recover(stream, signal)
-        signal.throwIfAborted()
-      }
-      if (selection && !selection.current()) {
-        this.finish(j, { text: 'The request or model changed. I left your tasks unchanged.' })
-        return
-      }
-      const action = called || selection?.tool
-      if (action || tools?.update_schedule) {
-        const apply = action
-          ? tools?.[action.definition.name as keyof NonNullable<typeof tools>]
-          : tools?.update_schedule
+      if (called) {
+        const apply = tools?.[called.definition.name as keyof NonNullable<typeof tools>]
         if (typeof apply !== 'function') throw new AppError('That tool is unavailable.')
         s.atomic(() => this.finish(j, apply(s, j)))
         return

@@ -12,6 +12,30 @@ type Tool = NonNullable<ModelRequest['tools']>[number]
 const text = z.string().trim().min(2).max(220)
 const when = z.string().trim().max(70).optional()
 type EditAction = (typeof editActions)[number]
+export const maxLinkedStarts = 3
+
+/** A proposed immediate start cannot stand in for a delayed instruction. */
+export function deferredStart(text: string, zone: string, now: number) {
+  if (
+    !/\b(?:start(?:ed)?|begin|handle|prepare|draft|repl(?:y|ies)|respond|work on|do|go ahead|proceed|take care of)\b/i.test(
+      text,
+    )
+  )
+    return false
+  if (
+    /\b(?:later|after|once|when|until|tonight|tomorrow|next (?:week|month|year)|this (?:evening|afternoon)|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in \d+|at \d+)\b/i.test(
+      text,
+    )
+  )
+    return true
+  const timing = readWhen(text.replace(/#\s*\d+/g, ' '), zone, now)
+  return (
+    !!timing &&
+    (timing.timed
+      ? timing.date > now + 60_000
+      : zoned(timing.date, zone).toPlainDate().toString() > zoned(now, zone).toPlainDate().toString())
+  )
+}
 const edits = z
   .object({
     changes: z
@@ -204,8 +228,8 @@ export function editChoices(
         properties: {
           changes: {
             type: 'array',
-            minItems: 1,
-            maxItems: maxTaskEdits,
+            minItems: positions?.length ?? 1,
+            maxItems: positions?.length ?? maxTaskEdits,
             items: {
               type: 'object',
               additionalProperties: false,
@@ -248,7 +272,17 @@ export function editChoices(
     )
       return unchanged
     const zone = s.settings.timezone
+    const starts = result.data.changes.filter((c) => c.action === 'start')
+    if (
+      starts.length &&
+      (starts.length !== result.data.changes.length ||
+        starts.length > (positions ? maxLinkedStarts : 1) ||
+        deferredStart(j.compose.text, zone, j.createdAt))
+    )
+      return unchanged
     const confirmed = []
+    const threads = new Set<string>()
+    const sources = new Set<string>()
     const current = unstarted(s, j)
     for (const change of result.data.changes) {
       const selected = candidates[ids.indexOf(change.id)]
@@ -280,10 +314,16 @@ export function editChoices(
             !live.sourceId ||
             due ||
             change.note ||
-            result.data.changes.length !== 1 ||
+            live.finding.sources[0]?.id !== live.sourceId ||
+            live.finding.sources.some(({ id }) => sources.has(id)) ||
+            live.finding.threads.some((id) => threads.has(id)) ||
             /\b(?:don['’]t start|do not start|unstarted|without starting)\b/i.test(j.compose.text)))
       )
         return unchanged
+      if (change.action === 'start') {
+        for (const id of live.finding!.threads) threads.add(id)
+        for (const { id } of live.finding!.sources) sources.add(id)
+      }
       confirmed.push({ task: live, action: change.action, due, note })
     }
     const reports = []

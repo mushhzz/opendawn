@@ -98,6 +98,66 @@ test('local model opens the selected file to answer a question beyond its search
   assert.deepEqual(s.all('approvals'), [])
 })
 
+test(
+  'local model separates an unrelated urgent question from accepting a suggested preparation',
+  options,
+  async (t) => {
+    const { s, send, kit, w } = await local(t)
+    const items = [1, 2, 3].map((n) => suggestedTask(s, n))
+    const reads: string[] = []
+    kit.list = () => [mailAccount]
+    kit.detail = async (id) => {
+      reads.push(id)
+      return items.find((i) => i.row.id === id)!.row
+    }
+    kit.recent = kit.search = async () => {
+      throw Error('No general inbox reads on these turns')
+    }
+    const stream = w.stream
+    w.stream = async function* (request) {
+      if (request.jsonSchema || request.tools) yield* stream(request)
+      else yield 'Ordinary answer.'
+    }
+    const advice = await send('What’s the most urgent part of moving house?')
+    assert.equal(advice.taskList, undefined)
+    assert.equal(advice.text, 'Ordinary answer.')
+    w.stream = stream
+    const list = await send('Show my suggested tasks')
+    assert.equal(list.taskList?.total, 3)
+    const offer = await send('Which one should I do first?')
+    assert.equal(offer.taskStartOffered, true, offer.text)
+    const started = await send('Yes please!')
+    assert.deepEqual(started.plan, [items[0].task.id], started.text)
+    assert.deepEqual(reads, [items[0].row.id])
+    assert.ok(s.all('approvals').every((a) => a.state !== 'approved'))
+  },
+)
+
+test('local model queues only two independent drafts and respects a deferred start', options, async (t) => {
+  const { s, send, kit } = await local(t)
+  const items = [1, 2, 3].map((n) => suggestedTask(s, n))
+  const reads: string[] = []
+  kit.list = () => [mailAccount]
+  kit.detail = async (id) => {
+    reads.push(id)
+    return items.find((i) => i.row.id === id)!.row
+  }
+  kit.recent = async () => {
+    throw new Error('No general mailbox access')
+  }
+  const pick = await send('What’s most urgent right now?')
+  assert.equal(pick.taskFocus?.id, items[0].task.id, pick.text)
+  const later = await send('Start it tomorrow')
+  assert.match(later.text, /later|unchanged/)
+  assert.deepEqual(reads, [])
+  const result = await send('Could you draft replies to #1 and #3 for me?')
+  assert.deepEqual(result.plan?.toSorted(), [items[0].task.id, items[2].task.id].sort(), result.text)
+  assert.deepEqual(reads.toSorted(), [items[0].row.id, items[2].row.id])
+  assert.equal(s.need('tasks', items[1].task.id).status, 'suggested')
+  assert.equal(s.all('approvals').length, 2)
+  assert.ok(s.all('approvals').every((a) => a.state === 'pending'))
+})
+
 test('local model distinguishes a first priority, task counts and requests for new ideas', options, async (t) => {
   const { s, send, kit, calls, w } = await local(t)
   const items = [1, 2, 3].map((n) => suggestedTask(s, n))

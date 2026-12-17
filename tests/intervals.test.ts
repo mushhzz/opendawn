@@ -4,6 +4,7 @@ import { Temporal } from '@js-temporal/polyfill'
 import { mainId as channel, scheduleText, type Schedule } from '../shared/app.ts'
 import { createRoutine, enqueue } from '../server/intent.ts'
 import { inboxScheduleTurn } from '../server/proactive/schedule.ts'
+import { InvalidToolCall } from '../server/providers/wire.ts'
 import { schedule } from '../server/schema.ts'
 import { intervalOpen, nextDue, parseRoutine, zoned } from '../server/time.ts'
 import { addChannel, appFixture, idle, job, workspace } from './harness.ts'
@@ -63,6 +64,47 @@ test('the local inbox tool sees only a fresh typed request and cannot invent tim
   s.addMessage({ role: 'user', channel, text: 'Actually, stop.' })
   assert.match(change!().text, /Nothing was scheduled/)
   assert.equal(s.all('routines').length, 2)
+})
+
+test('an unreadable inbox purpose can be recovered once without inventing or widening a schedule', async (t) => {
+  const s = workspace(t)
+  const ac = new AbortController()
+  const before = s.all('routines').length
+  for (const scenario of ['refuse', 'invalid', 'invented', 'interrupted', 'ok']) {
+    const j = { ...job(s, informal), allowChatTools: true }
+    let calls = 0
+    const turn = await inboxScheduleTurn(
+      s,
+      j,
+      async function* (request) {
+        calls++
+        if (request.tools) {
+          if (scenario === 'refuse') {
+            request.tools[0].call = { purpose: 'none' }
+            return
+          }
+          if (scenario === 'invalid') {
+            request.tools[0].call = { purpose: 'triage', days: [0] }
+            return
+          }
+          if (scenario === 'interrupted') s.addMessage({ channel, role: 'user', text: 'Cancel that.' })
+          throw new InvalidToolCall()
+        }
+        assert.deepEqual(request.messages, [{ role: 'user', content: JSON.stringify({ request: informal }) }])
+        assert.equal(request.responseFormat, 'json')
+        yield scenario === 'invented' ? '{"purpose":"triage","minutes":30}' : '{"purpose":"triage"}'
+      },
+      ac.signal,
+    )
+    assert.ok(turn)
+    const result = turn()
+    assert.equal(calls, scenario === 'ok' || scenario === 'invented' ? 2 : 1, scenario)
+    if (scenario === 'ok') {
+      assert.ok('routine' in result && typeof result.routine === 'string')
+      assert.deepEqual(s.need('routines', result.routine).schedule, weekday)
+    } else assert.match(result.text, /Nothing was scheduled/)
+    assert.equal(s.all('routines').length, before + Number(scenario === 'ok'))
+  }
 })
 
 test('mail scheduling stays out of hypothetical, quoted, targeted and noninteractive requests', async (t) => {
@@ -280,6 +322,37 @@ test('an interval follow-up edits the same routine, retains limits and rejects a
   assert.match((await send('Make it hourly')).text, /unchanged/)
   assert.deepEqual(current().schedule, unchanged)
   assert.equal(s.all('routines').length, 3)
+})
+
+test('local OpenAI schedule edits receive only the verified cadence, with no access to prior chat', async (t) => {
+  let proposal: unknown = {}
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (req) {
+    assert.equal(req.tools, undefined)
+    assert.equal(req.responseFormat, 'json')
+    assert.equal(req.messages.length, 1)
+    assert.doesNotMatch(JSON.stringify(req), /PRIVATE/)
+    assert.deepEqual(JSON.parse(req.messages[0].content).choices.requestedMinutes, 60)
+    assert.match(JSON.stringify(req.jsonSchema), /"minutes":\{"type":"integer","enum":\[60\]/)
+    yield JSON.stringify(proposal)
+  })
+  s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'fixture' } })
+  const send = (text: string) => enqueue(s, { channel, text }, { desktopChat: true })
+  const initial = send('Check my emails every 15 minutes from 8am to 10pm weekdays')
+  const id = initial.routine!
+  for (const minutes of [undefined, 30, 60]) {
+    proposal = minutes ? { action: 'interval', minutes } : {}
+    s.addMessage({ channel, role: 'assistant', text: 'PRIVATE routine note', routine: id })
+    const turn = send('Make it hourly')
+    w.kick()
+    await idle(s)
+    assert.equal(s.need('messages', turn.id).status, 'done')
+    assert.deepEqual(s.need('routines', id).schedule, { ...weekday, minutes: minutes === 60 ? 60 : 15 })
+  }
+  assert.equal(calls.length, 3)
 })
 
 test('a late tick keeps its phase and the end of the window belongs to the next run day', () => {

@@ -12,7 +12,24 @@ function suggestion(s: Store) {
   const title = 'Complete the intake form before 11:00 today'
   s.patch('tasks', t.id, {
     title,
-    finding: { kind: 'request', managed: true, sources: [], threads: [], observedAt: Date.now(), revision: 'v1' },
+    finding: {
+      kind: 'request',
+      managed: true,
+      sources: [
+        {
+          id: 'source',
+          kind: 'mail',
+          title,
+          connectorId: 'example',
+          source: 'Example',
+          date: new Date().toISOString(),
+          snippet: 'Please complete the form.',
+        },
+      ],
+      threads: ['form'],
+      observedAt: Date.now(),
+      revision: 'v1',
+    },
   })
   const text = 'One thing needs your attention.\n- First meeting [1]\n- Second meeting [2]\n- ' + title + ' [3]'
   s.addMessage({
@@ -307,6 +324,17 @@ test('start can only queue the original linked preparation and never a model-sup
   assert.equal(queued[0].task, form.id)
   assert.equal(queued[0].compose.sourceId, form.sourceId)
   assert.equal(s.all('approvals').length, 0)
+})
+
+test('a missing or mismatched anchor cannot launch a preparation by name', (t) => {
+  const s = workspace(t)
+  const form = suggestion(s)
+  const finding = s.need('tasks', form.id).finding!
+  for (const sources of [[], [{ ...finding.sources[0], id: 'unrelated' }]]) {
+    s.patch('tasks', form.id, { finding: { ...finding, sources } })
+    assert.match(turn(s, 'Start work on the intake form').edit({ id: '1', action: 'start' }).text, /unchanged/)
+    assert.equal(s.all('jobs').length, 0)
+  }
 })
 
 test('connected content and noninteractive requests receive no local chat mutation tools', async (t) => {

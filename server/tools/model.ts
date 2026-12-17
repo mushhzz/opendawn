@@ -5,7 +5,7 @@ import { isRemote } from '../../shared/goals.ts'
 import type { ModelRequest } from '../../shared/providers.ts'
 import { record } from '../connectors/common.ts'
 import { relevantTools } from '../plugin-targets.ts'
-import { InvalidModelJson, InvalidToolCall, ModelOutputLimit } from '../providers/wire.ts'
+import { malformedChoice, ModelOutputLimit } from '../providers/wire.ts'
 import { lookupName } from './targets.ts'
 import type { Job, Store } from '../store.ts'
 import type { Stream } from '../worker.ts'
@@ -201,12 +201,7 @@ async function infer(turn: ModelTurn, request: ModelRequest) {
     signal.throwIfAborted()
     // The adapter rejected an incomplete or ambiguous generation. It did
     // not publish a call. Never resume a failed connection or a cancellation.
-    if (!(
-      error instanceof InvalidToolCall ||
-      error instanceof InvalidModelJson ||
-      error instanceof ModelOutputLimit
-    ))
-      throw error
+    if (!malformedChoice(error)) throw error
   } finally {
     const tools = request.tools || []
     store.countUsage(

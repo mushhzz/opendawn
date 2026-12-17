@@ -3,6 +3,7 @@ import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { mainId as channel } from '../shared/app.ts'
 import { enqueue } from '../server/intent.ts'
+import { InvalidModelJson, InvalidToolCall, ModelOutputLimit } from '../server/providers/wire.ts'
 import { addChannel, appFixture, idle, workspace } from './harness.ts'
 
 const list =
@@ -192,4 +193,91 @@ test('invalid interval leaves routine unchanged', async (t) => {
   await idle(s)
   assert.match(s.need('messages', change.id).text, /unchanged/)
   assert.deepEqual(s.need('routines', before.id), before)
+})
+
+test('partial native task packets are discarded before one scoped repair, with no retry on disconnection', async (t) => {
+  let failure: Error = new InvalidToolCall()
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (r) {
+    if (r.tools) {
+      r.tools[0].call = { ids: ['2'] }
+      throw failure
+    }
+    assert.equal(r.responseFormat, 'json')
+    yield '{"ids":["1"]}'
+  })
+  const existing = new Set(s.all('tasks').map((t) => t.id))
+  for (const issue of [
+    new InvalidToolCall(),
+    new InvalidModelJson('Bad JSON'),
+    new ModelOutputLimit('Cut off'),
+    new Error('Connection failed'),
+  ]) {
+    failure = issue
+    const before = calls.length
+    s.addMessage({ channel, role: 'assistant', text: list })
+    const m = enqueue(s, { channel, text: 'Make the tasks' }, { desktopChat: true })
+    w.kick()
+    await idle(s)
+    const out = s.need('messages', m.id)
+    const disconnected = issue.message === 'Connection failed'
+    assert.equal(calls.length - before, disconnected ? 1 : 2)
+    assert.equal(out.plan?.length, disconnected ? undefined : 1)
+    assert.deepEqual(
+      s
+        .all('tasks')
+        .filter((t) => !existing.has(t.id))
+        .map((t) => t.prompt),
+      ['Review budget: Check totals.'],
+    )
+  }
+})
+
+test('schedule recovery depends on the latest request and can only apply its verified timing once', async (t) => {
+  let scenario = ''
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (r) {
+    if (r.tools) {
+      if (scenario === 'refusal') {
+        yield 'NONE'
+        return
+      }
+      if (scenario === 'new input') s.addMessage({ channel, role: 'user', text: 'Wait' })
+      if (scenario === 'deleted') s.remove('messages', prior)
+      throw new InvalidToolCall()
+    }
+    assert.equal(r.responseFormat, 'json')
+    assert.equal(r.messages.length, 1)
+    assert.doesNotMatch(JSON.stringify(r.messages), /PRIVATE|earlier private/)
+    if (scenario === 'timezone') s.meta('preferences', { ...s.settings, timezone: 'America/Los_Angeles' })
+    yield JSON.stringify({ action: 'interval', minutes: scenario === 'invented' ? 90 : 60 })
+  })
+  s.addMessage({ channel, role: 'assistant', text: 'earlier private message' })
+  const send = (text: string) => enqueue(s, { channel, text }, { desktopChat: true })
+  const first = send('Check my emails every 15 minutes')
+  const id = first.routine!
+  const count = s.all('routines').length
+  let prior = ''
+  for (scenario of ['refusal', 'invented', 'new input', 'deleted', 'timezone', 'correct']) {
+    const before = calls.length
+    prior = s.addMessage({ channel, role: 'assistant', text: 'PRIVATE schedule', routine: id }).id
+    const m = send('Make it hourly')
+    w.kick()
+    await idle(s)
+    const out = s.need('messages', m.id)
+    assert.equal(calls.length - before, ['new input', 'deleted', 'refusal'].includes(scenario) ? 1 : 2, scenario)
+    assert.equal(out.status, 'done')
+    assert.deepEqual(
+      s.need('routines', id).schedule,
+      { type: 'interval', minutes: scenario === 'correct' ? 60 : 15 },
+      scenario,
+    )
+    assert.equal(s.all('routines').length, count)
+  }
 })

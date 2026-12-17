@@ -15,7 +15,7 @@ import type { Connectors } from './connectors/index.ts'
 import { needsSources } from './lookup.ts'
 import { workPriorities } from './memory/work.ts'
 import { requestText } from './plugin-targets.ts'
-import { InvalidModelJson, ModelOutputLimit } from './providers/wire.ts'
+import { malformedChoice } from './providers/wire.ts'
 import { dueTime, hash } from './proactive/assess.ts'
 import { availableFindings } from './proactive/evidence.ts'
 import { AppError, type Job, type Store } from './store.ts'
@@ -51,7 +51,13 @@ export function latestList(s: Store, channel: string, before?: string) {
     source.role === 'assistant' &&
     source.taskList
   )
-    return { id: source.id, messageId: m.id, list: source.taskList, focus: m.taskFocus }
+    return {
+      id: source.id,
+      messageId: m.id,
+      list: source.taskList,
+      focus: m.taskFocus,
+      offered: !!m.taskFocus && !!m.taskStartOffered && Date.now() - m.createdAt <= 10 * 60_000,
+    }
 }
 
 /** The reader can see the linked evidence on the card. Keep excerpts out
@@ -98,6 +104,7 @@ export function describeTask(t: Task, position: number, zone: string, recommend 
     text: [lead, ...reasons, reason, help].filter(Boolean).join(' '),
     command: true,
     taskFocus: { id: t.id, updatedAt: t.updatedAt, position },
+    ...(help && { taskStartOffered: true as const }),
   }
 }
 
@@ -198,6 +205,10 @@ const classification = z.strictObject({
   view: choice.shape.view,
 })
 const jsonSchema = z.toJSONSchema(classification, { target: 'draft-7' })
+// A general question like "What's most urgent?" can be about the workspace.
+// Check for a specific subject first, before asking the model to choose a view.
+const topical = z.strictObject({ topic: z.string().max(220), ...classification.shape })
+const topicSchema = z.toJSONSchema(topical, { target: 'draft-7' })
 const description = [
   'Choose a list_tasks view for the current request alone. This reads the user’s existing OpenDawn tasks in this chat.',
   'First decide whether the user wants a count, list or ranking of work already tracked here. They need not say “task”.',
@@ -206,7 +217,7 @@ const description = [
   'suggested = existing suggestions or things the assistant picked up. review = waiting for the user to review or provide input.',
   'important = explicitly marked important. later = saved for later. today = due today. overdue = past deadline. done = completed tasks as a group.',
   'next = pick a task to tackle first or the most urgent thing to do. more = next page only if previousView exists.',
-  'Examples: “What’s left for me?” → open. “Is my booking task done?” → none. “What should I do first?” → next.',
+  'Examples: “What’s left for me?” or “What needs doing?” → open. “Is my booking task done?” → none. “What should I do first?” or “What’s most urgent?” → next.',
   '“What should I do first to move house?” → none. “List my priorities for the launch” → none. “Are we done?” → none.',
 ].join(' ')
 
@@ -243,9 +254,14 @@ function listRoute(s: Store, j: Job, text: string, previous?: TaskList) {
   if (
     !asks ||
     text.length > 220 ||
-    !/\b(?:i|me|my|mine|us|our|suggestions?)\b/i.test(text) ||
+    (!/\b(?:i|me|my|mine|us|our|suggestions?)\b/i.test(text) &&
+      !(
+        j.model.provider === 'openai' &&
+        /\b(?:urgent|needs?|prioriti[sz]e|outstanding|remaining|actionable)\b/i.test(text)
+      )) ||
     /\b(?:new|more|other|another|different|some) suggestions?\b/i.test(text) ||
-    /\b(?:this|that|them|these|those|it)\b/i.test(text)
+    /\b(?:that|them|it)\b/i.test(text) ||
+    (!previous && /\b(?:this|these|those)\b/i.test(text))
   )
     return
   if (
@@ -307,6 +323,7 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
   const previous = prior?.list
   const route = listRoute(s, j, raw, previous)
   if (!route || !currentTaskRequest(s, j)) return
+  const checkTopic = route === 'indirect' && !/\b(?:i|me|my|mine|us|our|suggestions?)\b/i.test(raw)
   const content = JSON.stringify({ request: raw, previousView: previous?.view })
   async function select(format: 'json' | 'tool') {
     const r: ModelRequest = {
@@ -323,8 +340,13 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
           }
         : {
             responseFormat: 'json',
-            jsonSchema,
+            jsonSchema: checkTopic ? topicSchema : jsonSchema,
             system: [
+              ...(checkTopic
+                ? [
+                    'First extract topic. Copy the specific activity, subject or project mentioned in the question (e.g. "moving house", "building a website"). For any such topic use intent advice and view none. Use an empty topic string only for general workload, urgency or time, e.g. "What needs doing today?".',
+                  ]
+                : []),
               'Return JSON only. Choose intent before view. list = retrieve or count existing local tasks, recommend = prioritise existing work.',
               'new = generate fresh ideas or suggestions. advice = instructions or evaluation. named = a specific task identified by name.',
               'other = anything else. Use view none unless intent is list or recommend.',
@@ -342,18 +364,14 @@ export async function taskListTurn(s: Store, kit: Connectors, j: Job, stream: St
       }
       signal.throwIfAborted()
       if (r.tools) return choice.safeParse(r.tools[0].call).data
-      const result = classification.safeParse(JSON.parse(output)).data
+      const result = (checkTopic ? topical : classification).safeParse(JSON.parse(output)).data
       if (!result) return
+      if ('topic' in result && result.topic) return { view: 'none' as const }
       if (result.intent !== 'list' && result.intent !== 'recommend') return { view: 'none' as const }
       return { view: result.view }
     } catch (error) {
       signal.throwIfAborted()
-      if (!(
-        error instanceof SyntaxError ||
-        error instanceof InvalidModelJson ||
-        error instanceof ModelOutputLimit
-      ))
-        throw error
+      if (!(error instanceof SyntaxError || malformedChoice(error))) throw error
     } finally {
       s.countUsage(
         j.model,

@@ -4,7 +4,7 @@ import { mainId as channel, type TaskView } from '../shared/app.ts'
 import { enqueue, newTask } from '../server/intent.ts'
 import { Inbox } from '../server/inbox.ts'
 import { nextTaskPage, taskPage } from '../server/task-list.ts'
-import { ModelOutputLimit } from '../server/providers/wire.ts'
+import { InvalidModelJson, ModelOutputLimit } from '../server/providers/wire.ts'
 import { addChannel, appFixture, idle, job, workspace } from './harness.ts'
 import { mailAccount, suggestedTask } from './task-list-fixture.ts'
 
@@ -16,6 +16,10 @@ async function fixture(t: TestContext, count = 3) {
     skip: false,
     truncated: false,
     intent: 'list',
+    scope: 'new_subject',
+    topic: '',
+    structured: undefined as string | undefined,
+    duringSelection: () => {},
     beforeCall: () => {},
     duringEdit: () => {},
   }
@@ -35,12 +39,20 @@ async function fixture(t: TestContext, count = 3) {
       if (selection.skip) yield 'Done!'
       else tool.call = { changes: selection.changes }
     } else if (r.jsonSchema && r.system.includes('Choose intent before view')) {
-      yield JSON.stringify({ intent: selection.intent, view: selection.view })
+      yield JSON.stringify({
+        intent: selection.intent,
+        view: selection.view,
+        ...(r.system.includes('First extract topic') && { topic: selection.topic }),
+      })
     } else if (r.jsonSchema && r.system.includes('actions array'))
-      yield JSON.stringify({ actions: selection.actions })
-    else if (r.jsonSchema && r.system.includes('JSON arguments'))
-      yield JSON.stringify({ changes: selection.changes })
-    else yield 'Unrelated chat.'
+      yield JSON.stringify({
+        actions: selection.actions,
+        ...(r.system.includes('First choose scope') && { scope: selection.scope }),
+      })
+    else if (r.jsonSchema && r.system.includes('JSON arguments')) {
+      selection.duringSelection()
+      yield selection.structured ?? JSON.stringify({ changes: selection.changes })
+    } else yield 'Unrelated chat.'
   })
   const kit = w.kit
   const reads: string[] = []
@@ -477,4 +489,197 @@ test('start targets the original source only and a held change blocks the same r
     s.all('approvals').some((a) => a.state === 'approved'),
     false,
   )
+})
+
+test('an unrelated activity rules out a priority list even if the model recommends a view', async (t) => {
+  const { s, send, selection, reads, calls } = await fixture(t)
+  s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'fixture' } })
+  selection.view = 'next'
+  selection.intent = 'recommend'
+  selection.topic = 'moving house'
+  assert.equal((await send('What’s the most urgent part of moving house?')).taskList, undefined)
+  assert.match(calls[0].system, /extract topic/)
+  assert.deepEqual(reads, [])
+})
+
+test('a short acceptance starts only the offered task once, using structured arguments on local OpenAI', async (t) => {
+  const { s, send, items, selection, reads, calls } = await fixture(t)
+  s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'fixture' } })
+  selection.actions = ['start']
+  selection.changes = [{ id: '2', action: 'start' }]
+  await send('Show my suggested tasks')
+  const offer = await send('What did they ask on #2?')
+  assert.equal(offer.taskStartOffered, true)
+  const before = calls.length
+  const out = await send('Yes please!')
+  assert.deepEqual(out.plan, [items[1].task.id])
+  assert.equal(calls[before + 1].responseFormat, 'json')
+  assert.equal(calls[before + 1].tools, undefined)
+  assert.doesNotMatch(JSON.stringify(calls.slice(before, before + 2)), /Casey|Cedar|mail-2|Fixture inbox/)
+  assert.deepEqual(reads, [items[1].row.id])
+  await send('Go for it')
+  assert.deepEqual(reads, [items[1].row.id])
+  assert.equal(
+    s.all('approvals').some((a) => a.state === 'approved'),
+    false,
+  )
+})
+
+test('bare assent needs an immediate, unedited, unexpired offer with a current revision', async (t) => {
+  const { s, send, selection, items, reads } = await fixture(t)
+  selection.actions = ['start']
+  selection.changes = [{ id: '2', action: 'start' }]
+  for (const what of ['list', 'edited', 'expired', 'unrelated', 'please', 'changed', 'expired during selection']) {
+    await send('Show my suggested tasks')
+    if (what !== 'list') {
+      const focus = await send('Why did you pick #2?')
+      const expire = () => s.put('messages', { ...focus, createdAt: Date.now() - 601_000 })
+      if (what === 'edited') s.patch('messages', focus.id, { edited: true })
+      if (what === 'expired') expire()
+      if (what === 'expired during selection') selection.duringEdit = expire
+      if (what === 'unrelated')
+        s.addMessage({ channel, role: 'assistant', text: 'Can I help with something else?' })
+      if (what === 'changed') s.patch('tasks', items[1].task.id, { title: 'New work' })
+    }
+    await send(what === 'please' ? 'Please' : what === 'expired' ? 'Do it' : 'Yes please')
+    assert.equal(
+      s.all('jobs').some((j) => j.task),
+      false,
+      what,
+    )
+    assert.deepEqual(reads, [], what)
+  }
+})
+
+test('multi-start uses the original positions, sources and prompts for each independent task', async (t) => {
+  const { s, send, selection, items, reads } = await fixture(t)
+  selection.scope = 'selected'
+  selection.actions = ['start', 'start']
+  selection.changes = [
+    { id: '1', action: 'start' },
+    { id: '3', action: 'start' },
+  ]
+  await send('Show my suggested tasks')
+  const out = await send('Can you draft replies to #1 and #3 for me?')
+  assert.deepEqual(out.plan, [items[0].task.id, items[2].task.id])
+  const queued = s.all('jobs').filter((j) => j.task)
+  assert.deepEqual(
+    queued.map((j) => [j.task, j.compose.sourceId, j.compose.text]),
+    [items[0], items[2]].map(({ task, row }) => [task.id, row.id, task.prompt]),
+  )
+  assert.deepEqual(reads.toSorted(), [items[0].row.id, items[2].row.id])
+  assert.equal(s.need('tasks', items[1].task.id).status, 'suggested')
+  assert.equal(
+    s.all('approvals').some((a) => a.state === 'approved'),
+    false,
+  )
+})
+
+test('overlap, stale sources, missing or duplicated positions cannot queue even the first start', async (t) => {
+  const { s, send, selection, items, reads, kit } = await fixture(t, 4)
+  const first = items[0].task,
+    second = items[1].task
+  const a = { id: '1', action: 'start' },
+    b = { id: '2', action: 'start' }
+  selection.actions = ['start']
+  for (const issue of ['partial', 'repeat', 'wrong', 'overlap', 'source', 'held', 'limit', 'revoked']) {
+    s.put('tasks', second)
+    selection.changes =
+      issue === 'partial' ? [a] : issue === 'repeat' ? [a, a] : issue === 'wrong' ? [a, { ...b, id: '3' }] : [a, b]
+    if (issue === 'overlap')
+      s.patch('tasks', second.id, { finding: { ...second.finding!, threads: first.finding!.threads } })
+    if (issue === 'source') s.patch('tasks', second.id, { sourceId: first.sourceId })
+    if (issue === 'held')
+      s.patch('tasks', second.id, {
+        finding: { ...second.finding!, needsCheck: { thread: 'new', source: items[1].row } },
+      })
+    if (issue === 'revoked')
+      selection.duringEdit = () => {
+        kit.list = () => []
+      }
+    await send('Show my suggested tasks')
+    const before = s.all('tasks')
+    const result = await send(issue === 'limit' ? 'Start 1, 2, 3 and 4' : 'Start items 1 and 2')
+    assert.doesNotMatch(result.text, /Started/, issue)
+    assert.deepEqual(s.all('tasks'), before, issue)
+    assert.deepEqual(reads, [], issue)
+    assert.equal(s.all('jobs').filter((j) => j.task).length, 0, issue)
+  }
+})
+
+test('ranges, deferrals, conditional and negative starts cannot be converted into immediate work', async (t) => {
+  const { s, send, selection, reads } = await fixture(t)
+  selection.scope = 'selected'
+  selection.actions = ['start']
+  selection.changes = [{ id: '1', action: 'start' }]
+  const before = s.all('tasks')
+  for (const text of [
+    'Start it tomorrow',
+    'Do #1 on Monday',
+    'Start #1 at 3 pm',
+    'If possible, start #1',
+    'I don’t want you to start #1',
+    'I wouldn’t start #1',
+    'Start #1 after lunch',
+    'Start #1 to #3',
+    'Start #1-3',
+    'Start #1 and 2 when ready',
+    'Start 2 and #1 after lunch',
+    'Start #1 / 2',
+    'Please handle #1 later',
+  ]) {
+    await send('Show my suggested tasks')
+    await send('Tell me about #1')
+    const r = await send(text)
+    assert.doesNotMatch(r.text, /Started/, text)
+    assert.deepEqual(s.all('tasks'), before, text)
+    assert.deepEqual(reads, [], text)
+  }
+})
+
+test('bare and mixed enumeration select all rows and an informal completion requires selected scope', async (t) => {
+  const { s, send, items, selection } = await fixture(t)
+  await send('Show my suggested tasks')
+  selection.changes = [
+    { id: '1', action: 'complete' },
+    { id: '2', action: 'complete' },
+  ]
+  assert.deepEqual(
+    (await send('Mark #1 and 2 done please')).plan,
+    items.slice(0, 2).map((i) => i.task.id),
+  )
+  selection.changes = [{ id: '3', action: 'complete' }]
+  assert.equal((await send('I finished step #3 of the tutorial')).plan, undefined)
+  assert.equal(s.need('tasks', items[2].task.id).status, 'suggested')
+  selection.scope = 'selected'
+  assert.deepEqual((await send('The third one is sorted')).plan, [items[2].task.id])
+})
+
+test('a failed argument format can switch once, with access rechecked before any retry', async (t) => {
+  const { s, kit, send, selection, items, reads, calls } = await fixture(t)
+  s.meta('preferences', { ...s.settings, model: { provider: 'openai', model: 'fixture' } })
+  for (const failure of ['refusal', 'wrong', 'stale', 'bad json', 'truncated', 'malformed']) {
+    await send('Show my suggested tasks')
+    const before = calls.length
+    selection.structured =
+      failure === 'refusal'
+        ? '{}'
+        : failure === 'wrong'
+          ? '{"changes":[{"id":"1","action":"complete"}]}'
+          : '{"changes":'
+    selection.duringSelection = () => {
+      if (failure === 'stale') kit.list = () => []
+      if (failure === 'truncated') throw new ModelOutputLimit('Incomplete')
+      if (failure === 'malformed') throw new InvalidModelJson('Incomplete')
+    }
+    const out = await send('Mark #2 done')
+    const retry = ['bad json', 'truncated', 'malformed'].includes(failure)
+    assert.equal(calls.length - before, retry ? 3 : 2, failure)
+    assert.equal(s.need('tasks', items[1].task.id).status, retry ? 'done' : 'suggested', failure)
+    assert.equal(s.need('tasks', items[0].task.id).status, 'suggested')
+    if (retry) assert.deepEqual(out.plan, [items[1].task.id])
+    kit.list = () => [mailAccount]
+    s.put('tasks', items[1].task)
+  }
+  assert.deepEqual(reads, [])
 })

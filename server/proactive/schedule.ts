@@ -8,6 +8,7 @@ import { directMessage, plainChat } from '../memory/scope.ts'
 import { noProposal, requestText } from '../plugin-targets.ts'
 import type { Job, Store } from '../store.ts'
 import type { Stream } from '../worker.ts'
+import { chooseArguments } from '../tool-choice.ts'
 import { rememberMonitor } from './monitor.ts'
 
 const selection = z.strictObject({ purpose: z.enum(['triage', 'report', 'none']) })
@@ -109,23 +110,18 @@ export async function inboxScheduleTurn(s: Store, j: Job, stream: Stream, signal
       },
     ],
   }
-  const start = Date.now()
   try {
-    let length = 0
-    for await (const chunk of stream(request)) {
-      signal.throwIfAborted()
-      length += chunk.length
-      if (length > 2048) return () => unchanged
-    }
-    signal.throwIfAborted()
-    const call = request.tools![0].call
-    s.countUsage(
-      j.model,
-      request.messages[0].content.length + request.system.length,
-      length + JSON.stringify(call ?? {}).length,
-      Date.now() - start,
+    const tool = request.tools![0]
+    await chooseArguments(
+      s,
+      stream,
+      signal,
+      request,
+      'Decide whether the user wants a NEW recurring inbox check. ' + tool.definition.description,
+      () => !!fresh(),
     )
-    const choice = selection.safeParse(call)
+    signal.throwIfAborted()
+    const choice = selection.safeParse(tool.call)
     if (!choice.success || choice.data.purpose === 'none') return () => unchanged
     const triage = choice.data.purpose === 'triage'
     if (!triage && /\b(?:only|if|when|unless|quiet|silent)\b/i.test(raw)) return () => unchanged
