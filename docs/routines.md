@@ -29,11 +29,13 @@ The defaults are a morning brief at 7:30 am, quiet hours from 11 pm to 7:30 am, 
 
 - A scheduled brief can stay silent if it has nothing useful to show. An explicit “Give me my morning brief” returns an answer. Briefs show calendar times, bounded source excerpts, links and actual task status. Partial coverage is flagged when available.
 - Quiet hours defer briefs and check-ins. An ordinary reminder or an explicitly timed routine can still run. Check-ins also wait for five minutes after activity in chat. A check with no important change stays in schedule history.
-- Check-ins consider upcoming timed events, imminent reminders and priority wording in connected records. These are limited heuristics. Look at the source before relying on a summary.
+- Check-ins consider upcoming timed events and imminent reminders. A local model looks for decisions, requests and blockers in recent records. Optional [work priorities](work-memory.md) can promote a client or quiet routine receipts. Review the linked source to check the summary. [Mail coverage](mail-coverage.md) explains how a backlog is handled.
 - **Later** postpones an approval. It can return in the next brief or an eligible check-in after 30 minutes. Other unattended decisions can return after 24 hours. Each unchanged decision is resurfaced once. Up to four outstanding items are shown per pass.
 - **Prepare drafts ahead of time** starts off. Turn it on at **Tasks → Suggested**, on a relevant local check-in in chat or in **Settings → Notifications**. This is a workspace preference for future checks. Enabling it does not start a draft for the message in front of you. Choose **Start** for that. A scheduled brief or check-in may start work on up to two tasks. A local model can prepare a meeting agenda or up to three separately reviewed email drafts for one task. Each writer receives its own sender’s message. Each outgoing action needs approval. Changing the selected model changes where future model requests run.
 
 ## Follow up on a conversation
+
+For a conditional request, attach a Gmail message and type “When the supplier replies, prepare a reply.” Or try “If nobody responds by Friday, let me know.” OpenDawn starts a [one-time watch](watches.md) in the conversation. You can inspect or cancel it under **Tasks → Scheduled**. A watch can also follow a connected GitHub pull request.
 
 For one message, open its menu and choose **Follow up in two days**. The message shows the due time. You can cancel before it appears. A due follow-up is offered in an eligible brief or check-in. The follow-up keeps a link to the original message. Choose **In a day** to revisit it or **Done** to close it.
 
