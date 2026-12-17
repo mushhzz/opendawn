@@ -75,6 +75,29 @@ async function local(t: TestContext, omitTaskCalls = false) {
   return { ...app, s, w, kit: w.kit, p, run, send }
 }
 
+test('local model opens the selected file to answer a question beyond its search preview', options, async (t) => {
+  const { s, send, kit, calls } = await local(t)
+  const path = folder(t)
+  writeFileSync(join(path, 'notes.md'), '# Quokka\n' + 'x'.repeat(400) + ' Reviewed by Morgan. Ticket CI-71.')
+  const files = kit.connectFolder(path)
+  const search = t.mock.method(kit, 'search')
+  const detail = t.mock.method(kit, 'detail')
+  const m = await send(
+    'Find Quokka in my local files in ' +
+      files.name +
+      ', then open the most relevant file and tell me who reviewed it.',
+  )
+  assert.equal(s.jobForMessage(m.id)?.pluginScope?.kind, 'tools')
+  assert.equal(search.mock.callCount(), 1)
+  assert.equal(detail.mock.callCount(), 1)
+  assert.doesNotMatch(JSON.stringify(calls[0].messages), /Morgan/)
+  assert.match(JSON.stringify(calls.at(-1)!.messages), /Reviewed by Morgan/)
+  assert.match(m.text, /Morgan/)
+  assert.equal(m.sources?.length, 1)
+  assert.equal(m.sourceWarning, undefined)
+  assert.deepEqual(s.all('approvals'), [])
+})
+
 test('local model distinguishes a first priority, task counts and requests for new ideas', options, async (t) => {
   const { s, send, kit, calls, w } = await local(t)
   const items = [1, 2, 3].map((n) => suggestedTask(s, n))

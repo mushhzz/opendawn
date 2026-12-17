@@ -59,6 +59,41 @@ const follow =
   /\b(?:these|those|them|which ones?|what changed there|(?:read|open|check|compare|inspect|summari[sz]e|review|owns?|about|linked to) it|that (?:one|issue|thread|item|ticket|message|result|update|comparison|report)|its (?:status|details|owner)|the (?:previous|earlier|above|same) (?:results?|issues?|messages?|items?|updates?|tickets?)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth) (?:one|item|source|message|result|issue)|(?:result|source|item) #?M?\d{1,3})\b|\[M?\d{1,3}\]|^(?:please )?tell me more[.?!]?$/i
 const sequence =
   /\b(?:then|after that|next look|for each|drill (?:in|down)|dig (?:deeper|into)|(?:and|also) (?:search|find|look|open|inspect|check|fetch|read|retrieve|get|pull|compare)|(?:full|more) details)\b/i
+const openRecord =
+  /\b(?:(?:then|after that|and|also|next)[, ]+(?:please )?(?:open|read|inspect|drill (?:in|down))|(?:open|read|inspect) (?:it|them|each|both|these|those|the (?:first|second|third|fourth|fifth|sixth|seventh|eighth|most relevant|matching|top)|(?:source|item|result) #?\d+)|(?:full|more|their|its|the) details?)\b|\b(?:read|open|inspect) \[\d+\]/i
+const nextLookup =
+  /\b(?:then|after that|and|also|next)[, ]+(?:please )?(search|find|look up|check|fetch|retrieve|get|pull)\b/i
+
+/** Only the unquoted request can require a second read. The scope still
+ * controls the accounts and the model chooses the actual record or call. */
+function followup(text: string, targets: Target[], linkedNative: boolean): ToolScope['followup'] {
+  const detail = openRecord.exec(text)
+  const single = targets.length === 1 ? targets[0] : undefined
+  if (!detail) {
+    const next = nextLookup.exec(text)
+    if (!single || !next) return
+    if (single.source === 'tool') return { kind: 'review' }
+    if (/^(?:search|look up)$/i.test(next[1])) return { kind: 'search' }
+    return
+  }
+  const clause = text
+    .slice(detail.index, detail.index + 96)
+    .replace(/^(?:then|after that|and|also|next)[, ]+/i, '')
+    .split(/[.!?,]|\b(?:then|and|before|after|with|about|to find|for)\b/i)[0]
+  const linked = linkedNative && follow.test(clause)
+  if (!linked && single && single.source === 'tool') return { kind: 'review' }
+  const kinds: [RegExp, SourceKind][] = [
+    [/\b(?:files?|documents?)\b/i, 'file'],
+    [/\b(?:issues?|pull requests?|PRs?)\b/i, 'issue'],
+    [/\b(?:e-?mails?|mail)\b/i, 'mail'],
+    [/\b(?:events?|meetings?|bookings?)\b/i, 'event'],
+    [/\b(?:pages?)\b/i, 'page'],
+    [/\b(?:Slack|chats?)\b/i, 'chat'],
+  ]
+  const source = kinds.find(([noun]) => noun.test(clause))?.[1]
+  const each = /\b(?:each|both|all|their details|(?:open|read|inspect) them)\b/i.test(clause)
+  return { kind: 'detail', source, each, linked }
+}
 const personal =
   /\b(?:my|our|connected|recent|latest|today|yesterday|issues?|tickets?|PRs?|pull requests?|messages?|updates?|changes?|changed|happened|threads?|channels?|mentions?|files?|pages?|documents?|e-?mails?|events?|meetings?|bookings?|deals?|companies|tasks?|records?|projects?|notes?|alerts?|comments?|results?|open|blocked|blockers?|overdue|outstanding|source|search|look through|find|did I miss|what(?:'s|’s| is) new|needs attention)\b/i
 
@@ -68,7 +103,9 @@ function refersBack(text: string) {
   // "Find tickets and compare them to Slack" already contains its own
   // antecedent. Do not add a different topic from the previous answer.
   if (
-    /^(?:these|those|them|.* it)$/i.test(match[0]) &&
+    /^(?:these|those|them|.* it|its \w+|that \w+|(?:first|second|third|fourth|fifth|sixth|seventh|eighth) \w+)$/i.test(
+      match[0],
+    ) &&
     /\b(?:find|search|read|look|fetch|list|show|check|retrieve|get|pull)\b.+\b(?:and|then|before|after)\b/i.test(
       text.slice(0, match.index),
     )
@@ -281,5 +318,11 @@ export function readScope(
       )
     if (!targets.some((v) => v.id === c.id && v.source === d.source)) targets.push(bind(c, d.source, d.label))
   }
-  return { kind: 'tools', targets, ids: [...new Set(targets.map((t) => t.id))], run }
+  return {
+    kind: 'tools',
+    targets,
+    ids: [...new Set(targets.map((t) => t.id))],
+    run,
+    followup: followup(text, targets, !!run?.previousNumbers?.length),
+  }
 }

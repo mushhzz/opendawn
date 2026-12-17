@@ -53,10 +53,17 @@ export function reviewKey(
   records: SourceItem[],
   receipts: { text: string }[],
 ) {
-  function supported(value: unknown, spec: unknown, key: string, depth: number): boolean {
+  function supported(value: unknown, spec: unknown, key: string, depth: number, allowId = true): boolean {
     if (depth > 8 || !record(spec)) return false
+    const field = key.replace(/([a-z])([A-Z])/g, '$1_$2')
+    // A nested workspace.id or destination.id is still a destination.
+    const recordId =
+      allowId &&
+      !/(?:^|[_-])(?:account|workspace|connector|server|destination|recipient|webhook|token|credential|secret)(?:[_-]|$)/i.test(
+        field,
+      )
     if (Array.isArray(value))
-      return value.length <= 12 && value.every((v) => supported(v, spec.items, key, depth + 1))
+      return value.length <= 12 && value.every((v) => supported(v, spec.items, key, depth + 1, recordId))
     if (record(value)) {
       const props = spec.properties
       return Object.entries(value).every(
@@ -66,7 +73,7 @@ export function reviewKey(
           !/^(?:__proto__|constructor|prototype|action|command|script|headers?|authorization|token|password|secret|callback|recipient|destination|webhook|body|send|post|publish)$/i.test(
             name,
           ) &&
-          supported(v, props[name], name, depth + 1),
+          supported(v, props[name], name, depth + 1, recordId),
       )
     }
     if (typeof value === 'number' && /^(?:first|limit|page_?size|max_?results)$/i.test(key))
@@ -74,13 +81,22 @@ export function reviewKey(
     const term = fold(String(value))
     if (!term || term.length > 200 || /[\p{Cc}\p{Bidi_Control}]/u.test(String(value))) return false
     if (mentions(text, term)) return true
-    // A returned record can supply an issue, project or team identifier,
-    // never a free-form message, URL or script for another service.
-    return /^[#\p{L}\p{N}_.-]{1,96}$/u.test(term) && inRecords(term, records, receipts)
+    // A record can fill an identifier field, never a free-text query,
+    // URL or destination. Treat teamId, issue_key and id the same way.
+    return (
+      recordId &&
+      /(?:^|[_-])(?:id|ids|identifier|key|uuid|number)$/i.test(field) &&
+      /^[#\p{L}\p{N}_.-]{1,96}$/u.test(term) &&
+      /[\p{L}\p{N}]/u.test(term) &&
+      inRecords(term, records, receipts)
+    )
   }
   if (!supported(args, schema, '', 0)) return
-  const canonical = JSON.stringify(args, (_, value) =>
-    record(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value,
-  )
+  // Ignore casing and extra spaces in search terms for duplicate detection.
+  // Keep opaque identifiers and the actual arguments on the review intact.
+  const canonical = JSON.stringify(args, (name, value) => {
+    if (typeof value === 'string' && /^(?:q|query|search|search_?(?:query|term))$/i.test(name)) return fold(value)
+    return record(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value
+  })
   return digest([target, tool, canonical])
 }

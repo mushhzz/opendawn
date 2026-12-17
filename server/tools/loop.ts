@@ -10,13 +10,14 @@ import type { Job, Store } from '../store.ts'
 import type { Stream } from '../worker.ts'
 import { observeWatches } from '../watches/engine.ts'
 import { fold, grounded, reviewKey } from './arguments.ts'
-import { choose, offers, summarize } from './model.ts'
+import { choose, offers, outstanding, summarize } from './model.ts'
 import {
   ChangedAccess,
   checkRun,
   digest,
   limits,
   pauseForReview,
+  remaining,
   type Run,
   type Step,
   type Target,
@@ -82,18 +83,34 @@ function changed(): ToolReply {
   }
 }
 
-function coverage(scope: ToolScope, run: Run, stopped: boolean, clipped: boolean) {
-  const unchecked = scope.targets.filter((_, i) => !run.steps.some((s) => s.target === i))
+function coverage(
+  scope: ToolScope,
+  run: Run,
+  items: SourceItem[],
+  blocker: string | undefined,
+  receipts: { text: string; truncated: boolean }[],
+) {
+  const pending = remaining(scope, run, items)
   const failed = scope.targets.filter((_, i) => run.steps.some((s) => s.target === i && s.failed))
   const labels = (targets: Target[]) => targets.map((t) => t.label).join(', ')
   const gaps: string[] = []
-  if (unchecked.length) gaps.push('I didn’t check ' + labels(unchecked) + '.')
+  if (pending.unchecked.length) gaps.push('I didn’t check ' + labels(pending.unchecked) + '.')
+  if (pending.next === 'detail') gaps.push('I didn’t open all the requested source details.')
+  if (pending.next === 'review') gaps.push('I couldn’t identify the next lookup to propose for review.')
+  if (pending.next === 'search') gaps.push('I couldn’t identify a different term for the second search.')
+  if (
+    pending.unchecked.some((t) => t.source === 'tool') &&
+    run.steps.filter((s) => s.operation === 'review').length >= limits.reviews
+  )
+    gaps.push('I reached the review limit for this request.')
+  if (receipts.some((r) => !r.text.trim())) gaps.push('An approved lookup returned no text.')
   if (failed.length) gaps.push('Some records from ' + labels(failed) + ' were unavailable.')
   if (run.steps.some((s) => s.operation === 'detail' && s.failed))
     gaps.push('Some source details were unavailable.')
-  if (stopped) gaps.push('I stopped before a repeated or unsupported lookup.')
+  if (blocker) gaps.push(blocker)
   else if (run.steps.length >= limits.calls) gaps.push('I reached the lookup limit for this request.')
-  if (clipped || run.steps.some((s) => s.truncated)) gaps.push('Only a selection of matching results was used.')
+  if (receipts.some((r) => r.truncated) || run.steps.some((s) => s.truncated))
+    gaps.push('Only a selection of matching results was used.')
   return gaps.join(' ') || undefined
 }
 
@@ -129,19 +146,9 @@ export async function toolTurn(
     const { items: initial, list, receipts } = check()
     const items: SourceItem[] = [...initial]
     const text = j.compose.text
-    let stopped = false
-    let retryUnchecked = false
-    function unvisited(target: Target) {
-      return !run.steps.some((step) => step.target === scope.targets.indexOf(target))
-    }
-    // A duplicate is never dispatched. If an explicitly requested service
-    // remains unchecked, give the planner one narrower choice before stopping.
-    function refocus() {
-      if (run.retriedCoverage || !scope.targets.some(unvisited)) return false
-      run.retriedCoverage = true
-      retryUnchecked = true
-      return true
-    }
+    let blocker: string | undefined
+    let retry: ReturnType<typeof offers> | undefined
+    let partial: string | undefined
     const seen = (step: Step) => {
       if (run.steps.some((v) => v.key === step.key)) return true
       run.steps.push(step)
@@ -149,31 +156,61 @@ export async function toolTurn(
     }
     while (!scope.summaryOnly && run.steps.length < limits.calls) {
       check()
-      let choices = offers(scope, run, list, text, items)
-      if (retryUnchecked) {
-        retryUnchecked = false
-        choices = choices.filter((offer) => 'target' in offer && unvisited(offer.target))
-        if (!choices.length) {
-          stopped = true
-          break
-        }
+      const work = remaining(scope, run, items)
+      const retrying = !!retry
+      const choices = retry || offers(scope, run, list, text, items, work)
+      retry = undefined
+      // At most one correction without new evidence. The total correction
+      // count also survives approvals so a receipt never resets the budget.
+      function refocus(considerDetail = false) {
+        if (retrying || (run.repairs || 0) >= limits.repairs) return false
+        const missing = outstanding(choices, work, run)
+        if (missing.length) retry = missing
+        else if (considerDetail && work.unread.length) {
+          // A plan may be missing a fact from an excerpt. Let the model
+          // choose an already-linked record or stop. Prose grants no search.
+          retry = choices.filter((o) => o.kind === 'detail' || o.kind === 'finish')
+        } else return false
+        run.repairs = (run.repairs || 0) + 1
+        return true
       }
       if (!choices.length) break
-      const selected = await choose(turn, choices, run, items, receipts)
+      const selected = await choose(turn, choices, run, items, receipts, work, retrying)
       check()
       if (selected === 'structured') {
         run.structured = true
-        continue
+        if ((!run.steps.length && !retrying) || refocus(true)) continue
+        break
       }
-      if (!selected || selected.offer.kind === 'finish') break
+      if (selected && 'partial' in selected) {
+        partial = selected.partial
+        break
+      }
+      if (!selected || selected.offer.kind === 'finish') {
+        const searched = run.steps.some((step) => step.operation === 'search' && !!step.query)
+        if ((items.length || receipts.length || searched || work.next === 'search') && refocus()) continue
+        break
+      }
       const { offer, args } = selected
       const name = offer.definition.name
       if (offer.kind === 'review') {
         const { target, tool } = offer
         const key = reviewKey(target.id, tool, args, offer.definition.parameters, text, items, receipts)
+        const required = offer.definition.parameters.required
+        if (
+          key &&
+          Array.isArray(required) &&
+          required.some((k) => typeof k === 'string' && !Object.hasOwn(args, k))
+        ) {
+          if (refocus()) continue
+          blocker = 'The proposed tool needs an argument I couldn’t identify.'
+          break
+        }
         if (!key || seen({ key, name, operation: 'review', target: scope.targets.indexOf(target) })) {
-          if ((key || (run.steps.length && unvisited(target))) && refocus()) continue
-          stopped = true
+          if ((key || (run.steps.length && work.unchecked.includes(target))) && refocus()) continue
+          blocker = key
+            ? 'I stopped before repeating a reviewed call.'
+            : 'I couldn’t verify the proposed tool arguments.'
           break
         }
         try {
@@ -209,13 +246,14 @@ export async function toolTurn(
         const index = parsed.success ? parsed.data.number - 1 : -1
         const item = items[index]
         if (!item) {
-          stopped = true
+          if (work.next === 'detail' && Object.keys(args).every((k) => k === 'number') && refocus()) continue
+          blocker = 'I couldn’t match the proposed source number to a record.'
           break
         }
         const step: Step = { key: digest(['detail', item.id]), operation: 'detail', name, numbers: [index + 1] }
-        if (seen(step)) {
+        if (!work.unread.includes(index + 1) || seen(step)) {
           if (refocus()) continue
-          stopped = true
+          blocker = 'The proposed record was already opened or was outside the requested details.'
           break
         }
         try {
@@ -237,7 +275,13 @@ export async function toolTurn(
       const c = list.find((v) => v.id === target.id)!
       const parsed = search.safeParse(args)
       if (!parsed.success || !grounded(parsed.data.query, c, text, items, receipts)) {
-        stopped = true
+        // Request a fresh decision for a malformed value or an invented
+        // local filter. Never repair a hidden argument into a broader read
+        // or forward a term from another service to Google.
+        const wrongType = typeof args.query !== 'string' && Object.keys(args).length === 1 && 'query' in args
+        const localFilter = parsed.success && c.kind !== 'google' && run.steps.length > 0
+        if ((wrongType || localFilter) && refocus()) continue
+        blocker = 'I couldn’t verify the proposed search terms for this source.'
         break
       }
       const { query } = parsed.data
@@ -251,7 +295,7 @@ export async function toolTurn(
       }
       if (seen(step)) {
         if (refocus()) continue
-        stopped = true
+        blocker = 'I stopped before repeating a search.'
         break
       }
       const opts = options(j, s, c, target, signal)
@@ -282,15 +326,19 @@ export async function toolTurn(
       }
     }
     check()
-    const sourceWarning = coverage(
-      scope,
-      run,
-      stopped,
-      receipts.some((r) => r.truncated),
-    )
-    if (!items.length && !receipts.length) {
-      if (!run.steps.length || stopped)
-        return { text: 'I couldn’t identify a safe lookup. Which records or search terms should I use?' }
+    const sourceWarning = coverage(scope, run, items, blocker, receipts)
+    if (!items.length && !receipts.some((r) => r.text.trim())) {
+      if (receipts.length)
+        return {
+          ...links(run, items),
+          text: 'The approved tool completed but returned no text I could use to answer this request.',
+          sourceWarning,
+        }
+      if (!run.steps.length || blocker)
+        return {
+          text: 'I couldn’t identify a safe lookup. Which records or search terms should I use?',
+          sourceWarning,
+        }
       if (run.steps.some((step) => step.failed))
         return {
           text: 'I couldn’t read the requested records. Check the connections in Plugins and try again.',
@@ -299,9 +347,16 @@ export async function toolTurn(
         }
       return { text: 'I found no matching records in the sources I checked.', sourceWarning }
     }
-    activity('Summarizing the results')
-    const answer = await summarize(turn, run, items, receipts, !!sourceWarning)
-    check()
+    let answer = partial
+    if (answer === undefined) {
+      activity('Summarizing the results')
+      answer = await summarize(turn, run, items, receipts, sourceWarning)
+      check()
+      if (answer === undefined) {
+        answer = await summarize(turn, run, items, receipts, sourceWarning, true)
+        check()
+      }
+    }
     return {
       ...links(run, items),
       text: answer || 'I couldn’t summarize the linked results. You can check them below.',

@@ -7,7 +7,7 @@ import type { Connectors } from '../connectors/index.ts'
 import { directMessage, plainChat } from '../memory/scope.ts'
 import { entity, type Job, type Store } from '../store.ts'
 
-export const limits = { targets: 4, calls: 8, reviews: 3, perSearch: 5, sources: 15, linked: 8 }
+export const limits = { targets: 4, calls: 8, reviews: 3, repairs: 3, perSearch: 5, sources: 15, linked: 8 }
 export type ToolReply = Partial<Message> & ToolLinks
 export type TurnContext = { store: Store; input: string }
 
@@ -54,7 +54,7 @@ export interface Run {
   sources?: SourceLink
   previousNumbers?: number[]
   structured?: boolean
-  retriedCoverage?: boolean
+  repairs?: number
 }
 
 export interface ToolScope {
@@ -62,10 +62,38 @@ export interface ToolScope {
   ids: string[]
   missing?: never
   targets: Target[]
+  followup?:
+    { kind: 'detail'; source?: SourceKind; each: boolean; linked: boolean } | { kind: 'review' | 'search' }
   problem?: Pick<Message, 'text' | 'link'>
   run?: Run
   pending?: Review & { consumed?: boolean }
   summaryOnly?: boolean
+}
+
+/** Track what the user asked to read independently of model prose. A
+ * failed attempt counts as checked but is still reported as unavailable. */
+export function remaining(scope: ToolScope, run: Run, items: Citation[]) {
+  const unchecked = scope.targets.filter((_, i) => !run.steps.some((s) => s.target === i))
+  const opened = new Set(run.steps.flatMap((s) => (s.operation === 'detail' ? s.numbers || [] : [])))
+  const followup = scope.followup
+  const numbers = items.map((_, i) => i + 1)
+  let unread = numbers.filter((n) => !opened.has(n))
+  let next: Step['operation'] | undefined
+  if (followup?.kind === 'detail') {
+    const applicable = numbers.filter(
+      (n) =>
+        (!followup.source || items[n - 1].kind === followup.source) &&
+        (!followup.linked || run.previousNumbers?.[n - 1]),
+    )
+    const pending = applicable.filter((n) => !opened.has(n))
+    if (pending.length && (followup.each || pending.length === applicable.length)) {
+      next = 'detail'
+      unread = pending
+    }
+  } else if (followup && run.steps.filter((s) => s.operation === followup.kind).length === 1) {
+    next = followup.kind
+  }
+  return { unchecked, unread, next }
 }
 
 export function eligibleTurn(j: Job) {
