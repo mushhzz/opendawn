@@ -82,11 +82,20 @@ export type FindingKind = 'blocked' | 'decision' | 'request' | 'commitment' | 'w
 export interface Finding {
   kind: FindingKind
   sources: Citation[]
+  /** Parallel to sources. Hashes are used to recheck the exact grouped records. */
+  evidence?: { thread: string; revision: string }[]
+  /** Only a scheduled brief or check-in can consume this opt-in preparation. */
+  prepareOnCheck?: boolean
   /** Account-scoped hashes let later replies update a suggestion in place. */
   threads: string[]
   observedAt: number
   revision: string
   managed: boolean
+}
+export interface EvidenceChange {
+  at: number
+  settled: boolean
+  sources: Citation[]
 }
 export type ChatLink =
   | import('./projects.ts').ProjectHandoffLink

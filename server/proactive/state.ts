@@ -123,6 +123,8 @@ export function reconcile(
     const finding: Finding = {
       kind,
       sources: items.map(citation),
+      evidence: items.map((i) => ({ thread: thread(i), revision: revision(i) })),
+      prepareOnCheck: Boolean(s.settings.prepare && j.scheduled && j.routine),
       threads: [...new Set([...keys, ...(prior?.threads || [])])].slice(0, 8),
       observedAt,
       revision: hash(...items.map(revision).sort()),
@@ -178,4 +180,58 @@ export function reconcile(
     s.meta('observations', Object.fromEntries(Object.entries(previous).slice(-600)))
   }
   return changes
+}
+
+/** Reading a message does not start a draft. A read-only watch may find work
+ * before the next scheduled check. Only that check can start preparation.
+ * Enqueuing or editing clears managed, so an unchanged pass cannot start it twice. */
+export function pendingPreparation(s: Store, j: Job, current: SourceItem[], outlook: Set<string>) {
+  if (!s.settings.prepare || !j.scheduled || !j.routine || !['brief', 'checkin'].includes(j.mode)) return []
+  const byId = new Map(current.map((i) => [i.id, i]))
+  const zone = s.settings.timezone
+  return s
+    .all('tasks')
+    .flatMap((task) => {
+      const f = task.finding
+      if (
+        task.channel !== j.compose.channel ||
+        task.status !== 'suggested' ||
+        !f?.managed ||
+        !f.prepareOnCheck ||
+        f.kind === 'waiting' ||
+        f.kind === 'commitment' ||
+        !task.sourceId
+      )
+        return []
+      const item = byId.get(task.sourceId)
+      if (
+        !item ||
+        item.sentByMe ||
+        outlook.has(item.connectorId) ||
+        (item.kind !== 'mail' && item.kind !== 'event') ||
+        !eligible(item, Date.now()) ||
+        revision(item) !== f.evidence?.[0]?.revision
+      )
+        return []
+      // A later, unclassified reply is a reason to wait, never permission
+      // to draft the old request. The model may have ignored a cancellation.
+      if (
+        current.some(
+          (i) =>
+            i.kind === 'mail' &&
+            f.threads.includes(thread(i)) &&
+            !f.sources.some((ref) => ref.id === i.id) &&
+            Date.parse(i.date) >= f.observedAt,
+        )
+      )
+        return []
+      return [{ task, item }]
+    })
+    .sort(
+      ({ task: a }, { task: b }) =>
+        Number(b.priority) - Number(a.priority) ||
+        (dueTime(a.due, zone) ?? Infinity) - (dueTime(b.due, zone) ?? Infinity) ||
+        a.createdAt - b.createdAt,
+    )
+    .slice(0, 2)
 }

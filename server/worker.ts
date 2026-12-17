@@ -3,7 +3,7 @@ import { connectionTurn } from './connection-tools.ts'
 import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
 import { mailMonitor } from './proactive/monitor.ts'
-import { candidates, reconcile } from './proactive/state.ts'
+import { candidates, pendingPreparation, reconcile } from './proactive/state.ts'
 import { renderUpdate, historySummary } from './proactive/brief.ts'
 import { runGoal } from './goals/execute.ts'
 import { isRemote } from '../shared/goals.ts'
@@ -981,18 +981,7 @@ export class Worker {
       const changes = reconcile(s, j, current, rows, actions, now, outlook)
       const update = renderUpdate(s, j, current, changes, now)
       this.finish(j, update || { text: historySummary(changes) }, 'done', checks, !update)
-      if (!s.settings.prepare || !j.scheduled || !j.routine || j.mode === 'answer') return
-      let count = 0
-      for (const t of changes.added) {
-        const i = current.find((i) => i.id === t.sourceId)
-        if (
-          !i ||
-          t.finding?.kind === 'waiting' ||
-          i.sentByMe ||
-          outlook.has(i.connectorId) ||
-          (i.kind !== 'mail' && i.kind !== 'event')
-        )
-          continue
+      for (const { task: t, item: i } of pendingPreparation(s, j, current, outlook)) {
         enqueue(
           s,
           {
@@ -1005,7 +994,6 @@ export class Worker {
           },
           { noInput: true, scheduled: true, scheduledBy: j.routine },
         )
-        if (++count === 2) break
       }
     })
   }

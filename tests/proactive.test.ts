@@ -334,13 +334,18 @@ test('a recurring inbox watch shares observations with check-ins, reads mail met
       assert.doesNotMatch(JSON.stringify(q), /Cedar|example.org/)
       calls.push('classify')
       yield '{"purpose":"triage"}'
-    } else {
+    } else if (q.system.includes('Triage recent records')) {
       calls.push('triage')
       yield JSON.stringify({ actions: [{ ...decision, refs: [1] }] })
+    } else {
+      calls.push('draft')
+      yield '{"subject":"Cedar","body":"Here is my reply."}'
     }
   }
-  w.kit.detail = async () => {
-    throw Error('Unexpected body request')
+  const reads: string[] = []
+  w.kit.detail = async (id) => {
+    reads.push(id)
+    return finish
   }
   const original = w.kit.recent
   const requests: unknown[] = []
@@ -352,15 +357,23 @@ test('a recurring inbox watch shares observations with check-ins, reads mail met
   const first = await run(r.id)
   assert.ok(first.brief)
   assert.ok((await run(r.id)).internal)
-  assert.ok((await run()).internal)
+  assert.deepEqual(reads, [])
   assert.deepEqual(calls, ['classify', 'triage'])
+  assert.equal(s.all('approvals').length, 0)
+  assert.ok((await run()).internal)
+  assert.ok((await run()).internal)
+  assert.deepEqual(reads, [finish.id])
+  assert.deepEqual(calls, ['classify', 'triage', 'draft'])
   assert.deepEqual(requests, [
     ['mail', true, false],
     ['mail', true, false],
     ['mail', true, true],
+    ['mail', true, true],
   ])
   assert.equal(findings().length, 1)
-  assert.equal(s.all('approvals').length, 0)
+  assert.equal(s.all('approvals').length, 1)
+  assert.equal(s.all('approvals')[0].state, 'pending')
+  assert.equal(s.all('approvals')[0].task, findings()[0].id)
   assert.deepEqual(s.need('routines', r.id), r)
 })
 
@@ -410,4 +423,32 @@ test('saved reports, provider-specific lookups, and negative requests cannot bro
     )
   }
   assert.equal(calls, 1)
+})
+
+test('extra suggestions carry forward within the draft limit but never run after an edit, cancellation or manual check', async (t) => {
+  const rows = Array.from({ length: 5 }, (_, n) => mail('d' + n, 'Proof ' + n, 'Please confirm the artwork.'))
+  const picks = rows.map((item, n) => ({ ...decision, refs: [n + 1], quote: item.snippet, due: '' }))
+  const { store: s, run, findings, set } = await fixture(t, rows, picks)
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  assert.equal(s.all('approvals').length, 2)
+  await run('checkin', true)
+  assert.equal(s.all('approvals').length, 2)
+  const todo = findings().filter((task) => task.status === 'suggested')
+  assert.equal(todo.length, 3)
+  s.patch('tasks', todo[0].id, { title: 'Edited' })
+  const closed = {
+    ...rows[3],
+    id: 'closed',
+    threadId: todo[1].sourceId,
+    date: new Date(now + 60000).toISOString(),
+    snippet: 'All settled, no reply needed.',
+  }
+  set([closed, ...rows], [{ ...decision, kind: 'closed', refs: [1], quote: closed.snippet }])
+  await run()
+  await run()
+  assert.equal(s.all('approvals').length, 3)
+  assert.equal(s.all('approvals').at(-1)?.task, todo[2].id)
+  assert.equal(s.need('tasks', todo[0].id).title, 'Edited')
+  assert.equal(s.need('tasks', todo[1].id).status, 'archived')
 })
