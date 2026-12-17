@@ -159,6 +159,8 @@ export async function decide(
       return updated
     })
   }
+  if (a.evidenceChange)
+    throw new AppError('New information arrived. Review the latest evidence before approving this action.', 409)
   if (store.need('channels', a.channel).archived)
     throw new AppError('Restore the channel before approving this action.', 409)
   if (a.task && store.need('tasks', a.task).channel !== a.channel)

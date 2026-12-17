@@ -502,3 +502,66 @@ test('losing a supporting grant after the primary read aborts the whole grouped 
   assert.equal(message.sources, undefined)
   assert.doesNotMatch(JSON.stringify(message), /Cedar|gloss|Jo <|Ana </)
 })
+
+test('later mail flags an edited review once and preserves the wording, recipient and decision', async (t) => {
+  const { run, store: s, set, findings } = await fixture(t, [finish, second], [decision])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  const [a] = s.all('approvals')
+  assert.equal(a.action.type, 'draft_email')
+  const custom = { ...a.action, body: 'This is my own reply.' }
+  s.patch('approvals', a.id, { state: 'later', action: custom })
+  const [work] = findings()
+  s.patch('tasks', work.id, { title: 'My task', status: 'later' })
+  const closed = {
+    ...second,
+    id: 'closed',
+    date: new Date(now + 120000).toISOString(),
+    snippet: 'The Cedar finish is settled. No reply needed.',
+  }
+  set([closed, finish, second], [{ ...decision, refs: [1], kind: 'closed', quote: closed.snippet }])
+  const notice = await run()
+  const changed = s.need('approvals', a.id)
+  assert.equal(changed.state, 'later')
+  assert.deepEqual(changed.action, custom)
+  assert.equal(changed.evidenceChange?.settled, true)
+  assert.deepEqual(
+    changed.evidenceChange.sources.map((r) => r.id),
+    ['closed'],
+  )
+  assert.equal(notice.brief?.items[0].task, work.id)
+  assert.equal(notice.sources?.[notice.brief!.items[0].source! - 1].id, 'closed')
+  assert.match(notice.brief!.items[0].detail, /settled/)
+  assert.equal(findings()[0].title, 'My task')
+  assert.equal(findings()[0].status, 'later')
+  assert.equal((await run()).internal, true)
+  assert.deepEqual(s.need('approvals', a.id), changed)
+  set([{ ...closed, id: 'old', date: new Date(now + 60000).toISOString() }], [])
+  assert.equal((await run()).internal, true)
+  assert.deepEqual(s.need('approvals', a.id), changed)
+})
+
+test('new mail in the tracked account holds a draft even when the model is offline', async (t) => {
+  const { run, store: s, worker: w, set } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  await run()
+  const [a] = s.all('approvals')
+  w.stream = async function* () {
+    throw Error('Offline')
+  }
+  const update = {
+    ...finish,
+    id: 'new',
+    date: new Date(now + 60000).toISOString(),
+    snippet: 'I have a new price.',
+  }
+  w.kit.list = () => [account, { ...account, id: 'other' }]
+  set([{ ...update, connectorId: 'other' }], [])
+  await run()
+  assert.equal(s.need('approvals', a.id).evidenceChange, undefined)
+  set([update], [])
+  const message = await run()
+  assert.match(message.sourceWarning!, /excerpts/)
+  assert.equal(s.need('approvals', a.id).evidenceChange?.sources[0].id, 'new')
+  assert.deepEqual(s.need('approvals', a.id).action, a.action)
+})

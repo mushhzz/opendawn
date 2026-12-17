@@ -83,11 +83,27 @@ export function renderUpdate(
       source: source || undefined,
     }
   })
-  const open = daily ? localBrief(s, j, []).brief?.items || [] : []
-  const main = [...entries, ...open].slice(0, 3)
+  const reviews: BriefItem[] = []
+  for (const [id, change] of changes.reviews) {
+    const task = s.need('tasks', id)
+    const latest = change.sources[0]
+    sources.set(latest.id, latest)
+    reviews.push({
+      title: task.title,
+      task: id,
+      status: task.status,
+      detail: task.summary,
+      source: [...sources.keys()].indexOf(latest.id) + 1,
+    })
+  }
+  const open = daily
+    ? (localBrief(s, j, []).brief?.items || []).filter((i) => !changes.reviews.has(i.task || ''))
+    : []
+  const ordered = [...reviews, ...entries, ...open]
+  const main = ordered.slice(0, 3)
   const more = [
+    ...ordered.slice(3).flatMap((i) => (i.task ? [i.task] : [])),
     ...ranked.slice(3).map((t) => t.id),
-    ...open.slice(Math.max(0, 3 - entries.length)).map((i) => i.task!),
     ...changes.added.filter((t) => !daily && !t.priority).map((t) => t.id),
   ].slice(0, 3)
   if (!calendar && !main.length) return
@@ -119,6 +135,7 @@ export function renderUpdate(
 
 export function historySummary(changes: Changes) {
   const notes = [
+    changes.reviews.size && changes.reviews.size + ' awaiting another look',
     changes.added.length && changes.added.length + ' new suggestion' + (changes.added.length === 1 ? '' : 's'),
     changes.updated && changes.updated + ' updated',
     changes.retired && changes.retired + ' retired',

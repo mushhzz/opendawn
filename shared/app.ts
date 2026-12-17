@@ -96,6 +96,9 @@ export interface EvidenceChange {
   at: number
   settled: boolean
   sources: Citation[]
+  /** Same order as sources. No provider identifiers are accepted from chat. */
+  threads: string[]
+  outgoing?: boolean
 }
 export type ChatLink =
   | import('./projects.ts').ProjectHandoffLink
@@ -308,6 +311,12 @@ export interface Approval extends Entity {
   action: ReviewAction
   preview: string
   state: 'pending' | 'later' | 'declined' | 'running' | 'approved' | 'failed'
+  /** A later message can invalidate a proposal. It never overwrites the user's edits. */
+  evidenceChange?: EvidenceChange
+  /** Latest incoming date observed per account-scoped thread hash. */
+  checkedThrough?: Record<string, number>
+  /** Revisions already reviewed, available when a second conversation changes. */
+  reviewedEvidence?: EvidenceChange
   result?: ActionResult
   error?: string
 }

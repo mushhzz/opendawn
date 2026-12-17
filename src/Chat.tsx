@@ -223,7 +223,7 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
     }
   }
   const gmail = data.connectors.some((c) => c.actions.includes('send_email'))
-  const canSuggest = pending && mail && action.body.length <= 12000
+  const canSuggest = pending && !a.evidenceChange && mail && action.body.length <= 12000
   return (
     <>
       <section
@@ -239,6 +239,15 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
           {pending && <IconButton label="Later" icon={X} size={17} onClick={() => decide('later')} />}
         </header>
         {mail && <strong className="mail-label">{label}</strong>}
+        {mail && a.evidenceChange && (pending || a.state === 'later') && (
+          <div className="review-limit" role="status">
+            <strong>
+              {a.evidenceChange.settled ? 'This may already be settled.' : 'New mail arrived about this draft.'}
+            </strong>
+            <p>{a.evidenceChange.sources[0].snippet}</p>
+            <SourcesRow items={a.evidenceChange.sources} />
+          </div>
+        )}
         <div className={mail ? 'mail-paper' : 'review-paper'}>
           {mail && (
             <div className="mail-summary">
@@ -281,7 +290,7 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
             <button className="btn" onClick={() => open({ name: 'review', id: a.id })}>
               Edit
             </button>
-            {draft ? (
+            {a.evidenceChange ? null : draft ? (
               <button
                 className="btn primary"
                 onClick={() => open(gmail ? { name: 'review', id: a.id } : { name: 'plugins' })}

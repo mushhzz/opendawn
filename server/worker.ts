@@ -4,7 +4,7 @@ import { pluginTurn } from './plugin-chat.ts'
 import { assess } from './proactive/assess.ts'
 import { linkedFinding, readEvidence, verifySelection } from './proactive/evidence.ts'
 import { mailMonitor } from './proactive/monitor.ts'
-import { candidates, pendingPreparation, reconcile } from './proactive/state.ts'
+import { candidates, flagNewReplies, pendingPreparation, reconcile } from './proactive/state.ts'
 import { renderUpdate, historySummary } from './proactive/brief.ts'
 import { runGoal } from './goals/execute.ts'
 import { isRemote } from '../shared/goals.ts'
@@ -967,6 +967,24 @@ export class Worker {
     if (!actions || current.length !== result.items.length) {
       // A changed grant invalidates every model inference, including grouping.
       // Keep literal evidence only, with no second call or automatic draft.
+      const tasks = s.all('tasks').filter((t) => t.channel === j.compose.channel)
+      const reviews = s.atomic(() => flagNewReplies(s, tasks, current, [], Date.now()))
+      if (reviews.size) {
+        const update = renderUpdate(
+          s,
+          j,
+          current,
+          { reviews, added: [], urgent: [], updated: 0, retired: 0 },
+          Date.now(),
+        )
+        this.finish(
+          j,
+          { ...update, sourceWarning: 'I could only verify source excerpts on this pass.' },
+          'done',
+          checks,
+        )
+        return
+      }
       if (!current.length && (j.mode !== 'brief' || !openBriefTasks(s, j).length)) {
         this.finish(j, {}, 'done', checks, true)
         return

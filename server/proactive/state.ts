@@ -1,8 +1,9 @@
-import type { Finding, Task } from '../../shared/app.ts'
+import type { EvidenceChange, Finding, Task } from '../../shared/app.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
 import { citation } from '../context.ts'
 import { entity, short, type Job, type Store } from '../store.ts'
 import { dueTime, eligible, hash, revision, thread, type Assessment } from './assess.ts'
+import { changedSince } from './evidence.ts'
 
 const hour = 3_600_000
 const key = (j: Job, i: SourceItem) => hash(j.compose.channel, i.connectorId, i.id)
@@ -59,6 +60,7 @@ function context(a: Assessment) {
 export interface Changes {
   added: Task[]
   urgent: Task[]
+  reviews: Map<string, EvidenceChange>
   updated: number
   retired: number
 }
@@ -74,11 +76,12 @@ export function reconcile(
   now: number,
   outlook: Set<string>,
 ) {
-  const changes: Changes = { added: [], urgent: [], updated: 0, retired: 0 }
+  const changes: Changes = { added: [], urgent: [], reviews: new Map(), updated: 0, retired: 0 }
   const previous = seen(s)
   const zone = s.settings.timezone
   const active = new Map(current.map((i) => [i.id, i]))
   const tasks = s.all('tasks').filter((t) => t.channel === j.compose.channel && t.sourceId)
+  changes.reviews = flagNewReplies(s, tasks, current, actions, now)
   const touched = new Set<string>()
   for (const action of actions) {
     const { items, kind, due } = action
@@ -159,6 +162,18 @@ export function reconcile(
   // Time can make yesterday's suggestion important even without a new message.
   for (const t of tasks) {
     if (
+      t.finding?.managed &&
+      t.finding.prepareOnCheck &&
+      t.status === 'suggested' &&
+      !touched.has(t.id) &&
+      current.some((row) => changedSince(t, row))
+    ) {
+      // A cancellation or an ambiguous reply may leave a later page before
+      // the next check. Never prepare the older request just because it did.
+      s.patch('tasks', t.id, { finding: { ...t.finding, prepareOnCheck: false } })
+      continue
+    }
+    if (
       !t.finding?.managed ||
       t.status !== 'suggested' ||
       t.priority ||
@@ -182,6 +197,68 @@ export function reconcile(
       previous[id] = revision(item)
     }
     s.meta('observations', Object.fromEntries(Object.entries(previous).slice(-600)))
+  }
+  return changes
+}
+
+/** A tracked conversation can change after the task is started or edited.
+ * Preserve user text, recipients, state and signatures. Each review has its own
+ * high-water marks, so acknowledging one cannot acknowledge a different draft. */
+export function flagNewReplies(
+  s: Store,
+  tasks: Task[],
+  current: SourceItem[],
+  actions: Assessment[],
+  now: number,
+) {
+  const changes = new Map<string, EvidenceChange>()
+  const mail = current.filter((i) => i.kind === 'mail' && i.threadId && !i.promotion)
+  if (!mail.length) return changes
+  const tracked = new Map(
+    tasks.filter((t) => t.finding && !['done', 'archived'].includes(t.status)).map((t) => [t.id, t]),
+  )
+  for (const approval of s.all('approvals')) {
+    if (
+      !approval.task ||
+      !['pending', 'later', 'running'].includes(approval.state) ||
+      !['draft_email', 'send_email'].includes(approval.action.type)
+    )
+      continue
+    const task = tracked.get(approval.task)
+    if (!task || task.channel !== approval.channel) continue
+    const next = mail
+      .filter((i) => changedSince(task, i) && Date.parse(i.date) > (approval.checkedThrough?.[thread(i)] ?? 0))
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+    if (!next.length) continue
+    const checkedThrough = { ...approval.checkedThrough }
+    const newest = new Map<string, SourceItem>()
+    for (const row of next) {
+      const key = thread(row)
+      if (newest.has(key)) continue
+      newest.set(key, row)
+      checkedThrough[key] = Date.parse(row.date)
+    }
+    const settled = actions.some((a) => a.kind === 'closed' && a.items[0] === next[0])
+    const prior = approval.evidenceChange || approval.reviewedEvidence
+    const merged = new Map([...newest].map(([key, row]) => [key, citation(row)]))
+    prior?.threads.forEach((key, n) => {
+      if (!merged.has(key)) merged.set(key, prior.sources[n])
+    })
+    const change: EvidenceChange = {
+      at: now,
+      settled,
+      sources: [...merged.values()].slice(0, 8),
+      threads: [...merged.keys()].slice(0, 8),
+      outgoing: prior?.outgoing || next.some((row) => row.sentByMe && !row.inInbox),
+    }
+    s.patch('approvals', approval.id, { evidenceChange: change, checkedThrough })
+    if (!changes.has(task.id)) {
+      const text = settled
+        ? 'A later reply suggests this is settled. Review the draft before continuing.'
+        : 'New mail arrived about this draft. Check the update before continuing.'
+      s.step(task.id, text, { finding: task.finding })
+      changes.set(task.id, change)
+    }
   }
   return changes
 }
@@ -219,16 +296,7 @@ export function pendingPreparation(s: Store, j: Job, current: SourceItem[], outl
         return []
       // A later, unclassified reply is a reason to wait, never permission
       // to draft the old request. The model may have ignored a cancellation.
-      if (
-        current.some(
-          (i) =>
-            i.kind === 'mail' &&
-            f.threads.includes(thread(i)) &&
-            !f.sources.some((ref) => ref.id === i.id) &&
-            Date.parse(i.date) >= f.observedAt,
-        )
-      )
-        return []
+      if (current.some((i) => changedSince(task, i))) return []
       return [{ task, item }]
     })
     .sort(
