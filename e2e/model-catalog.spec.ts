@@ -82,6 +82,7 @@ test('parallel local work is opt-in and can be disabled after reopening Settings
   await expect(toggle).toBeChecked()
   await closeDialog(page)
   await page.reload()
+  await expect(page.locator('.workspace')).toBeVisible()
   await settings(page, 'Models')
   await expect(toggle).toBeChecked()
   await toggle.click()
