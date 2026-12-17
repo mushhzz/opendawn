@@ -63,8 +63,83 @@ async function local(t: TestContext) {
     assert.equal(message.status, 'done', message.error)
     return message
   }
-  return { ...app, s, w, kit: w.kit, p, run }
+  const send = (text: string) =>
+    run(enqueue(s, { channel, text }, { desktopChat: true, chatConnections: () => w.kit.list() }).id)
+  return { ...app, s, w, kit: w.kit, p, run, send }
 }
+
+test('local model saves a suggested list and completes only the named task in place', options, async (t) => {
+  const { s, send } = await local(t)
+  const before = s.all('tasks').length
+  s.addMessage({ channel, role: 'user', text: 'suggested tasks?' })
+  s.addMessage({
+    channel,
+    role: 'assistant',
+    text: [
+      'Here are three tasks for today:',
+      '* **Review inventory**: Check the stock levels.',
+      '* **Complete the intake form**: Submit it before lunch.',
+      '* **Confirm dinner**: Check the reservation.',
+    ].join('\n'),
+  })
+  const saved = await send('make the tasks')
+  assert.equal(saved.plan?.length, 3, saved.text)
+  const tasks = () => saved.plan!.map((id) => s.need('tasks', id))
+  assert.ok(tasks().every((task) => task.status === 'later'))
+  const form = tasks().find((task) => /intake form/i.test(task.title))!
+  assert.ok(form)
+  const update = await send('i completed the intake form')
+  assert.deepEqual(update.plan, [form.id], update.text)
+  for (const task of tasks()) assert.equal(task.status, task.id === form.id ? 'done' : 'later')
+  assert.equal(s.all('tasks').length, before + 3)
+  assert.equal(s.all('approvals').length, 0)
+})
+
+test('local model checks Reminders without altering the previous email schedule', options, async (t) => {
+  const { s, kit, send, calls } = await local(t)
+  const before = s.all('tasks').length
+  const response = await send('please check my emails every 15 minutes and provide updates / suggest any tasks')
+  const routine = s.need('routines', response.routine!)
+  assert.deepEqual(routine.schedule, { type: 'interval', minutes: 15 })
+  assert.ok(routine.enabled)
+  const apple: Connector = {
+    kind: 'apple',
+    apple: 'reminders',
+    appleStatus: 'connected',
+    id: 'synthetic-reminders',
+    name: 'Apple Reminders',
+    sources: ['reminder'],
+    actions: [],
+    createdAt: '2026-01-01',
+  }
+  let reads = 0
+  kit.list = () => []
+  kit.recent = async (opts) => {
+    assert.equal(opts?.connectorId, apple.id)
+    assert.equal(opts?.kind, 'reminder')
+    reads++
+    return { items: [], errors: [], truncated: false }
+  }
+  const setup = await send('setup apple reminders for me')
+  assert.match(setup.text, /Apple Reminders isn’t connected/)
+  assert.equal(reads, 0)
+  kit.list = () => [apple]
+  const check = await send('i have apple reminders plugin connected test it pls')
+  assert.match(check.text, /passed the read check.*no incomplete reminders.*read-only/)
+  assert.equal(reads, 1)
+  assert.deepEqual(s.need('routines', routine.id), routine)
+  assert.equal(s.all('routines').length, 3)
+  assert.equal(s.all('tasks').length, before)
+  assert.equal(s.all('approvals').length, 0)
+  assert.ok(calls.length >= 2)
+  for (const call of calls) {
+    assert.deepEqual(
+      call.tools?.map((tool) => tool.definition.name),
+      ['inspect_connection'],
+    )
+    assert.doesNotMatch(JSON.stringify(call), /synthetic-reminders|15 minutes/)
+  }
+})
 
 test('local model completes a report and a separate unsent email from ordinary chat', options, async (t) => {
   const { s, run } = await local(t)
