@@ -75,7 +75,9 @@ Defaults work without a paid account, API key or cloud database. See [.env.examp
 | Model discovery, local thinking and hosted effort settings | [Models](docs/models.md) · [Provider harness research](docs/t3code.md) |
 | Remember a preference, verify the source or forget it | [Memory and privacy](docs/memory.md) |
 | Mail and calendar restrictions | [Rules](docs/rules.md) |
-| Tasks, quiet hours, morning briefs and follow-ups | [Routines](docs/routines.md) |
+| Tasks, quiet hours, morning briefs and follow-ups | [Routines](docs/routines.md) · [Event watches](docs/watches.md) · [Inbox coverage](docs/mail-coverage.md) |
+| Client priorities, connected searches and reusable work | [Work memory](docs/work-memory.md) · [Compare across apps](docs/chat-tools.md) · [Workflows](docs/workflows.md) |
+| Running away from the desk | [Private Linux host](docs/linux.md) · [Phone access, alerts and single email reviews](docs/companion.md) |
 | Tables, dashboards, exact edits and generated pages | [Make](docs/make.md) |
 | Word, Excel, PowerPoint, PDF and editable imports | [File formats](docs/files.md) |
 | Projects, scratch sessions and reviewing diffs | [Local coding](docs/projects.md) |
@@ -99,6 +101,7 @@ Defaults work without a paid account, API key or cloud database. See [.env.examp
 | `npm run check` | Strict TypeScript for client, service, test fixtures and browser tests |
 | `npm run verify` | Build, offline tests, Chromium and WebKit end-to-end checks, rendered screens and axe |
 | `npm run test:local` | Offline tests plus live local goals, text, image, speech, file and assistant flows with the installed models |
+| `OPENDAWN_TEST_AGENT_MODEL='your-local-model' node --env-file-if-exists=.env --test tests/agent-live.test.ts` | Use a named model on the configured loopback OpenAI-compatible server. Test mail triage, isolated drafts and searches across simulated services with invented records. |
 | `OPENDAWN_TEST_WEB=1 npm run test:local` | Also exercise the explicitly approved public example.com research flow |
 | `OPENDAWN_TEST_RESEARCH=1 node --test tests/research-search-live.test.ts` | Review Wikipedia search excerpts and create a report through local Qwen |
 | `npm run mac:test` | Swift type checks and isolated process, permission and data bridge tests |

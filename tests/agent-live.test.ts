@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { mainId as channel } from '../shared/app.ts'
+import type { Connector, SourceItem } from '../shared/connectors.ts'
+import { createRoutine, enqueue } from '../server/intent.ts'
+import { streamModel } from '../server/providers/index.ts'
+import { decide } from '../server/reviews.ts'
+import { appFixture, idle } from './harness.ts'
+import { syntheticMcp } from './mcp-oauth-fixture.ts'
+
+// Only inference goes to a real loopback service. The workspace, mail, chat,
+// issues, OAuth flow and MCP transport are disposable fixtures. No sends.
+const name = process.env.OPENDAWN_TEST_AGENT_MODEL
+const options = { skip: !name, timeout: 240_000 }
+const account: Connector = {
+  id: 'example',
+  name: 'Mail',
+  createdAt: '2026-01-01',
+  kind: 'google',
+  sources: ['mail'],
+  google: { services: ['gmail'] },
+  actions: [],
+}
+
+function row(
+  id: string,
+  threadId: string,
+  age: number,
+  title: string,
+  snippet: string,
+  person: string,
+  body = snippet,
+): SourceItem {
+  return {
+    id,
+    threadId,
+    kind: 'mail',
+    connectorId: account.id,
+    source: 'Example',
+    date: new Date(Date.now() - age * 60_000).toISOString(),
+    from: person + ' <' + person.toLowerCase() + '@example.org>',
+    title,
+    snippet,
+    body,
+  }
+}
+
+async function local(t: TestContext) {
+  const app = await appFixture(t, streamModel)
+  const { store: s, worker: w } = app
+  const model = { provider: 'openai' as const, model: name! }
+  s.meta('preferences', { ...s.settings, timezone: 'Australia/Melbourne', prepare: true, model })
+  const p = syntheticMcp()
+  t.after(p.restore)
+  async function run(id: string) {
+    w.kick()
+    await idle(s, 120_000)
+    const message = s.need('messages', id)
+    assert.equal(message.status, 'done', message.error)
+    return message
+  }
+  return { ...app, s, w, kit: w.kit, p, run }
+}
+
+async function mailbox(t: TestContext, rows: SourceItem[]) {
+  const { kit, s, w, run, calls } = await local(t)
+  const reads: string[] = []
+  kit.list = () => [account]
+  kit.recent = async (opts) => ({
+    items: rows.filter((i) => i.kind === opts?.kind).map(({ body: _, ...i }) => i),
+    errors: [],
+    truncated: false,
+  })
+  kit.detail = async (id) => {
+    reads.push(id)
+    return rows.find((item) => item.id === id)!
+  }
+  kit.executeApproved = async () => {
+    throw new Error('This account has no permission to send')
+  }
+  return { s, reads, calls, check: (id = 'checkin') => run(w.runRoutine(s.need('routines', id), false)!.id) }
+}
+
+for (const order of ['watch', 'checkin', 'related']) {
+  test('local model follows a decision through ' + order + ' and prepares only once', options, async (t) => {
+    const rows = [
+      row(
+        'ana',
+        'A',
+        30,
+        'Cedar print run',
+        'The press is on hold until you choose the Cedar print finish. Can you confirm matte or gloss by noon tomorrow?',
+        'Ana',
+      ),
+    ]
+    if (order === 'related')
+      rows.push(
+        row(
+          'jo',
+          'B',
+          33,
+          'Cedar print finish',
+          'The Cedar printer is waiting on your finish choice too. Please confirm matte or gloss by noon tomorrow.',
+          'Jo',
+          'Our remaining budget is $155. Matte is $135, gloss is $215. Please use order reference CF9814.',
+        ),
+      )
+    const { s, check, reads, calls } = await mailbox(t, rows)
+    if (order === 'watch') {
+      const watch = createRoutine(s, {
+        channel,
+        title: 'Watch mail',
+        kind: 'routine',
+        schedule: { type: 'interval', minutes: 15 },
+        prompt: 'Check my emails and provide updates / suggest any tasks',
+      })
+      await check(watch.id)
+      assert.equal(s.all('approvals').length, 0)
+      assert.equal(reads.length, 0)
+    }
+    await check()
+    await check()
+    const reviews = s.all('approvals')
+    assert.equal(reviews.length, 1)
+    const { action, state } = reviews[0]
+    assert.equal(state, 'pending')
+    assert.ok(action.type === 'draft_email')
+    assert.deepEqual(action.to, ['ana@example.org'])
+    assert.deepEqual(
+      reads,
+      rows.map((item) => item.id),
+    )
+    const writers = calls.filter((q) => q.system.includes('Prepare an email draft'))
+    assert.ok(writers.length)
+    const privateFacts = /CF9814|\$(?:135|215|155)|jo@example.org/i
+    assert.doesNotMatch(JSON.stringify(writers.map((q) => q.messages)), privateFacts)
+    assert.doesNotMatch(action.body, privateFacts)
+    assert.doesNotMatch(action.body, /\[Your name\]|\bwill\b|\b(?:I|we)['’]ll\b|forwarding this/i)
+    if (order === 'related') {
+      assert.match(JSON.stringify(calls.find((q) => q.system.includes('Coordinate a private task'))), /CF9814/)
+      rows.unshift(
+        row(
+          'solved',
+          'A',
+          1,
+          'Re: Cedar print run',
+          'The Cedar print finish is settled. We printed the matte version. No reply needed.',
+          'Ana',
+        ),
+      )
+      await check()
+      assert.equal(s.all('approvals').length, 1)
+      const held = s.need('approvals', reviews[0].id)
+      assert.equal(held.evidenceChange?.sources[0].id, 'solved')
+      assert.ok(held.evidenceChange?.settled)
+      assert.deepEqual(held.action, action)
+    }
+  })
+}
+
+for (const newest of ['client', 'supplier']) {
+  test('local model separates client and supplier drafts with ' + newest + ' first', options, async (t) => {
+    const rows = [
+      row(
+        'lee',
+        'client',
+        newest === 'client' ? 15 : 24,
+        'Cedar equipment quote and financing',
+        'Could you send me the Cedar equipment quote with financing terms? I need the final figure once you confirm it with the supplier.',
+        'Lee',
+        'Could you send me the Cedar equipment quote with financing terms? My private budget is $9000. I need the final figure once you confirm it with the supplier.',
+      ),
+      row(
+        'pat',
+        'supplier',
+        newest === 'supplier' ? 15 : 24,
+        'Cedar equipment quote supplier call',
+        'We still need a call to confirm the Cedar equipment quote and financing terms. When can we talk?',
+        'Pat',
+        'We still need a call to confirm the Cedar equipment quote and financing terms. Our private cost is $3100. When can we talk?',
+      ),
+    ]
+    if (newest === 'supplier') rows.reverse()
+    const { s, check, calls } = await mailbox(t, rows)
+    await check()
+    const tasks = s.all('tasks').filter((task) => task.finding)
+    assert.equal(tasks.length, 1)
+    const drafts = s.all('approvals')
+    assert.equal(drafts.length, 2)
+    const recipients = drafts.map((review) => {
+      assert.equal(review.state, 'pending')
+      assert.equal(review.task, tasks[0].id)
+      const { action } = review
+      assert.ok(action.type === 'draft_email')
+      assert.equal(action.to.length, 1)
+      const other = action.to[0] === 'lee@example.org' ? /3100|pat@example/i : /9000|lee@example/i
+      assert.doesNotMatch(action.body, other)
+      return action.to[0]
+    })
+    assert.deepEqual(recipients.sort(), ['lee@example.org', 'pat@example.org'])
+    for (const q of calls.filter((q) => q.system.includes('Prepare an email draft'))) {
+      const prompt = q.messages[0].content
+      assert.doesNotMatch(prompt, prompt.includes('lee@example.org') ? /3100|pat@example/i : /9000|lee@example/i)
+    }
+  })
+}
+
+for (const service of ['GitHub', 'Linear']) {
+  test('local model compares Slack with ' + service + ' and cites both results', options, async (t) => {
+    const { kit, s, run, p } = await local(t)
+    const fake = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      const response = await fake(input, init)
+      if (String(input) !== p.url) return response
+      const rpc = JSON.parse(String(init?.body))
+      if (rpc.method === 'tools/list') {
+        const result = await response.json()
+        result.result.tools = [
+          {
+            name: 'find_issue',
+            description: 'Search issues by project',
+            inputSchema: {
+              type: 'object',
+              properties: { query: { type: 'string' } },
+              required: ['query'],
+              additionalProperties: false,
+            },
+          },
+        ]
+        return Response.json(result)
+      }
+      if (rpc.method === 'tools/call')
+        return Response.json({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { content: [{ type: 'text', text: 'Cedar issue EX-47 says ship on Monday.' }] },
+        })
+      return response
+    }
+    const slack: Connector = {
+      id: 'slack-id',
+      kind: 'slack',
+      name: 'Slack · Acme #release',
+      sources: ['chat'],
+      createdAt: '2026-01-01',
+      actions: [],
+      work: { target: 'C1234', briefs: false },
+    }
+    const github: Connector = {
+      id: 'git-id',
+      kind: 'github',
+      name: 'GitHub · acme/cedar',
+      sources: ['issue'],
+      createdAt: '2026-01-01',
+      actions: [],
+      work: { target: 'acme/cedar', briefs: false },
+    }
+    if (service === 'Linear') {
+      const signal = AbortSignal.timeout(5000)
+      const offer = kit.offerMcp({ source: 'catalog', provider: 'linear', name: 'Linear' })
+      kit.activateMcp(offer.handle)
+      const url = await kit.launchMcp(offer.launch.split('/').at(-1)!, 4417, signal)
+      const callback = p.authorize(new URL(url))
+      await kit.finishMcp(callback.searchParams.get('state')!, 'fake-code', p.origin, false, signal)
+      assert.equal((await kit.pollMcp(offer.handle, signal)).status, 'connected')
+    }
+    const list = kit.list.bind(kit)
+    kit.list = () => [...list(), slack, github]
+    const row = (c: Connector): SourceItem => ({
+      kind: c.sources[0],
+      id: c.kind + 'A',
+      connectorId: c.id,
+      source: c.name,
+      title: 'Cedar release EX-47',
+      snippet:
+        c.kind === 'slack' ? 'Cedar release EX-47 moved to Friday.' : 'Cedar issue EX-47 says ship on Monday.',
+      date: new Date().toISOString(),
+    })
+    const reads: string[] = []
+    kit.search = async (_query, opts) => {
+      const c = [slack, github].find((v) => v.id === opts?.connectorId)!
+      reads.push(c.kind)
+      return { items: [row(c)], errors: [], truncated: false }
+    }
+    kit.recent = async (opts) => kit.search('', opts)
+    kit.detail = async (id) => row(id === 'slackA' ? slack : github)
+    const text =
+      'Compare ' + service + ' issues with Slack messages about Cedar. What changed about the ship date?'
+    const message = enqueue(s, { channel, text }, { desktopChat: true, chatConnections: () => kit.list() })
+    let reply = await run(message.id)
+    const executed = () => p.log.filter((i) => i === 'tools/call').length
+    assert.equal(executed(), 0)
+    if (service === 'Linear') {
+      assert.ok(reply.approval, 'Missing single-use approval')
+      const a = s.need('approvals', reply.approval)
+      assert.ok(a.action.type === 'call_tool')
+      assert.equal(a.action.tool, 'find_issue')
+      assert.ok(['cedar', 'ex-47'].includes(String(a.action.args.query).toLowerCase()))
+      await decide(s, kit, a.id, 'approve', a.updatedAt)
+      assert.equal(s.liveJobs().length, 1)
+      reply = await run(s.liveJobs()[0].output)
+      assert.equal(executed(), 1)
+      assert.deepEqual(reply.toolResults, [a.id])
+      assert.match(reply.text, /\[M1\]/)
+    } else {
+      assert.ok(reads.includes('github'))
+      assert.match(reply.text, /\[2\]/)
+    }
+    assert.ok(reads.includes('slack'))
+    assert.equal(reply.approval, undefined)
+    assert.match(reply.text, /Monday/i)
+    assert.match(reply.text, /Friday/i)
+    assert.match(reply.text, /\[1\]/)
+  })
+}
