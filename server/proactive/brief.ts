@@ -18,6 +18,7 @@ function sortByPriority(a: Task, b: Task, zone: string) {
 }
 
 function nextStep(task: Task) {
+  if (task.finding?.needsCheck) return 'Check the new mail before starting.'
   if (task.finding?.kind === 'prepare') return 'I can prepare an agenda and pull in related material.'
   if (task.finding?.kind === 'commitment') return 'I can outline the next steps.'
   if (task.finding?.kind === 'waiting') return 'I can suggest a follow-up.'

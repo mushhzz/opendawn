@@ -1,4 +1,4 @@
-import type { Citation, Finding, Task } from '../../shared/app.ts'
+import type { Citation, Finding } from '../../shared/app.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
 import { isRemote, sameModel } from '../../shared/goals.ts'
 import type { Connectors } from '../connectors/index.ts'
@@ -112,14 +112,4 @@ export function verifySelection(
     // server-supplied timestamp and account/thread identity must still agree.
     if (ref.kind === 'mail' && Date.parse(row.date) !== Date.parse(ref.date)) throw changed()
   }
-}
-
-export function changedSince(task: Task, row: SourceItem) {
-  const f = task.finding
-  if (!f || row.kind !== 'mail' || !row.threadId || !f.threads.includes(thread(row))) return false
-  if (f.sources.some((ref) => ref.id === row.id)) return false
-  const dates = f.sources
-    .filter((_, n) => f.evidence?.[n]?.thread === thread(row))
-    .map((ref) => Date.parse(ref.date))
-  return Date.parse(row.date) > (dates.length ? Math.max(...dates) : f.observedAt)
 }

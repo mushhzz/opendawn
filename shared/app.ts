@@ -89,6 +89,8 @@ export interface Finding {
   evidence?: { thread: string; revision: string; outgoing?: boolean }[]
   /** Only a scheduled brief or check-in can consume this opt-in preparation. */
   prepareOnCheck?: boolean
+  /** Unclassified changes must be checked before acting on the original request. */
+  needsCheck?: { source: Citation; thread: string }
   /** Account-scoped hashes let later replies update a suggestion in place. */
   threads: string[]
   observedAt: number
@@ -101,6 +103,8 @@ export interface EvidenceChange {
   sources: Citation[]
   /** Same order as sources. No provider identifiers are accepted from chat. */
   threads: string[]
+  /** Newest messages with indistinguishable ordering, keyed by thread hash. */
+  conflicts?: string[]
   outgoing?: boolean
   sent?: string[]
 }
@@ -328,6 +332,8 @@ export interface Approval extends Entity {
   evidenceChange?: EvidenceChange
   /** Latest incoming date observed per account-scoped thread hash. */
   checkedThrough?: Record<string, number>
+  /** Distinct message hashes at the same provider timestamp. */
+  checkedIds?: Record<string, string[]>
   /** Revisions already reviewed, available when a second conversation changes. */
   reviewedEvidence?: EvidenceChange
   result?: ActionResult

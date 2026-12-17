@@ -248,6 +248,9 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
               {a.evidenceChange.settled ? 'This may already be settled.' : 'New mail arrived about this draft.'}
             </strong>
             <p>{a.evidenceChange.sources[0]?.snippet}</p>
+            {!!a.evidenceChange.conflicts?.length && (
+              <p>Several messages have the same time. Check the conversation and start a fresh reply.</p>
+            )}
             <SourcesRow items={a.evidenceChange.sources} />
           </div>
         )}
@@ -282,7 +285,9 @@ function ApprovalCard({ a, message }: { a: Approval; message: Message }) {
             {action.replyBlocked}
           </p>
         )}
-        {pending && mail && a.evidenceChange && <EvidenceReview key={a.updatedAt} approval={a} />}
+        {pending && mail && a.evidenceChange && !a.evidenceChange.conflicts?.length && (
+          <EvidenceReview key={a.updatedAt} approval={a} />
+        )}
         {blocked && (
           <p className="review-limit" role="status">
             Blocked by your rule “{blocked.body}”{' '}

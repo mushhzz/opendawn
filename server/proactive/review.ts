@@ -50,6 +50,8 @@ function current(w: Worker, id: string, stamp: number) {
   )
     throw changed()
   const origin = task.finding
+  if (change.conflicts?.length)
+    throw new AppError('Several messages have the same time. Check the conversation and start a fresh reply.', 409)
   if ((change.outgoing || origin.evidence?.some((e) => e.outgoing)) && !w.store.settings.sentMailBriefs)
     throw new AppError('Sent mail is no longer available for this review.', 409)
   return { a, task, change, mail, origin }

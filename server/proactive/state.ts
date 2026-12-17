@@ -1,10 +1,19 @@
 import type { EvidenceChange, Finding, Task } from '../../shared/app.ts'
 import type { SourceItem } from '../../shared/connectors.ts'
 import { citation } from '../context.ts'
+import { singleSender } from '../connectors/mail.ts'
 import { workBriefPolicy } from '../memory/work.ts'
 import { entity, short, type Job, type Store } from '../store.ts'
-import { dueTime, eligible, hash, revision, thread, type Assessment } from './assess.ts'
-import { changedSince } from './evidence.ts'
+import {
+  dueTime,
+  eligible,
+  hash,
+  revision,
+  thread,
+  changedSince,
+  observedThrough,
+  type Assessment,
+} from './assess.ts'
 
 const hour = 3_600_000
 const key = (j: Job, i: SourceItem) => hash(j.compose.channel, i.connectorId, i.id)
@@ -66,6 +75,60 @@ export interface Changes {
   retired: number
 }
 
+const anchor = (finding: Finding) => finding.evidence?.[0]?.thread || finding.threads[0]
+
+/** Keep supporting conversations across inbox pages. Only records that were
+ * already part of the same task may carry over. Starting the task reads the
+ * signed sources again and rechecks the current grants. */
+function group(items: SourceItem[], prior?: Finding) {
+  const entries: { source: Finding['sources'][number]; proof: NonNullable<Finding['evidence']>[number] }[] =
+    items.map((item) => ({
+      source: citation(item),
+      proof: { thread: thread(item), revision: revision(item), outgoing: item.sentByMe && !item.inInbox },
+    }))
+  if (prior?.evidence)
+    for (const [i, proof] of prior.evidence.entries()) {
+      const source = prior.sources[i]
+      if (!source || source.kind !== 'mail' || proof.thread === anchor(prior)) continue
+      const index = entries.findIndex((e) => e.proof.thread === proof.thread)
+      if (index === -1 && entries.length < 5) entries.push({ source, proof })
+      else if (index > 0 && Date.parse(source.date) > Date.parse(entries[index].source.date))
+        entries[index] = { source, proof }
+    }
+  const evidence = entries.map((e) => e.proof)
+  return {
+    sources: entries.map((e) => e.source),
+    evidence,
+    revision: hash(...evidence.map((e) => e.revision).sort()),
+  }
+}
+
+/** Keep the original task destination when a related sender answers first,
+ * an action was unclear, or two messages have the same provider time. */
+function holdSuggestion(s: Store, task: Task, updates: SourceItem[]) {
+  const f = task.finding!
+  const sources = [...f.sources]
+  const evidence = [...(f.evidence || [])]
+  let needsCheck = f.needsCheck
+  for (const update of updates) {
+    const key = thread(update)
+    if (!needsCheck || Date.parse(update.date) > Date.parse(needsCheck.source.date))
+      needsCheck = { source: citation(update), thread: key }
+    if (key === anchor(f)) continue
+    const index = evidence.findIndex((e) => e.thread === key)
+    if (index < 1 || Date.parse(update.date) <= Date.parse(sources[index].date)) continue
+    if (singleSender(update.from)?.toLowerCase() !== singleSender(sources[index].from)?.toLowerCase()) continue
+    sources[index] = citation(update)
+    evidence[index] = { thread: key, revision: revision(update), outgoing: update.sentByMe && !update.inInbox }
+  }
+  const stamp = evidence.length ? hash(...evidence.map((e) => e.revision).sort()) : f.revision
+  if (f.needsCheck === needsCheck && stamp === f.revision) return
+  s.step(task.id, 'New mail needs a check before drafting.', {
+    summary: task.summary,
+    finding: { ...f, sources, evidence, revision: stamp, needsCheck, prepareOnCheck: false },
+  })
+}
+
 /** Called synchronously inside the worker's publication transaction after
  * rechecking every grant. Missing rows are never proof of completion. */
 export function reconcile(
@@ -98,6 +161,23 @@ export function reconcile(
     const existing = matches[0]
     const prior = existing?.finding
     const observedAt = Date.parse(primary.date)
+    if (primary.kind === 'mail') {
+      const key = thread(primary)
+      if (prior && (key !== anchor(prior) || (primary.id !== existing.sourceId && observedAt <= prior.observedAt)))
+        continue
+      if (prior?.needsCheck?.thread === key && observedAt <= Date.parse(prior.needsCheck.source.date)) continue
+      if (current.some((i) => i.id !== primary.id && thread(i) === key && Date.parse(i.date) >= observedAt))
+        continue
+      if (
+        prior &&
+        kind !== 'closed' &&
+        primary.id !== existing.sourceId &&
+        !primary.sentByMe &&
+        !prior.evidence?.[0]?.outgoing &&
+        singleSender(primary.from)?.toLowerCase() !== singleSender(prior.sources[0].from)?.toLowerCase()
+      )
+        continue
+    }
     if (
       existing &&
       (!prior?.managed ||
@@ -112,7 +192,7 @@ export function reconcile(
         !prior ||
         primary.kind !== 'mail' ||
         !primary.threadId ||
-        !prior.threads.includes(thread(primary)) ||
+        anchor(prior) !== thread(primary) ||
         observedAt <= prior.observedAt ||
         primary.id === existing.sourceId
       )
@@ -127,17 +207,15 @@ export function reconcile(
     }
     const finding: Finding = {
       kind,
-      sources: items.map(citation),
-      evidence: items.map((i) => ({
-        thread: thread(i),
-        revision: revision(i),
-        outgoing: i.sentByMe && !i.inInbox,
-      })),
+      ...group(items, prior),
       prepareOnCheck: Boolean(s.settings.prepare && j.scheduled && j.routine),
       threads: [...new Set([...keys, ...(prior?.threads || [])])].slice(0, 8),
       observedAt,
-      revision: hash(...items.map(revision).sort()),
       managed: true,
+    }
+    if (prior?.needsCheck && observedAt <= prior.observedAt) {
+      finding.needsCheck = prior.needsCheck
+      finding.prepareOnCheck = false
     }
     if (prior?.revision === finding.revision) continue
     const priority = action.important || approaching(due, kind, zone, now)
@@ -162,22 +240,18 @@ export function reconcile(
     if (policy.interrupt(items, { changed, urgent: priority, kind })) changes.urgent.push(task)
   }
   // Time can make yesterday's suggestion important even without a new message.
-  for (const t of tasks) {
-    if (
-      t.finding?.managed &&
-      t.finding.prepareOnCheck &&
-      t.status === 'suggested' &&
-      !touched.has(t.id) &&
-      current.some((row) => changedSince(t, row))
-    ) {
+  for (const original of tasks) {
+    const t = touched.has(original.id) ? s.need('tasks', original.id) : original
+    if (!t.finding?.managed || t.status !== 'suggested') continue
+    const updates = current.filter((row) => !row.promotion && changedSince(t, row))
+    if (updates.length) {
       // A cancellation or an ambiguous reply may leave a later page before
       // the next check. Never prepare the older request just because it did.
-      s.patch('tasks', t.id, { finding: { ...t.finding, prepareOnCheck: false } })
+      holdSuggestion(s, t, updates)
       continue
     }
     if (
-      !t.finding?.managed ||
-      t.status !== 'suggested' ||
+      t.finding.needsCheck ||
       t.priority ||
       touched.has(t.id) ||
       !t.finding.sources.every((i) => active.has(i.id)) ||
@@ -221,28 +295,71 @@ export function flagNewReplies(
     tasks.filter((t) => t.finding && !['done', 'archived'].includes(t.status)).map((t) => [t.id, t]),
   )
   for (const approval of s.all('approvals')) {
+    const action = approval.action
     if (
       !approval.task ||
       !['pending', 'later', 'running'].includes(approval.state) ||
-      !['draft_email', 'send_email'].includes(approval.action.type)
+      (action.type !== 'send_email' && action.type !== 'draft_email')
     )
       continue
     const task = tracked.get(approval.task)
-    if (!task || task.channel !== approval.channel) continue
+    if (!task?.finding || task.channel !== approval.channel) continue
+    const finding = task.finding
+    const prior = approval.evidenceChange || approval.reviewedEvidence
     const next = mail
-      .filter((i) => changedSince(task, i) && Date.parse(i.date) > (approval.checkedThrough?.[thread(i)] ?? 0))
+      .filter((i) => {
+        if (!changedSince(task, i)) return false
+        const key = thread(i)
+        const at = approval.checkedThrough?.[key]
+        if (at === undefined || Date.parse(i.date) > at) return true
+        if (Date.parse(i.date) < at) return false
+        const known = approval.checkedIds?.[key]
+        // At saturation the review is already held for ambiguous ordering.
+        return (
+          !prior?.sources.some((v) => v.id === i.id) &&
+          (!known || (known.length < 32 && !known.includes(hash(i.id))))
+        )
+      })
       .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
     if (!next.length) continue
     const checkedThrough = { ...approval.checkedThrough }
+    const checkedIds = { ...approval.checkedIds }
+    const conflicts = new Set(prior?.conflicts)
     const newest = new Map<string, SourceItem>()
     for (const row of next) {
       const key = thread(row)
-      if (newest.has(key)) continue
-      newest.set(key, row)
-      checkedThrough[key] = Date.parse(row.date)
+      const at = Date.parse(row.date)
+      if (at < checkedThrough[key]) continue
+      if (at === checkedThrough[key]) {
+        if (newest.get(key)?.id === row.id) continue
+        conflicts.add(key)
+        const last = prior?.sources.find((_, n) => prior.threads[n] === key)
+        const known = checkedIds[key] || (last ? [hash(last.id)] : [])
+        checkedIds[key] = [...new Set([...known, hash(row.id)])].slice(0, 32)
+      } else {
+        if (at === observedThrough(finding, key)) conflicts.add(key)
+        else conflicts.delete(key)
+        checkedIds[key] = [hash(row.id)]
+      }
+      if (!newest.has(key)) newest.set(key, row)
+      checkedThrough[key] = at
     }
-    const settled = actions.some((a) => a.kind === 'closed' && a.items[0] === next[0])
-    const prior = approval.evidenceChange || approval.reviewedEvidence
+    const recipient = action.to.length === 1 ? action.to[0].toLowerCase() : undefined
+    const targets = new Set(
+      finding.sources.flatMap((ref, n) =>
+        ref.kind === 'mail' && recipient && singleSender(ref.from)?.toLowerCase() === recipient
+          ? [finding.evidence?.[n]?.thread || finding.threads[n]]
+          : [],
+      ),
+    )
+    const target =
+      action.type === 'send_email' && action.reply
+        ? hash(action.connectorId, 'mail', action.reply.threadId)
+        : targets.size === 1
+          ? [...targets][0]
+          : undefined
+    const settled =
+      !!target && !conflicts.size && actions.some((a) => a.kind === 'closed' && a.items[0] === newest.get(target))
     const merged = new Map([...newest].map(([key, row]) => [key, citation(row)]))
     prior?.threads.forEach((key, n) => {
       if (!merged.has(key)) merged.set(key, prior.sources[n])
@@ -258,13 +375,15 @@ export function flagNewReplies(
       settled,
       sources,
       threads: [...merged.keys()].slice(0, 8),
+      ...(conflicts.size && { conflicts: [...conflicts] }),
       ...(sent.length && { outgoing: true, sent }),
     }
-    s.patch('approvals', approval.id, { evidenceChange: change, checkedThrough })
+    s.patch('approvals', approval.id, { evidenceChange: change, checkedThrough, checkedIds })
     if (!changes.has(task.id)) {
-      const text = settled
-        ? 'A later reply suggests this is settled. Review the draft before continuing.'
-        : 'New mail arrived about this draft. Check the update before continuing.'
+      const text =
+        settled && target === anchor(finding)
+          ? 'A later reply suggests this is settled. Review the draft before continuing.'
+          : 'New mail arrived about this draft. Check the update before continuing.'
       s.step(task.id, text, { finding: task.finding })
       changes.set(task.id, change)
     }
@@ -288,6 +407,7 @@ export function pendingPreparation(s: Store, j: Job, current: SourceItem[], outl
         task.channel !== j.compose.channel ||
         task.status !== 'suggested' ||
         !f?.managed ||
+        f.needsCheck ||
         !f.prepareOnCheck ||
         f.kind === 'waiting' ||
         f.kind === 'commitment' ||

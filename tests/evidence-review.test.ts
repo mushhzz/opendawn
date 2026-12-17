@@ -149,6 +149,7 @@ test('private related messages never enter a preview and even a silent detail ch
   const copied = {
     ...row,
     id: 'cc',
+    date: '2026-12-17T09:30:00Z',
     from: 'Alex <alex@example.org>, Jo <jo@example.org>',
     snippet: 'Shared estimate 9999',
   }
@@ -187,4 +188,27 @@ test('private related messages never enter a preview and even a silent detail ch
   w.kit.list = () => []
   await assert.rejects(verify(w, a, { mode: 'keep' }), /unavailable/)
   assert.equal(s.need('approvals', a.id).state, 'pending')
+})
+
+test('distinct Gmail replies at a shared timestamp hold the review once until a newer message arrives', async (t) => {
+  const { store: s, a, worker: w, reply, sends } = await bound(t)
+  const task = s.need('tasks', a.task!)
+  const tied = { ...reply, id: 'different', snippet: 'This still needs a decision.' }
+  const scan = (...items: SourceItem[]) => flagNewReplies(s, [task], items, [], Date.now())
+  assert.equal(scan(tied).size, 1)
+  const held = s.need('approvals', a.id)
+  assert.equal(held.evidenceChange?.conflicts?.length, 1)
+  assert.equal(held.evidenceChange?.settled, false)
+  assert.equal(scan(reply, tied).size, 0)
+  assert.equal(scan(tied, reply).size, 0)
+  assert.deepEqual(s.need('approvals', a.id), held)
+  await assert.rejects(verify(w, held, { mode: 'preview' }), /same time/)
+  await assert.rejects(verify(w, held, { mode: 'keep' }), /same time/)
+  const next = { ...reply, id: 'later', date: new Date(Date.parse(reply.date) + 1).toISOString() }
+  assert.equal(scan(tied, next).size, 1)
+  const latest = s.need('approvals', a.id)
+  assert.equal(latest.evidenceChange?.conflicts, undefined)
+  assert.equal(latest.evidenceChange?.sources[0].id, 'later')
+  assert.equal(scan(reply, tied, next).size, 0)
+  assert.equal(sends.length, 0)
 })

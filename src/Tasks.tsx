@@ -806,6 +806,14 @@ function Detail({ task }: { task: Task }) {
           )}
           <p className="selectable">{task.summary}</p>
           {task.userNote && <p className="selectable">{task.userNote}</p>}
+          {task.finding?.needsCheck && (
+            <div role="status">
+              <p>New mail may change this request. Check the conversation before starting.</p>
+              {!task.finding.sources.some((s) => s.id === task.finding?.needsCheck?.source.id) && (
+                <SourcesRow items={[task.finding.needsCheck.source]} />
+              )}
+            </div>
+          )}
           {task.finding && <SourcesRow items={task.finding.sources} />}
           {task.prompt !== task.summary && <div className="proposal-prompt selectable">{task.prompt}</div>}
           {task.sourceId && !task.finding && (

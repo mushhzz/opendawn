@@ -176,6 +176,86 @@ test('an implicit request quietly becomes one task, a deadline elevates it, and 
   assert.equal(calls.length, 3)
 })
 
+test('a supporting thread cannot close or take over the original request across inbox pages', async (t) => {
+  const { run, set, findings, store: s, worker: w } = await fixture(t, [finish, second], [decision])
+  await run()
+  const [task] = findings()
+  const supplier = {
+    ...second,
+    id: 'supplier-done',
+    date: new Date(now + 60000).toISOString(),
+    snippet: 'The supplier quote is complete. No further action here.',
+  }
+  s.meta('preferences', { ...s.settings, prepare: true })
+  set([supplier], [{ ...decision, kind: 'closed', refs: [1], quote: supplier.snippet }])
+  await run()
+  const [held] = findings()
+  assert.equal(held.status, 'suggested')
+  assert.equal(held.sourceId, task.sourceId)
+  assert.equal(held.title, task.title)
+  assert.equal(held.finding?.prepareOnCheck, false)
+  assert.equal(held.finding?.needsCheck?.source.id, supplier.id)
+  assert.deepEqual(
+    held.finding?.sources.map((i) => i.id),
+    [finish.id, supplier.id],
+  )
+  await run()
+  assert.deepEqual(findings(), [held])
+  const other = {
+    ...supplier,
+    id: 'supplier-asks',
+    date: new Date(now + 120000).toISOString(),
+    snippet: 'Which paper would you like?',
+  }
+  set([other], [{ ...decision, refs: [1], quote: other.snippet }])
+  await run()
+  assert.equal(findings()[0].sourceId, finish.id)
+  assert.equal(findings()[0].finding?.sources[1].id, other.id)
+  assert.equal(s.all('approvals').length, 0)
+  const client = { ...finish, id: 'client-latest', date: new Date(now + 180000).toISOString() }
+  set([client], [{ ...decision, refs: [1] }])
+  const read: string[] = []
+  w.kit.detail = async (id) => {
+    read.push(id)
+    return [client, other].find((row) => row.id === id)!
+  }
+  await run()
+  assert.deepEqual(read, [client.id, other.id])
+  const [a] = s.all('approvals')
+  assert.ok(a.action.type === 'draft_email')
+  assert.deepEqual(a.action.to, ['ana@example.org'])
+  const [updated] = findings()
+  assert.equal(updated.id, task.id)
+  assert.equal(updated.sourceId, client.id)
+  assert.equal(updated.finding?.needsCheck, undefined)
+  assert.deepEqual(
+    updated.finding?.sources.map((i) => i.id),
+    [client.id, other.id],
+  )
+  assert.equal(updated.finding?.evidence?.length, 2)
+})
+
+test('a different sender or simultaneous close cannot replace the primary or start a draft', async (t) => {
+  const { run, set, findings, store: s } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
+  await run()
+  s.meta('preferences', { ...s.settings, prepare: true })
+  const tied = { ...finish, id: 'concurrent', snippet: 'The order is complete.' }
+  set([tied], [{ ...decision, refs: [1], kind: 'closed', quote: tied.snippet }])
+  await run()
+  assert.equal(findings()[0].status, 'suggested')
+  assert.equal(findings()[0].finding?.needsCheck?.source.id, tied.id)
+  const other = {
+    ...finish,
+    id: 'outsider',
+    from: 'Someone <other@example.org>',
+    date: new Date(now + 1).toISOString(),
+  }
+  set([other], [{ ...decision, refs: [1] }])
+  await run()
+  assert.equal(findings()[0].sourceId, finish.id)
+  assert.equal(s.all('approvals').length, 0)
+})
+
 test('edits, saves, starts and dismissals stop subsequent machine updates', async (t) => {
   const { run, set, findings, store: s } = await fixture(t, [finish], [{ ...decision, refs: [1] }])
   await run()
@@ -519,7 +599,7 @@ test('later mail flags an edited review once and preserves the wording, recipien
   const [work] = findings()
   s.patch('tasks', work.id, { title: 'My task', status: 'later' })
   const closed = {
-    ...second,
+    ...finish,
     id: 'closed',
     date: new Date(now + 120000).toISOString(),
     snippet: 'The Cedar finish is settled. No reply needed.',
@@ -591,13 +671,16 @@ test('a client quote and a supplier call stay together with private, separately 
     if (request.system.includes('Triage recent records')) {
       yield JSON.stringify({
         actions: prompt.includes('Supplier has confirmed')
-          ? []
+          ? [{ ...decision, refs: [1], kind: 'closed', quote: 'Supplier has confirmed a time.' }]
           : [{ ...decision, kind: 'request', quote: client.snippet }],
       })
     } else if (request.system.includes('Coordinate a private task')) {
       assert.match(prompt, /3100/)
       assert.match(prompt, /9000/)
-      yield JSON.stringify({ next: 'arrange', related: [{ ref: 2, purpose: 'arrange', quote: supplier.snippet }] })
+      yield JSON.stringify({
+        next: 'arrange',
+        related: [{ ref: 2, role: 'dependency', purpose: 'arrange', quote: supplier.snippet }],
+      })
     } else {
       inputs.push(prompt)
       yield JSON.stringify({
@@ -635,6 +718,11 @@ test('a client quote and a supplier call stay together with private, separately 
   set([latest, ...[client, supplier]], [])
   await run()
   assert.ok(s.all('approvals').every((a) => a.evidenceChange?.sources[0].id === latest.id))
+  assert.deepEqual(
+    s.all('approvals').map((a) => a.evidenceChange?.settled),
+    [false, true],
+  )
+  assert.doesNotMatch(s.need('tasks', task.id).summary!, /settled/)
   const { decide } = await import('../server/reviews.ts')
   const [one, two] = s.all('approvals')
   await decide(s, w.kit, one.id, 'decline', one.updatedAt)
@@ -655,7 +743,7 @@ for (const outcome of ['both', 'secondary failure', 'revoked']) {
       else if (request.system.includes('Coordinate a private task'))
         yield JSON.stringify({
           next: 'decision',
-          related: [{ ref: 2, purpose: 'confirm', quote: second.snippet }],
+          related: [{ ref: 2, role: 'dependency', purpose: 'confirm', quote: second.snippet }],
         })
       else {
         const primary = request.messages[0].content.includes('ana@example.org')
@@ -703,7 +791,7 @@ test('an unsupported second destination and an invented price cannot become a re
     else if (r.system.includes('Coordinate a private task'))
       yield JSON.stringify({
         next: 'decision',
-        related: [{ ref: 2, purpose: 'arrange', quote: 'A completely invented dependency.' }],
+        related: [{ ref: 2, role: 'dependency', purpose: 'arrange', quote: 'A completely invented dependency.' }],
       })
     else
       yield JSON.stringify({
@@ -730,6 +818,47 @@ test('automatic replies cannot promise a deadline or claim to have taken action'
     assert.equal(checkReply(body, finish.snippet), undefined)
     assert.equal(checkReply(body, finish.snippet, false), body)
   }
+})
+
+test('duplicate requests cannot expand to extra writers, and a valid old quote cannot close a grouped request', async (t) => {
+  const { run, set, worker: w, store: s } = await fixture(t, [finish, second], [])
+  s.meta('preferences', { ...s.settings, prepare: true })
+  const closed = {
+    ...finish,
+    id: 'latest',
+    date: new Date(now + 60000).toISOString(),
+    snippet: 'All decided now. The run is complete.',
+  }
+  const examined: string[][] = []
+  w.stream = async function* (r) {
+    if (r.system.includes('Triage recent records')) {
+      const records = JSON.parse(r.messages[0].content).records
+      examined.push(records.map((record: { text: string }) => record.text))
+      if (records.length === 3)
+        yield JSON.stringify({
+          labels: ['closed', 'request', 'request'],
+          actions: [{ ...decision, refs: [3, 2, 1], kind: 'closed', quote: second.snippet }],
+        })
+      else if (records.length === 1)
+        yield JSON.stringify({
+          labels: ['closed'],
+          actions: [{ ...decision, refs: [1], kind: 'closed', quote: closed.snippet }],
+        })
+      else yield JSON.stringify({ actions: [decision] })
+    } else if (r.system.includes('Coordinate a private task'))
+      yield JSON.stringify({
+        next: 'decision',
+        related: [{ ref: 2, role: 'same_request', purpose: 'confirm', quote: second.snippet }],
+      })
+    else yield JSON.stringify({ body: 'The print finish is still open.' })
+  }
+  await run()
+  assert.equal(s.all('approvals').length, 1)
+  set([closed, finish, second], [])
+  await run()
+  assert.deepEqual(examined.at(-1), [closed.snippet])
+  assert.equal(s.all('approvals')[0].evidenceChange?.settled, true)
+  assert.equal(s.all('approvals').length, 1)
 })
 
 test('a bad closing quote can only be recovered by verifying the latest row alone', async (t) => {

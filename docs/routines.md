@@ -19,7 +19,9 @@ A reminder posts its saved text. An ordinary routine submits its prompt as a new
 
 ## How the day starts
 
-With a local model and the default check-in schedule, OpenDawn can check for changes when a connected source first becomes available. You can use this without creating your own scheduled job. Quiet hours, activity and each service’s briefing permissions still apply. It groups related items into suggestions, links the supporting sources and keeps unchanged findings quiet. A later message in the same mail thread can retire an untouched suggestion.
+With a local model and the default check-in schedule, OpenDawn can check for changes when a connected source first becomes available. You can use this without creating your own scheduled job. Quiet hours, activity and each service’s briefing permissions still apply. It groups related items into suggestions, links the supporting sources and keeps unchanged findings quiet. [Mail coverage](mail-coverage.md) explains how long inboxes and partial checks work.
+
+A newer message that settles the original conversation can retire an untouched suggestion. Updates to supporting conversations leave the main request open. Unclear changes pause automatic drafting. Replies that affect prepared drafts put them on hold, preserve your edits and show the new evidence in chat. Choose **Preview update** or **Keep my wording** for each draft, then review it again. If two messages share a timestamp and OpenDawn cannot tell which came last, check the conversation and start a fresh reply.
 
 “Check my emails every 15 minutes and suggest tasks” creates a routine in chat. A local model can recognize an inbox watch and reuse the same checks so repeated messages aren’t presented as new work. A request for a specific report follows the ordinary routine path. Ask to change the interval immediately after creating a routine, or manage it in **Tasks → Scheduled**. The app checks a requested interval against the time in your message.
 
