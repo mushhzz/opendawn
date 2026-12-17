@@ -85,11 +85,19 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
         for number in [SIGTERM, SIGINT] {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { NSApp.terminate(nil) }
+            source.setEventHandler { [weak self] in self?.requestQuit() }
             source.resume()
             signals.append(source)
         }
         openWorkspace()
+    }
+
+    /// AppKit enters a nested event loop for terminateLater. Calling terminate
+    /// directly from a main-queue callback prevents the main-actor task in
+    /// applicationShouldTerminate from running. Return to the run loop first.
+    private func requestQuit() {
+        guard !shuttingDown else { return }
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
     }
 
     private func renderMenu(show: Bool, label: String) {
@@ -269,7 +277,7 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
                 case .alertSecondButtonReturn:
                     incoming.cancel()
                     revealProject()
-                default: NSApp.terminate(nil)
+                default: requestQuit()
                 }
             }
         }
