@@ -182,6 +182,9 @@ test(
     await checkbox('Apply docs/start.md').uncheck()
     await page.setViewportSize({ width: 335, height: 710 })
     await button('Back to session chat').waitFor()
+    // The mobile controls can mount before Chromium lays out the full-width panel.
+    // Check that it reaches the viewport width before measuring its content.
+    await page.waitForFunction(() => document.querySelector('.project-panel')?.clientWidth === innerWidth)
     await screenshot('mobile-review')
     await button('Apply 1 file').click()
     await panel.getByText(/1 file written/).waitFor()
