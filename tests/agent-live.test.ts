@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { mainId as channel } from '../shared/app.ts'
 import type { Connector, SourceItem } from '../shared/connectors.ts'
@@ -7,7 +9,7 @@ import { streamModel } from '../server/providers/index.ts'
 import { decide } from '../server/reviews.ts'
 import { checkWatches } from '../server/watches/index.ts'
 import { watches } from '../server/watches/state.ts'
-import { appFixture, idle } from './harness.ts'
+import { appFixture, folder, idle } from './harness.ts'
 import { syntheticMcp } from './mcp-oauth-fixture.ts'
 
 // Only inference goes to a real loopback service. The workspace, mail, chat,
@@ -134,6 +136,78 @@ test(
     assert.doesNotMatch(JSON.stringify(calls), /Hidden supplier body/)
     assert.equal(s.all('approvals').length, 0)
     assert.equal(s.liveJobs().length, 0)
+  },
+)
+
+test(
+  'local model surfaces a blocker on first connection without a custom routine or a draft grant',
+  options,
+  async (t) => {
+    const { s, kit, w, calls } = await local(t)
+    // Allow the fixture to run at any wall-clock time. Keep both built-in
+    // schedules untouched and leave automatic preparation off.
+    s.meta('preferences', { ...s.settings, quietStart: '00:00', quietEnd: '00:00', prepare: false })
+    const path = folder(t)
+    for (let n = 0; n < 5; n++) {
+      writeFileSync(
+        join(path, n + '.eml'),
+        [
+          'From: ' + (n ? 'Receipts <receipts@example.org>' : 'Ana <ana@example.org>'),
+          'To: Jordan <jordan@example.org>',
+          'Date: ' + new Date(Date.now() - (6 - n) * 60_000).toUTCString(),
+          'Message-ID: <print-' + n + '@example.org>',
+          'Subject: ' + (n ? 'Receipt ' + n : 'Cedar print run on hold'),
+          'Content-Type: text/plain; charset=utf-8',
+          '',
+          n
+            ? 'Payment received. For your records only. No action required.'
+            : 'The Cedar print run is on hold until you choose the finish. Can you confirm matte or gloss today?',
+        ].join('\r\n'),
+      )
+    }
+    const initial = s
+      .all('routines')
+      .map((r) => r.id)
+      .sort()
+    assert.deepEqual(initial, ['brief', 'checkin'])
+    const connection = kit.connectFolder(path)
+    w.tick()
+    await idle(s, 120_000)
+    const results = () => s.all('messages').filter((m) => m.routine === 'checkin' && !m.internal)
+    const first = results()
+    assert.equal(first.length, 1)
+    const tasks = s.all('tasks').filter((task) => task.finding)
+    assert.equal(tasks.length, 1)
+    const [task] = tasks
+    assert.equal(task.status, 'suggested')
+    assert.equal(task.finding!.sources[0].connectorId, connection.id)
+    assert.equal(task.finding!.sources[0].title, 'Cedar print run on hold')
+    assert.ok(first[0].sources?.some((i) => i.id === task.sourceId))
+    assert.ok(calls.some((call) => call.system.includes('Triage recent records')))
+    const next = s.need('routines', 'checkin').next
+    assert.ok(next)
+    w.tick(next)
+    await idle(s, 120_000)
+    assert.deepEqual(
+      s
+        .all('jobs')
+        .filter((j) => j.routine === 'checkin')
+        .map((j) => j.state),
+      ['finished', 'finished'],
+    )
+    assert.deepEqual(
+      results().map((m) => m.id),
+      first.map((m) => m.id),
+    )
+    assert.equal(s.all('tasks').filter((task) => task.finding).length, 1)
+    assert.deepEqual(
+      s
+        .all('routines')
+        .map((r) => r.id)
+        .sort(),
+      initial,
+    )
+    assert.equal(s.all('approvals').length, 0)
   },
 )
 
