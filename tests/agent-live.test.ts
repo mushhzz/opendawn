@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { mainId as channel } from '../shared/app.ts'
 import type { Connector, SourceItem } from '../shared/connectors.ts'
-import { createRoutine, enqueue } from '../server/intent.ts'
+import { createRoutine, enqueue, newTask } from '../server/intent.ts'
 import { streamModel } from '../server/providers/index.ts'
 import { decide } from '../server/reviews.ts'
 import { checkWatches } from '../server/watches/index.ts'
@@ -110,6 +110,28 @@ for (const missing of [false, true])
       }
     },
   )
+
+test('local model distinguishes partial progress, questions and informal completion', options, async (t) => {
+  const { s, send, calls } = await local(t)
+  const saved = (text: string) => s.need('tasks', newTask(s, { channel, text }, 'later').id)
+  const form = saved('Complete the intake form')
+  const other = saved('Confirm dinner')
+  for (const text of [
+    'I didn’t get around to the intake form.',
+    'The intake form is almost done.',
+    'Does that mean the intake form is done?',
+  ]) {
+    const answer = await send(text)
+    assert.equal(answer.plan, undefined)
+    assert.equal(calls.at(-1)?.tools, undefined)
+    assert.deepEqual(s.need('tasks', form.id), form)
+  }
+  const answer = await send('I took care of the intake form.')
+  assert.deepEqual(answer.plan, [form.id], answer.text)
+  assert.equal(s.need('tasks', form.id).status, 'done')
+  assert.deepEqual(s.need('tasks', other.id), other)
+  assert.equal(s.all('approvals').length, 0)
+})
 
 test('local model checks Reminders without altering the previous email schedule', options, async (t) => {
   const { s, kit, send, calls } = await local(t)

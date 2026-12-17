@@ -6,6 +6,7 @@ import type { Job, Store } from './store.ts'
 import { newTask } from './intent.ts'
 import { captureTask, taskEdits } from './task-edits.ts'
 import { intervalLimits, intervalRequest } from './intervals.ts'
+import { requestText } from './plugin-targets.ts'
 import { taskSelection } from './task-selection.ts'
 
 /** Only expose IDs for existing list items. No free-form actions or generated prompts. */
@@ -239,19 +240,30 @@ export function scheduleTool(request: ModelRequest, s: Store, j: Job) {
 }
 
 export function chatTools(request: ModelRequest, s: Store, j: Job) {
-  // Never apply changes from an explicitly hypothetical or negated turn.
-  const input = j.compose.text.replaceAll('’', "'")
+  const input = requestText(j.compose.text).replaceAll('’', "'")
+  // Questions, examples and unfinished work can use task status without a
+  // mutation tool. A quote alone is never an instruction to change a task.
   if (
-    /\b(?:what if|suppose|hypothetically|if i|if we|pretend|imagine|(?:don't|do not|never) (?:save|add|mark|complete|change|modify|create|update|edit)|(?:haven't|have not|didn't|did not|hasn't|has not|isn't|not|never) (?:yet )?(?:finish(?:ed)?|complete[d]?|do|done|resolve[d]?))\b/iu.test(
+    !input ||
+    /^(?:please )?(?:how|why|what|which|when|where|who|should|would i|can i|could i|did|does|do i|do we|is|are|was|were|has|have i|have we|explain|describe)\b/i.test(
+      input,
+    ) ||
+    (input.endsWith('?') && !/^(?:(?:can|could|would|will) you|please)\b/i.test(input)) ||
+    /\b(?:what if|suppose|hypothetically|if i|if we|pretend|imagine|i wish|(?:almost|nearly|partly|partially|not yet) (?:done|complete[d]?|finished|resolved)|(?:don't|do not|never) (?:save|add|mark|complete|change|modify|create|update|edit)|haven't|have not|didn't|did not|hasn't|has not|isn't|(?:not|never) (?:yet )?(?:finish(?:ed)?|complete[d]?|do|done|resolve[d]?))\b/iu.test(
       input,
     )
-  )
+  ) {
+    if (input) taskEdits(request, s, j, 'read')
     return
+  }
   // A status report is never permission to turn a previous list into new work.
   const reported =
+    !/\b(?:if|once|until|when|whether)\b/i.test(input) &&
     /\b(?:(?:i|we)(?:'ve| have)? (?:just |already )?(?:completed|finished|resolved)|(?:is|are|it's|that's) (?:now |already )?(?:complete[d]?|done|finished|resolved))\b/i.test(
       input,
     )
+  const declared =
+    reported && /^(?:i|we)(?:'ve| have)? (?:just |already )?(?:completed|finished|resolved)\b/i.test(input)
   const linked = new Set(
     s
       .all('messages')
@@ -261,39 +273,30 @@ export function chatTools(request: ModelRequest, s: Store, j: Job) {
   const schedule = reported ? undefined : scheduleTool(request, s, j)
   // Expose only the relevant capability. A list in the conversation supplies
   // candidates, never permission to save them on an unrelated turn.
-  const requestText = input.replace(/[“"][^"”]*["”]|\x60[^\x60]*\x60/g, ' ')
   const saveRequest =
     !reported &&
     !schedule &&
-    !/^(?:how|why|what|which|when|should|would i|can i|could i|did|is|are|explain|describe)\b/i.test(
-      requestText.trim(),
-    ) &&
-    /\b(?:make|add|turn|capture|create|save|keep|put|queue|record|convert|log|track|remember|move)\b/i.test(
-      requestText,
-    )
-  const namesTasks = /\b(?:tasks?|to[- ]?dos?|action items?|backlog|for later|my list)\b/i.test(requestText)
+    /\b(?:make|add|turn|capture|create|save|keep|put|queue|record|convert|log|track|remember|move)\b/i.test(input)
+  const namesTasks = /\b(?:tasks?|to[- ]?dos?|action items?|backlog|for later|my list)\b/i.test(input)
   const pointsToList =
-    /\b(?:these|those|them|both|all|suggestions?|items?|points?|first|second|third|last)\b/i.test(requestText)
+    /\b(?:these|those|them|both|all|suggestions?|items?|points?|first|second|third|last)\b/i.test(input)
   const save =
-    saveRequest && (pointsToList || /\b(?:tasks|to[- ]?dos|action items)\b/i.test(requestText))
-      ? taskTool(
-          request,
-          linked,
-          /\b(?:earlier|previous|prior|original|first list|first group)\b/i.test(requestText),
-        )
+    saveRequest && (pointsToList || /\b(?:tasks|to[- ]?dos|action items)\b/i.test(input))
+      ? taskTool(request, linked, /\b(?:earlier|previous|prior|original|first list|first group)\b/i.test(input))
       : undefined
-  const edit = schedule || save ? undefined : taskEdits(request, s, j, reported)
+  const edit = schedule || save ? undefined : taskEdits(request, s, j, reported ? 'report' : 'edit')
   const add = saveRequest && namesTasks && !edit && !save ? captureTask(request, s, j) : undefined
   const direct =
     (save && namesTasks) ||
-    (save && pointsToList && /\b(?:save|add|keep|queue|capture|record)\b/i.test(requestText)) ||
+    (save && pointsToList && /\b(?:save|add|keep|queue|capture|record)\b/i.test(input)) ||
     add ||
-    (edit && (reported || (saveRequest && namesTasks)))
+    (edit && declared)
   return {
     save_tasks: save?.apply,
     update_schedule: schedule,
     update_tasks: edit?.apply,
     add_task: add,
+    mention: !declared && edit ? edit : undefined,
     selection: direct ? taskSelection(request, s, j, save?.choices ?? edit?.choices) : undefined,
   }
 }

@@ -1,5 +1,6 @@
 import { recordHostTick } from './host/index.ts'
 import { chatTools } from './chat-tools.ts'
+import { currentTaskRequest, taskIntent, taskSelection } from './task-selection.ts'
 import { connectionTurn } from './connection-tools.ts'
 import { workMemoryTurn, workAttention, workBriefPolicy } from './memory/work.ts'
 import { pluginTurn } from './plugin-chat.ts'
@@ -875,7 +876,6 @@ export class Worker {
       this.activity(j, label)
       let text = '',
         last = 0
-      const start = Date.now()
       const params: ModelRequest = {
         ...request,
         signal,
@@ -893,6 +893,17 @@ export class Worker {
       }
       const toolsAllowed = j.allowChatTools && !isRemote(j.model) && !sources.items.length
       const tools = toolsAllowed ? chatTools(params, s, j) : undefined
+      let selection = tools?.selection
+      if (tools?.mention) {
+        const allowed = await taskIntent(s, j, stream, signal)
+        signal.throwIfAborted()
+        if (!currentTaskRequest(s, j) || !tools.mention.current()) {
+          this.finish(j, { text: 'The request, model or task changed. I left your tasks unchanged.' })
+          return
+        }
+        if (tools.mention.restrict(allowed)) selection = taskSelection(params, s, j, tools.mention.choices)
+      }
+      const start = Date.now()
       const structured = structuredArtifact
         ? await generateStructured(
             outputJob,
@@ -928,7 +939,7 @@ export class Worker {
         }
       signal.throwIfAborted()
       const called = params.tools?.find((t) => t.call !== undefined)
-      if (!called && !text.trim() && !tools?.update_schedule && !tools?.selection)
+      if (!called && !text.trim() && !tools?.update_schedule && !selection)
         throw new AppError('The selected model did not return any text.')
       if (structured)
         for (const usage of structured.usage) s.countUsage(j.model, usage.input, usage.output, usage.duration)
@@ -941,7 +952,6 @@ export class Worker {
         )
       // Only publish the app's receipt for a task or schedule operation.
       // A model can announce success even when no tool call took place.
-      const selection = tools?.selection
       if (selection && !called && !/^(?:none|no change)[.!]?$/i.test(text.trim())) {
         this.activity(j, 'Checking the task request')
         await selection.recover(stream, signal)

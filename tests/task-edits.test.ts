@@ -108,6 +108,102 @@ test('a completion report cannot turn into a request to start work during recove
   assert.equal(s.all('approvals').length, 0)
 })
 
+test('status questions, examples and unfinished work can see task state without an edit tool', async (t) => {
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* () {
+    yield 'I left it alone.'
+  })
+  const form = suggestion(s)
+  const original = s.need('tasks', form.id)
+  for (const text of [
+    'Is the intake form done?',
+    'Does that mean the intake form is done?',
+    'I didn’t get around to the intake form.',
+    'The intake form is almost done.',
+    'I wish I had finished the intake form.',
+    'Please explain what “I completed the intake form” does.',
+    '> I completed the intake form',
+  ]) {
+    const before = calls.length
+    enqueue(s, { channel, text }, { desktopChat: true })
+    w.kick()
+    await idle(s)
+    assert.equal(calls.length, before + 1, text)
+    assert.equal(calls.at(-1)?.tools, undefined, text)
+    assert.equal(calls.at(-1)?.responseFormat, undefined)
+    assert.ok(calls.at(-1)?.messages.at(-1)?.content.endsWith(text))
+    assert.doesNotMatch(calls.at(-1)!.system, /intake form|before 11:00/)
+    assert.deepEqual(s.need('tasks', form.id), original)
+  }
+  assert.match(calls[0].messages.at(-1)!.content, /"status":"suggested"/)
+  s.step(form.id, 'Finished earlier', { status: 'done' })
+  enqueue(s, { channel, text: 'Is the intake form done?' }, { desktopChat: true })
+  w.kick()
+  await idle(s)
+  assert.match(calls.at(-1)!.messages.at(-1)!.content, /"status":"done"/)
+  assert.equal(calls.at(-1)?.tools, undefined)
+})
+
+test('a task mention needs independent intent and restricts calls and recovery to that action', async (t) => {
+  const text = 'I took care of the intake form.'
+  let scenario = ''
+  const {
+    store: s,
+    worker: w,
+    calls,
+  } = await appFixture(t, async function* (r) {
+    if (r.messages[0].content === text && r.responseFormat === 'json') {
+      if (scenario === 'edited') s.patch('tasks', form.id, { title: 'Changed title' })
+      if (scenario === 'interrupted') s.addMessage({ channel, role: 'user', text: 'Wait' })
+      if (scenario === 'empty') yield '{"actions":[]}'
+      else if (scenario === 'malformed') yield '{"actions":["complete"],"start":true}'
+      else yield '{"actions":["complete"]}'
+    } else if (r.tools) {
+      if (scenario === 'recovery') yield 'Already done.'
+      else r.tools[0].call = { changes: [{ id: '1', action: scenario === 'ok' ? 'complete' : 'start' }] }
+    } else if (r.responseFormat === 'json') yield '{"changes":[{"id":"1","action":"save"}]}'
+    else yield 'The task is still open.'
+  })
+  const form = suggestion(s)
+  const original = s.need('tasks', form.id)
+  s.addMessage({ channel, role: 'assistant', text: 'A private unrelated detail.' })
+  for (scenario of ['empty', 'malformed', 'wrong', 'recovery', 'interrupted', 'ok', 'edited']) {
+    const start = calls.length
+    if (scenario === 'edited') s.put('tasks', original)
+    const m = enqueue(s, { channel, text }, { desktopChat: true })
+    w.kick()
+    await idle(s)
+    const answer = s.need('messages', m.id)
+    const [intent, request, retry] = calls.slice(start)
+    assert.deepEqual(intent.messages, [{ role: 'user', content: text }])
+    assert.equal(intent.responseFormat, 'json')
+    assert.equal(intent.tools, undefined)
+    assert.doesNotMatch(JSON.stringify(intent), /private unrelated|before 11:00/)
+    if (scenario === 'empty' || scenario === 'malformed') {
+      assert.equal(request.tools, undefined)
+      assert.match(request.messages.at(-1)!.content, /Read-only task status/)
+    } else if (scenario === 'interrupted' || scenario === 'edited') {
+      assert.equal(request, undefined)
+      assert.match(answer.text, /unchanged/)
+    } else {
+      assert.match(JSON.stringify(request.tools![0].definition.parameters), /"enum":\["complete"\]/)
+      if (scenario === 'recovery') assert.match(JSON.stringify(retry.jsonSchema), /"enum":\["complete"\]/)
+    }
+    if (scenario === 'ok') {
+      assert.deepEqual(answer.plan, [form.id])
+      assert.equal(s.need('tasks', form.id).status, 'done')
+    } else {
+      assert.equal(answer.plan, undefined)
+      if (scenario !== 'edited') assert.deepEqual(s.need('tasks', form.id), original, scenario)
+    }
+    assert.equal(s.all('approvals').length, 0)
+    assert.ok(s.all('jobs').every((j) => !j.task))
+  }
+})
+
 test('check-ins are already linked to tasks and cannot be imported as a new list', (t) => {
   const s = workspace(t)
   const form = suggestion(s)

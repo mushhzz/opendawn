@@ -8,6 +8,8 @@ After a local model suggests a list, try “Make the tasks” or “Save the fir
 
 For a direct save or completion report, OpenDawn gives the local model the current request and the available choices. If the model skips the tool call, OpenDawn can ask it once for the arguments alone. The app checks the selection before applying a change. A changed request, stale task or invalid choice can leave the list unchanged. No email is sent by saving or finishing a task.
 
+“Is the intake form done?” lets the model see the recorded status. “The intake form is almost done” leaves it open. For less direct wording such as “I took care of the intake form,” a local model first checks the current sentence on its own. If it identifies a completion, OpenDawn offers only that change for matching tasks in this chat. This can take an extra model turn. Check the task link in the reply to confirm what changed.
+
 ## Try a routine
 
 | Message | What happens |

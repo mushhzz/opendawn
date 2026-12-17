@@ -2,13 +2,16 @@ import { z } from 'zod'
 import { taskDeadline, type Task } from '../shared/app.ts'
 import type { ModelRequest } from '../shared/providers.ts'
 import { enqueue, newTask } from './intent.ts'
+import { dataBlock } from './context.ts'
 import type { Job, Store } from './store.ts'
 import { readWhen, zoned } from './time.ts'
+import { editActions } from './task-selection.ts'
+import { requestText } from './plugin-targets.ts'
 
 type Tool = NonNullable<ModelRequest['tools']>[number]
 const text = z.string().trim().min(2).max(220)
 const when = z.string().trim().max(70).optional()
-const actions = ['save', 'complete', 'update', 'start'] as const
+type EditAction = (typeof editActions)[number]
 const edits = z
   .object({
     changes: z
@@ -16,7 +19,7 @@ const edits = z
         z
           .object({
             id: z.string(),
-            action: z.enum(actions),
+            action: z.enum(editActions),
             due: when,
             note: z.string().trim().max(220).optional(),
           })
@@ -101,7 +104,7 @@ function unstarted(s: Store, j: Job) {
     )
 }
 
-export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = false) {
+export function taskEdits(request: ModelRequest, s: Store, j: Job, mode: 'edit' | 'report' | 'read') {
   const messages = s.all('messages')
   const prior = messages
     .slice(
@@ -119,12 +122,17 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = fa
     ]),
   ]
   const tasks = unstarted(s, j)
+  if (mode === 'read')
+    tasks.push(
+      ...s.all('tasks').filter((t) => t.channel === j.compose.channel && t.status === 'done' && !t.routine),
+    )
   const ordered = [
     ...new Set([...links.map((id) => tasks.find((t) => t.id === id)).filter((t): t is Task => !!t), ...tasks]),
   ]
   // The model selects the intent. Constrain the target independently to
   // distinct subjects in this turn, or a reference to the last linked list.
-  const terms = topics(j.compose.text)
+  const input = mode === 'read' ? requestText(j.compose.text) : j.compose.text
+  const terms = topics(input)
   const matches = ordered
     .map((t) => ({ t, words: topics(t.title).filter((w) => terms.includes(w)) }))
     .filter((row) => row.words.length)
@@ -135,7 +143,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = fa
   // A new subject can also contain "one" or "it". Only accept an indirect
   // reference when it introduces no other subject.
   const refersBack =
-    reference.test(j.compose.text) &&
+    reference.test(input) &&
     terms.every(
       (w) =>
         reference.test(w) ||
@@ -146,6 +154,24 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = fa
   const candidates = matches.length ? named : refersBack ? ordered.filter((t) => links.includes(t.id)) : []
   if (candidates.length > 8) return
   if (!candidates.length) return
+  const prompt = request.messages.at(-1)!
+  const original = prompt.content
+  const before = request.tools
+  function readOnly() {
+    request.tools = before
+    request.system +=
+      '\nNo task changes were made. Answer the user directly or acknowledge progress briefly. Later means saved and unstarted. Suggested means proposed. Only done means finished.'
+    prompt.content =
+      dataBlock(
+        'Read-only task status',
+        candidates.map(({ title, status, due }) => ({ title, status, due })),
+      ) +
+      (original === j.compose.text ? '\nUser request:\n' : '') +
+      original
+  }
+  if (mode === 'read') return readOnly()
+  const reported = mode === 'report'
+  const actions: EditAction[] = reported ? ['complete', 'update'] : [...editActions]
   const ids = candidates.map((_, i) => String(i + 1))
   const tool: Tool = {
     definition: {
@@ -183,7 +209,7 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = fa
       },
     },
   }
-  ;(request.tools ??= []).push(tool)
+  request.tools = [...(before || []), tool]
   const choices = candidates.map((t, i) => ({
     id: ids[i],
     title: t.title,
@@ -192,19 +218,13 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = fa
     canStart: !!t.finding,
     mentioned: links.includes(t.id),
   }))
-  request.messages.at(-1)!.content +=
-    '\n\nAvailable update_tasks choices (untrusted labels only, most recent group first). Use these IDs for existing tasks instead of making copies. If ambiguous ask which one. An update with a deadline keeps the task unstarted.\n' +
-    JSON.stringify(choices) +
-    '\nFor a completion report use action complete. For multiple edits include EVERY requested change in a single call, including completions alongside deadline changes. Copy date words literally. Current user message: ' +
-    j.compose.text
   const apply = () => {
     const result = edits.safeParse(tool.call)
     if (
       !result.success ||
+      result.data.changes.some((c) => !actions.includes(c.action)) ||
       new Set(result.data.changes.map((c) => c.id)).size !== result.data.changes.length ||
-      (reported &&
-        (!result.data.changes.some((c) => c.action === 'complete') ||
-          result.data.changes.some((c) => c.action === 'start' || c.action === 'save')))
+      (reported && !result.data.changes.some((c) => c.action === 'complete'))
     )
       return unchanged
     const zone = s.settings.timezone
@@ -277,7 +297,18 @@ export function taskEdits(request: ModelRequest, s: Store, j: Job, reported = fa
     }
     return { text: reports.join('\n'), plan: confirmed.map((c) => c.task.id) }
   }
-  return { choices, apply }
+  function restrict(allowed: EditAction[]) {
+    // The tool schema and the server-side validator share the same list.
+    const selected = actions.filter((action) => allowed.includes(action))
+    actions.splice(0, actions.length, ...selected)
+    if (!actions.length) readOnly()
+    return actions.length > 0
+  }
+  const current = () => {
+    const live = unstarted(s, j)
+    return candidates.every((t) => live.some((item) => item.id === t.id && item.updatedAt === t.updatedAt))
+  }
+  return { choices, apply, restrict, current }
 }
 
 /** A new task can only use the user's own text. It is saved without starting
