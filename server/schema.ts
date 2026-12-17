@@ -43,6 +43,7 @@ export const settings = z
     width: z.enum(['narrow', 'medium', 'wide']),
     motion: z.enum(['system', 'reduced']),
     model: modelConfig,
+    parallelLocal: z.boolean(),
     effort: z.enum(['auto', 'quick', 'thorough']),
     background: z.boolean(),
     quietStart: hhmm,

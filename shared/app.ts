@@ -12,6 +12,8 @@ export interface Preferences {
   motion: 'system' | 'reduced'
   timezone: string
   model: ModelConfig
+  /** Permit two independent local requests when the model server supports it. */
+  parallelLocal?: boolean
   effort: Effort
   background: boolean
   quietStart: string

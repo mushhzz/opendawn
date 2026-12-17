@@ -47,6 +47,6 @@ The commitment recap looks for explicit first-person promises in active, non-pro
 
 ## Runtime limits
 
-The scheduler lives inside the Node process and checks for due work about every ten seconds. Keep the server running and the machine awake. Closing the Mac app window keeps the process alive. Quitting the app stops servers it started. Work due during sleep may run after wake or restart. Missed recurring slots collapse to one run. Queued model requests wait for a free slot. Local models run one at a time.
+The scheduler lives inside the Node process and checks for due work about every ten seconds. Keep the server running and the machine awake. Closing the Mac app window keeps the process alive. Quitting the app stops servers it started. Work due during sleep may run after wake or restart. Missed recurring slots collapse to one run. Scheduled scans take turns. [Settings → Models](models.md) can allow two independent local requests at once.
 
 After a restart the worker can resume interrupted local inference. Running hosted requests and browser sessions stop. An interrupted approved action is recorded as uncertain and never resubmitted automatically. Check the destination first, especially before preparing another external action. See [sources and approvals](connectors.md) and [inbox triage](inbox.md).

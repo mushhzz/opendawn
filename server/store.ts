@@ -103,6 +103,7 @@ export function defaults(): Preferences {
     motion: 'system',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     model: DEFAULT_MODEL,
+    parallelLocal: false,
     effort: 'auto',
     background: true,
     quietStart: '23:00',

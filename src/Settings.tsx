@@ -76,7 +76,10 @@ const sections: Record<Section, { icon: Icon; terms: string }> = {
     icon: User,
     terms: 'profile data export delete reset privacy name search and reference chats sign out websites browser',
   },
-  Models: { icon: Cpu, terms: 'ollama openai claude codex providers ai local model effort' },
+  Models: {
+    icon: Cpu,
+    terms: 'ollama openai claude codex providers ai local model effort parallel concurrent tasks',
+  },
   Memory: {
     icon: Brain,
     terms:
@@ -552,6 +555,16 @@ function Models() {
           </span>
         </Row>
       )}
+      <Row
+        title="Run two local tasks at once"
+        info="Allow work in different chats or drafts for different recipients to run together. This can use more memory. Some local servers still queue requests."
+      >
+        <Switch
+          label="Run two local tasks at once"
+          value={!!prefs.parallelLocal}
+          onChange={(parallelLocal) => patch({ parallelLocal })}
+        />
+      </Row>
     </>
   )
 }

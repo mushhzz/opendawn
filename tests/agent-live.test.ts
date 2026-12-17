@@ -199,6 +199,7 @@ for (const newest of ['client', 'supplier']) {
     ]
     if (newest === 'supplier') rows.reverse()
     const { s, check, calls } = await mailbox(t, rows)
+    if (newest === 'supplier') s.meta('preferences', { ...s.settings, parallelLocal: true })
     await check()
     const tasks = s.all('tasks').filter((task) => task.finding)
     assert.equal(tasks.length, 1)

@@ -173,6 +173,7 @@ export function routes(app: Express, w: Worker) {
       }
       if (!prefs.background) s.stopScheduled()
     })
+    if (patch.parallelLocal) w.kick()
     res.json(s.settings)
   })
   api.get('/export', (_req, res) => {

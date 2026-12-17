@@ -73,6 +73,22 @@ const lists: ProviderStatus[] = [
     ],
   },
 ]
+test('parallel local work is opt-in and can be disabled after reopening Settings', async ({ page, opendawn }) => {
+  await page.route('**/api/models', (r) => r.fulfill({ json: lists }))
+  await settings(page, 'Models')
+  const toggle = page.getByRole('switch', { name: 'Run two local tasks at once' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await closeDialog(page)
+  await page.reload()
+  await settings(page, 'Models')
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  expect((await opendawn.api()).settings.parallelLocal).toBe(false)
+})
+
 function controls(page: Page) {
   const provider = (name: string) => page.locator('.model-choice').filter({ hasText: name })
   const model = page.getByRole('combobox', { name: 'Model', exact: true })

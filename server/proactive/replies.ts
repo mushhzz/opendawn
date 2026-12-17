@@ -121,6 +121,7 @@ interface Drafting {
   signal: AbortSignal
   verify: () => void
   activity: (text: string) => void
+  reserveWriter: () => (() => void) | undefined
 }
 async function infer(d: Drafting, system: string, content: unknown, jsonSchema: ModelRequest['jsonSchema']) {
   d.verify()
@@ -297,20 +298,36 @@ export async function prepareReplies(d: Drafting) {
   if (coordination.next === 'settled') return { coordination, note, drafts: [], incomplete: false }
   const drafts = []
   let partial = needsContext && incomplete
-  for (const target of targets) {
-    d.activity(target.purpose === 'reply' ? 'Drafting a reply' : 'Preparing a separate follow-up')
+  for (let i = 0; i < targets.length;) {
+    d.verify()
+    const release = i + 1 < targets.length ? d.reserveWriter() : undefined
     try {
-      const draft = await write(d, target.item, target.purpose, coordination.next)
-      if (draft) drafts.push(draft)
-      else if (!drafts.length)
-        throw new AppError(
-          'I couldn’t verify a reply without adding unsupported details. Please check the source.',
-        )
-      else partial = true
-    } catch (e) {
+      const batch = targets.slice(i, i + (release ? 2 : 1))
+      i += batch.length
+      d.activity(
+        release
+          ? 'Preparing separate replies'
+          : batch[0].purpose === 'reply'
+            ? 'Drafting a reply'
+            : 'Preparing a separate follow-up',
+      )
+      // Always drain both streams before releasing the slot. Preserve primary
+      // recipient order even if a follow-up completes first.
+      const results = await Promise.allSettled(
+        batch.map(({ item, purpose }) => write(d, item, purpose, coordination.next)),
+      )
       d.verify()
-      if (!drafts.length) throw e
-      partial = true
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value) drafts.push(result.value)
+        else if (drafts.length) partial = true
+        else if (result.status === 'rejected') throw result.reason
+        else
+          throw new AppError(
+            'I couldn’t verify a reply without adding unsupported details. Please check the source.',
+          )
+      }
+    } finally {
+      release?.()
     }
   }
   d.verify()

@@ -75,6 +75,10 @@ const fileWithSources = (j: Job, result: SearchResult) =>
 const digest = (source: SourceItem) =>
   createHash('sha256').update([source.title, source.date, source.snippet].join('|')).digest('hex')
 
+const scheduledWork = (j: Job) =>
+  j.routine || j.scheduledBy || j.scheduled || j.mode === 'checkin' || j.mode === 'brief'
+const usesBrowser = (j: Job) => j.mode === 'browser' || (j.mode === 'readBrowser' && !j.research)
+
 export type Stream = (params: ModelRequest) => AsyncIterable<string>
 
 export class Worker {
@@ -88,6 +92,10 @@ export class Worker {
   private stopped = false
   private interval?: ReturnType<typeof setInterval>
   private processing = new Set<Promise<void>>()
+  // A stopped job can still own a model request until its async work settles.
+  // Keep its original model and channel even if its row was removed or requeued.
+  private running = new Set<Job>()
+  private secondWriter = false
   private previewingLocally = false
   constructor(
     store: Store,
@@ -204,12 +212,7 @@ export class Worker {
   async withModelPreview<T>(model: ModelConfig, cancel: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
     cancel.throwIfAborted()
     const local = !isRemote(model)
-    if (
-      this.stopped ||
-      this.active.size >= 3 ||
-      this.active.has('model-preview') ||
-      (local && this.store.liveJobs().some((j) => this.active.has(j.id) && !isRemote(j.model)))
-    )
+    if (this.stopped || this.occupied >= 3 || this.active.has('model-preview') || (local && this.localInUse > 0))
       throw new AppError('A model is busy. Try again after it finishes.', 409)
     const controller = new AbortController()
     this.active.set('model-preview', controller)
@@ -238,24 +241,49 @@ export class Worker {
       if (!this.stopped) queueMicrotask(() => this.kick())
     }
   }
+  private get occupied() {
+    return this.active.size + Number(this.secondWriter)
+  }
+  private get localInUse() {
+    return [...this.running].filter((j) => !isRemote(j.model)).length + Number(this.secondWriter)
+  }
+  private reserveWriter(j: Job) {
+    if (
+      this.stopped ||
+      !this.store.settings.parallelLocal ||
+      !this.running.has(j) ||
+      isRemote(j.model) ||
+      this.previewingLocally ||
+      this.localInUse !== 1 ||
+      this.occupied >= 3
+    )
+      return
+    this.secondWriter = true
+    return () => {
+      this.secondWriter = false
+      queueMicrotask(() => this.kick())
+    }
+  }
   kick() {
     if (this.stopped) return
-    // One inference at a time on smaller local machines. Network providers may run in parallel across channels.
     const jobs = this.store.liveJobs()
-    const busy = jobs.filter((j) => this.active.has(j.id))
+    const channels = new Set([...this.running].map((j) => j.compose.channel))
+    const localLimit = this.store.settings.parallelLocal ? 2 : 1
     for (const job of jobs) {
-      if (this.active.size >= 3) break
+      if (this.occupied >= 3) break
       if (job.state !== 'queued' || this.active.has(job.id)) continue
-      if (busy.some((j) => j.compose.channel === job.compose.channel)) continue
-      if (
-        ['ollama', 'openai'].includes(job.model.provider) &&
-        (this.previewingLocally || busy.some((j) => ['ollama', 'openai'].includes(j.model.provider)))
-      )
-        continue
+      if (channels.has(job.compose.channel)) continue
+      // Preserve submission order even when the first job is waiting for a slot.
+      channels.add(job.compose.channel)
+      if (!isRemote(job.model) && (this.previewingLocally || this.localInUse >= localLimit)) continue
+      // The coverage ledger and the interactive browser are workspace-wide.
+      if (scheduledWork(job) && [...this.running].some(scheduledWork)) continue
+      if (usesBrowser(job) && [...this.running].some(usesBrowser)) continue
       const controller = new AbortController()
       this.active.set(job.id, controller)
-      busy.push(job)
+      this.running.add(job)
       const promise = this.run(job, controller.signal).finally(() => {
+        this.running.delete(job)
         this.active.delete(job.id)
         this.processing.delete(promise)
         if (!this.stopped) queueMicrotask(() => this.kick())
@@ -738,6 +766,7 @@ export class Worker {
           stream: this.stream,
           signal,
           verify: checkAutomatic,
+          reserveWriter: () => this.reserveWriter(j),
           activity: (label) => this.activity(j, label),
         })
         checkAutomatic()

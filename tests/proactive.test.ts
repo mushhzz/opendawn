@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
 import type { Connector, SourceItem } from '../shared/connectors.ts'
 import { mainId } from '../shared/app.ts'
@@ -642,6 +643,56 @@ test('a client quote and a supplier call stay together with private, separately 
   await decide(s, w.kit, two.id, 'decline', two.updatedAt)
   assert.equal(s.need('tasks', task.id).status, 'done')
 })
+
+for (const outcome of ['both', 'secondary failure', 'revoked']) {
+  test('parallel recipient preparation waits for both writers before publishing · ' + outcome, async (t) => {
+    const { run, worker: w, store: s } = await fixture(t, [finish, second], [])
+    s.meta('preferences', { ...s.settings, prepare: true, parallelLocal: true })
+    const hold = Promise.withResolvers<void>()
+    const writers: string[] = []
+    w.stream = async function* (request) {
+      if (request.system.includes('Triage recent records')) yield JSON.stringify({ actions: [decision] })
+      else if (request.system.includes('Coordinate a private task'))
+        yield JSON.stringify({
+          next: 'decision',
+          related: [{ ref: 2, purpose: 'confirm', quote: second.snippet }],
+        })
+      else {
+        const primary = request.messages[0].content.includes('ana@example.org')
+        writers.push(primary ? 'primary' : 'secondary')
+        if (primary) await hold.promise
+        else if (outcome === 'secondary failure') throw Error('Cannot write this follow-up.')
+        yield JSON.stringify({ body: primary ? 'The choice is still open.' : 'Could you confirm the options?' })
+      }
+    }
+    const work = run()
+    try {
+      for (let i = 0; writers.length < 2 && i < 400; i++) await delay(5)
+      assert.deepEqual(writers, ['primary', 'secondary'])
+      assert.equal(s.all('approvals').length, 0)
+      await assert.rejects(
+        w.withModelPreview(s.settings.model, new AbortController().signal, async () => {}),
+        /busy/,
+      )
+      if (outcome === 'revoked') s.meta('preferences', { ...s.settings, prepare: false })
+    } finally {
+      hold.resolve()
+      await work
+    }
+    assert.deepEqual(
+      s.all('approvals').map((a) => a.action.type === 'draft_email' && a.action.to[0]),
+      outcome === 'revoked'
+        ? []
+        : outcome === 'both'
+          ? ['ana@example.org', 'jo@example.org']
+          : ['ana@example.org'],
+    )
+    if (outcome === 'secondary failure')
+      assert.ok(s.all('messages').some((m) => m.approval && m.sourceWarning?.includes('every related step')))
+    assert.equal(w.active.size, 0)
+    await w.withModelPreview(s.settings.model, new AbortController().signal, async () => {})
+  })
+}
 
 test('an unsupported second destination and an invented price cannot become a review', async (t) => {
   const { run, worker: w, store: s } = await fixture(t, [finish, second], [])
