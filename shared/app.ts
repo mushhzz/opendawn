@@ -1,6 +1,7 @@
 import type { ModelConfig } from './providers.ts'
 import type { Connector, ConnectorOptions, SourceItem, ConnectorAction, ActionResult } from './connectors.ts'
 import type { BrowserStatus } from './browser.ts'
+import type { ToolLinks } from './tools.ts'
 
 export type Theme = 'system' | 'light' | 'dark'
 export type Effort = 'auto' | 'quick' | 'thorough'
@@ -130,7 +131,7 @@ export type FollowCheck = {
   kind: 'message' | 'promise' | 'gmail'
   status: 'waiting' | 'shown' | 'unavailable' | 'activity' | 'closed'
 }
-export interface Message extends Entity {
+export interface Message extends Entity, ToolLinks {
   channel: string
   task?: string
   role: 'user' | 'assistant' | 'notice'

@@ -722,6 +722,8 @@ export function enqueue(
       !task &&
       !opts.routine &&
       !opts.scheduled &&
+      !opts.scheduledBy &&
+      !opts.handoffGuard &&
       !opts.recording &&
       !opts.approvedUrl &&
       !opts.reference &&
@@ -734,7 +736,10 @@ export function enqueue(
       const card = workflowShortcut(store, c)
       if (card) return finish(shortcutMessage(store, c, input, card))
     }
-    const scoped = desktopChat && opts.chatConnections ? pluginScope(c.text, opts.chatConnections()) : undefined
+    const scoped =
+      desktopChat && input && opts.chatConnections
+        ? pluginScope(c.text, opts.chatConnections(), { store, input: input.id })
+        : undefined
     const routed = watchRequest || !!scoped
     if (desktopChat && !scoped && input) {
       const suggestion = suggestChatMemory(store, input)

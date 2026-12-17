@@ -59,6 +59,7 @@ export function history(store: Store, j: Job) {
         !m.onboarding &&
         !m.command &&
         !m.memoryControl &&
+        !m.toolResults?.length &&
         available.has(m.channel) &&
         (!j.goalThread || m.task === j.task) &&
         (!m.internal || Boolean(j.task && m.task === j.task)) &&

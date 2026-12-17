@@ -60,6 +60,7 @@ import {
 } from '../shared/app.ts'
 import { useApp, useSmall } from './workspace.tsx'
 import { EvidenceReview } from './plugins/EvidenceReview.tsx'
+import { ToolResults } from './plugins/Tools.tsx'
 import {
   cx,
   ChannelMark,
@@ -1150,6 +1151,7 @@ export function Bubble({
       {!m.goal && !busy && (m.followUps?.length || m.sources?.length) ? (
         <FollowUps m={m} compact={small && !!m.brief} />
       ) : null}
+      {!busy && m.toolResults?.length ? <ToolResults message={m} /> : null}
       {!!m.quietLinks?.length && <CheckBacks m={m} />}
       {m.choices && (
         <div className="quick-replies">

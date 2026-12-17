@@ -33,6 +33,7 @@ export function privateMessage(m: Message, reviewed?: 'mail') {
     m.attachments?.length ||
     m.webSources?.length ||
     m.sources?.length ||
+    m.toolResults?.length ||
     m.sourceWarning ||
     m.memoryControl ||
     m.quote ||
@@ -51,6 +52,8 @@ export function privateJob(j: Job, reviewed?: 'mail') {
     j.goalThread ||
     j.approvedUrl ||
     j.research ||
+    j.pluginScope ||
+    j.watchRequest ||
     j.goalRecords?.length ||
     j.extraContext ||
     j.reference ||

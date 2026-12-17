@@ -39,6 +39,7 @@ function project(s: Store, channel: string, m: Message): PhoneTurn | undefined {
     m.suggestion ||
     m.past ||
     m.approval ||
+    m.toolResults?.length ||
     m.goal ||
     m.artifact ||
     m.projectReview ||

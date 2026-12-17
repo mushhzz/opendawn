@@ -1,0 +1,26 @@
+.tool-receipt > summary > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-receipt > summary > svg {
+  flex: none;
+}
+
+.tool-receipt > pre {
+  max-width: 100%;
+  max-height: min(50vh, 20rem);
+  overflow: auto;
+  margin: 4px 0 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--soft-line);
+  border-radius: 12px;
+  background: var(--field);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+}

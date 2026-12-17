@@ -370,7 +370,9 @@ export class Worker {
       }
       if (j.allowChatTools) {
         const connection =
-          (await connectionTurn(s, this.kit, j, this.stream, signal)) ??
+          (j.pluginScope?.kind === 'tools'
+            ? undefined
+            : await connectionTurn(s, this.kit, j, this.stream, signal)) ??
           (await pluginTurn(s, this.kit, j, this.stream, signal))
         signal.throwIfAborted()
         if (connection) {

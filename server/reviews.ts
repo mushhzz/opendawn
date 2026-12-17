@@ -10,6 +10,7 @@ import { actionType, enqueue } from './intent.ts'
 import { readWhen, zoned } from './time.ts'
 import { checkStandingRules } from './rules.ts'
 import { relevantTools, scopedServers } from './plugin-targets.ts'
+import { resumeToolTurn } from './tools/state.ts'
 
 const recipients = z.array(email).max(32)
 const mailFields = {
@@ -284,8 +285,9 @@ export async function decide(
     store.addMessage({ channel: a.channel, role: 'assistant', task: a.task, text: result.message })
     return approved
   })
-  if (result.output && a.action.type === 'call_tool') {
+  if (a.action.type === 'call_tool') {
     try {
+      if (resumeToolTurn(store, kit, updated) || !result.output) return updated
       if (a.task && (store.reviewStatus(a.task) || store.need('tasks', a.task).artifact)) return updated
       enqueue(
         store,

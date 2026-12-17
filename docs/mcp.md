@@ -2,10 +2,10 @@
 
 Open **Plugins → OAuth**. You can also choose **Connect with OAuth** in **Settings → Plugins** or **My plugins**. Search for a service and open its entry to review what it can access.
 
-| Section | How to connect |
-| --- | --- |
-| Direct sign-in | An app registration is configured. Choose a source, sign in and review the account permissions. |
-| Connect with OAuth | Choose a hosted MCP server, click **Continue with** the provider and review the browser consent screen. Keep the OpenDawn page open until the tool list appears. |
+| Section                   | How to connect                                                                                                                                                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Direct sign-in            | An app registration is configured. Choose a source, sign in and review the account permissions.                                                                                                                                                 |
+| Connect with OAuth        | Choose a hosted MCP server, click **Continue with** the provider and review the browser consent screen. Keep the OpenDawn page open until the tool list appears.                                                                                |
 | Requires app registration | Add the provider's client settings, then restart OpenDawn. See [Google](connectors.md#optional-google-account), [Microsoft](work-connections.md) and the [five work services](work-oauth.md). Manual credentials are available where supported. |
 
 The [hosted directory](../shared/mcp-catalog.ts) includes Airtable, Amplitude, Atlassian, ClickUp, Cloudflare, Figma, Granola, Intercom, Linear, Mixpanel, Notion, PostHog, Resend, Sentry, Square, Stripe, Supabase, Todoist, Vercel and Webflow. The **Guide** link on each entry opens the provider’s instructions. Some providers have plan, workspace or client restrictions. Public discovery alone cannot confirm that an account will accept a desktop client.
@@ -16,7 +16,9 @@ Choose the direct Notion plugin for a single page and optional briefings. Choose
 
 Type “Show me the OAuth connection list” for a link to the directory or “Connect Linear” for a specific setup page. Browser consent is always yours. Testing an MCP connection in chat reports the saved tool list without starting a server or running a tool.
 
-Once connected, try “Find my open issues in Linear.” Use the connection name if you have multiple accounts. OpenDawn gives the selected model your current message and a limited set of relevant tool definitions for that connection. The model can propose one call. Review the server, tool and arguments in chat before choosing **Allow once**, **Edit** or **Decline**. Results of an approved call can be summarized by your selected model. Claude Code and Codex can propose a call as structured text. Their own command and tool execution stays disabled.
+Once connected, try “Find my open issues in Linear.” Use the connection name if you have multiple accounts. OpenDawn gives the selected model your current message and a limited set of relevant tool definitions for that connection. Review the server, tool and arguments in chat before choosing **Allow once**, **Edit** or **Decline**. Results of an approved call can be summarized by your selected model. Claude Code and Codex can propose a call as structured text. Their own command and tool execution stays disabled.
+
+You can also [compare connected records in chat](chat-tools.md). Try “Compare Linear issues to Slack updates and tell me what changed.” OpenDawn can use an approved result to choose the next lookup. Every MCP call gets its own signed review, including reads. Check any identifiers carried over from a previous result before approving.
 
 ## Add your own server
 

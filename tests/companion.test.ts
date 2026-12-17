@@ -325,6 +325,7 @@ test('phone feed limits messages, briefs and tasks to approved text without proj
     { memoryControl: true },
     { command: true },
     { approval: 'PRIVATE approval' },
+    { toolResults: ['PRIVATE result'] },
     { projectReview: 'PRIVATE proposal' },
     { attachments: ['PRIVATE file'] },
     { task: privateTask.id },
