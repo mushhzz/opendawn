@@ -119,6 +119,29 @@ test('doctor checks the offline client, direct dependencies and exact layer leng
   assert.equal((await run(['--dev'], 1))['Runtime packages'].status, 'fail')
 })
 
+test('doctor recognizes Ollama tensor weights and checks every shard and config blob', async (t) => {
+  const { write, run } = fixture(t)
+  const manifest = 'models/manifests/registry.ollama.ai/library/qwen3.5/4b'
+  const part = (key: string, type: string) => ({
+    digest: 'sha256:' + key.repeat(64),
+    mediaType: 'application/vnd.ollama.image.' + type,
+    size: 3,
+  })
+  const config = part('a', 'json')
+  const layers = [part('b', 'tensor'), part('c', 'tensor'), part('d', 'json')]
+  const blob = (p: typeof config) => 'models/blobs/' + p.digest.replace(':', '-')
+  write(manifest, JSON.stringify({ config, layers }))
+  for (const p of [config, ...layers]) write(blob(p), 'abc')
+  assert.equal((await run())['Default weights'].status, 'ok')
+  for (const p of [config, ...layers]) {
+    write(blob(p), 'a')
+    assert.equal((await run())['Default weights'].status, 'warn')
+    write(blob(p), 'abc')
+  }
+  write(manifest, JSON.stringify({ config, layers: [layers[2]] }))
+  assert.equal((await run())['Default weights'].status, 'warn')
+})
+
 test('doctor only queries loopback catalogs when explicitly requested and never sends a prompt or follows redirects', async (t) => {
   const { env, run } = fixture(t)
   const requests: string[] = []

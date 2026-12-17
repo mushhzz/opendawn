@@ -19,7 +19,7 @@ Signing in, reading a model list and generating a response are separate operatio
 
 ## Keep model inference on the machine
 
-The default is [Qwen 3.5 4B](https://ollama.com/library/qwen3.5:4b) through Ollama. The installed quantized build used here takes about 3.3 GB on disk and supports images. Start Ollama and install the model once.
+The default is [Qwen 3.5 4B](https://ollama.com/library/qwen3.5:4b) through Ollama. Allow about 4 GB on disk. The size varies by format, and the model supports images. Start Ollama and install the model once.
 
 ```sh
 ollama pull qwen3.5:4b

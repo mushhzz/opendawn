@@ -201,9 +201,15 @@ function cachedWeights(model) {
   const cache = process.env.OLLAMA_MODELS || join(homedir(), '.ollama', 'models')
   const manifest = metadata(join(cache, 'manifests', 'registry.ollama.ai', 'library', match[1], match[2]))
   if (!manifest) return
+  // Ollama stores GGUF weights in a model layer and safetensors weights in
+  // individual tensor layers. Check the size of every referenced blob in both.
   if (
     !Array.isArray(manifest.layers) ||
-    !manifest.layers.some((l) => l?.mediaType === 'application/vnd.ollama.image.model')
+    !manifest.layers.some(
+      (l) =>
+        l?.mediaType === 'application/vnd.ollama.image.model' ||
+        l?.mediaType === 'application/vnd.ollama.image.tensor',
+    )
   )
     return 0
   let bytes = 0

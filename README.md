@@ -28,7 +28,7 @@ npm run doctor -- --require-local
 npm start
 ```
 
-Start the Ollama app or run `ollama serve` in another terminal first if your model service is stopped. The default Qwen download is about 3.3 GB. The voice setup step is optional for typing. The browser download enables live browsing, interactive page previews and PDF rendering. The start command listens on [127.0.0.1:4417](http://127.0.0.1:4417/). Stop a terminal-owned instance with Control-C.
+Start the Ollama app or run `ollama serve` in another terminal first if your model service is stopped. Allow about 4 GB for the default Qwen download. The voice setup step is optional for typing. The browser download enables live browsing, interactive page previews and PDF rendering. The start command listens on [127.0.0.1:4417](http://127.0.0.1:4417/). Stop a terminal-owned instance with Control-C.
 
 To build an independent desktop app on a Mac, install the Xcode Command Line Tools and complete the model, browser and speech downloads above. Stop any separate project server on port 4417 before launching the app.
 
