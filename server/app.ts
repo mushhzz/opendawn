@@ -197,7 +197,13 @@ export async function application(options: ServerOptions = {}) {
       return
     }
     const status = error?.status === 413 ? 413 : error?.type === 'entity.parse.failed' ? 400 : 500
-    console.error('[opendawn]', req.method, req.route?.path || 'request', error?.name || 'Error', error?.code || '')
+    console.error(
+      '[opendawn]',
+      req.method,
+      req.route?.path || 'request',
+      error?.name || 'Error',
+      error?.code || '',
+    )
     res.status(status).json({
       error:
         status === 413

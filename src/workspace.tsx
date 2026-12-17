@@ -473,9 +473,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return (
       <main className="starting" role="alert">
         <h2>Workspace changed</h2>
-        <p>
-          This window has stopped sending and receiving updates. Reopen OpenDawn to connect to your workspace.
-        </p>
+        <p>This window has stopped sending and receiving updates. Reopen OpenDawn to connect to your workspace.</p>
       </main>
     )
   if (!data || !channel)
