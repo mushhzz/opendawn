@@ -86,8 +86,8 @@ export function workRequest(
   const follow = /^(?:it|he|she|they|(?:that|this) (?:project|client|person))$/i.test(
     roleQuestion(c.text)?.subject.name || '',
   )
-  const candidate =
-    (follow || aboutNext(c.text)) && inputId ? priorFocus(s, c.channel, inputId, requestKey) : undefined
+  const continuation = follow || aboutNext(c.text) || /^what else (?:does|do) /i.test(c.text)
+  const candidate = continuation && inputId ? priorFocus(s, c.channel, inputId, requestKey) : undefined
   const prior = follow || candidate?.focus.role ? candidate : undefined
   if (follow && !prior) return
   const recall = recallPlan(s, c.channel, c.text, prior?.focus)

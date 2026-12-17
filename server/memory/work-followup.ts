@@ -1,17 +1,42 @@
 import { createHash } from 'node:crypto'
+import type { Message } from '../../shared/app.ts'
 import type { Job, Store } from '../store.ts'
 import { directMessage } from './scope.ts'
 import { recallPlan, type Recall } from './work-recall.ts'
+import { roleEvidence } from './work-roles.ts'
+import { availableFacts } from './work-store.ts'
+import { workAccess } from './work-access.ts'
 
-type LastAnswer = { input: string; output: string; ticket: string }
+type LastAnswer = { input: string; output?: string; ticket: string }
 const lastAnswers = new WeakMap<Store, Map<string, LastAnswer>>()
 
 /** Keep only the IDs of the most recent successful private answer and its
  * fingerprint. No historic model text is ever used as relationship evidence. */
-export function rememberAnswer(s: Store, j: Job, ticket: string) {
+function setLast(s: Store, channel: string, answer: LastAnswer) {
   const byChannel = lastAnswers.get(s) || new Map<string, LastAnswer>()
-  byChannel.set(j.compose.channel, { input: j.input!, output: j.output, ticket })
+  byChannel.set(channel, answer)
   lastAnswers.set(s, byChannel)
+}
+
+export function rememberAnswer(s: Store, j: Job, ticket: string) {
+  if (j.input) setLast(s, j.compose.channel, { input: j.input, output: j.output, ticket })
+}
+
+function statementPlan(s: Store, channel: string, input: string): Recall | undefined {
+  const entry = availableFacts(s, channel).find((i) => i.origin === 'instruction' && i.source?.id === input)
+  if (!entry) return
+  const claim = roleEvidence(entry)
+  if (claim) return { items: [entry], focus: { person: claim.person, target: claim.target } }
+  if (entry.kind === 'person') return { items: [entry], focus: { person: entry.name } }
+  if (entry.kind === 'project' || entry.kind === 'client')
+    return { items: [entry], focus: { target: { kind: entry.kind, name: entry.name } } }
+}
+
+export function rememberStatement(s: Store, input: Message) {
+  const { requestKey, available, options } = workAccess(s)
+  if (!available || !options.recall) return
+  const plan = statementPlan(s, input.channel, input.id)
+  if (plan) setLast(s, input.channel, { input: input.id, ticket: fingerprint(requestKey, plan) })
 }
 
 export function fingerprint(token: string, plan: Recall, prior?: string) {
@@ -34,16 +59,12 @@ export function priorFocus(s: Store, channel: string, id: string, token: string)
         "AND NOT coalesce(json_extract(value,'$.internal'),0) ORDER BY rowid DESC LIMIT 2",
     )
     .all(channel, id)
-  if (reply?.id !== last.output || question?.id !== last.input) return
+  if (!reply || (last.output && reply.id !== last.output) || question?.id !== last.input) return
   const previous = s.get('messages', last.input)
-  const receipt = s.get('messages', last.output)
-  const job = s.jobForMessage(last.output)
+  const receipt = s.get('messages', String(reply.id))
   if (
     !previous?.memoryControl ||
     !directMessage(previous, channel) ||
-    job?.state !== 'finished' ||
-    job.input !== last.input ||
-    job.compose.text !== previous.text ||
     !receipt?.memoryControl ||
     receipt.status !== 'done' ||
     receipt.role !== 'assistant' ||
@@ -52,6 +73,10 @@ export function priorFocus(s: Store, channel: string, id: string, token: string)
     Date.now() - receipt.createdAt > 10 * 60_000
   )
     return
-  const plan = recallPlan(s, channel, previous.text)
+  if (last.output) {
+    const job = s.jobForMessage(last.output)
+    if (job?.state !== 'finished' || job.input !== last.input || job.compose.text !== previous.text) return
+  }
+  const plan = last.output ? recallPlan(s, channel, previous.text) : statementPlan(s, channel, last.input)
   if (plan?.focus && fingerprint(token, plan) === last.ticket) return { focus: plan.focus, id: last.input }
 }

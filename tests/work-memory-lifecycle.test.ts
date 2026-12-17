@@ -11,6 +11,11 @@ import { streamModel } from '../server/providers/index.ts'
 import { Store, type Job } from '../server/store.ts'
 import { addChannel, appFixture, folder, idle, job, workspace } from './harness.ts'
 
+test.beforeEach(() => {
+  process.env.OPENDAWN_OPENAI_BASE_URL = 'http://127.0.0.1:8821/synthetic/v1'
+  process.env.OPENDAWN_OLLAMA_URL = 'http://127.0.0.1:8822'
+})
+
 function change(s: Store, operation: WorkMemoryChange) {
   return changeWorkMemory(s, { ...operation, version: workMemoryState(s).version })
 }
@@ -84,12 +89,18 @@ test('typed owner and lead statements stand alone, with the project added later 
   const s = workspace(t)
   recall(s)
   instruction(s, 'Remember that Mira Reed owns Atlas.')
+  assert.match(await answer(s, 'Who owns it?'), /Mira Reed owns Atlas/)
   assert.match(await answer(s, 'Who owns Atlas?'), /Mira Reed owns Atlas/)
   instruction(s, 'Remember that project Beacon is led by Mira Reed.')
   instruction(s, 'Remember that Nia Chen is the owner of Harbor.')
   assert.match(await answer(s, 'Who leads project Beacon?'), /Mira Reed leads project Beacon/i)
   assert.match(await answer(s, 'What does Mira Reed lead?'), /Beacon/)
   assert.doesNotMatch(await answer(s, 'Which projects does Mira Reed own?'), /Beacon|Harbor/)
+  instruction(s, 'Remember that Mira Reed owns Lumen.')
+  assert.match(await answer(s, 'According to my work memory, who owns Atlas?'), /Mira Reed/)
+  const other = await answer(s, 'What else does she own?')
+  assert.match(other, /Lumen/)
+  assert.doesNotMatch(other, /Atlas|Beacon|Harbor/)
   assert.match(await answer(s, 'Who is responsible for Harbor?'), /Nia Chen/)
   const atlas = add(s, 'project', 'Atlas', { aliases: ['Lighthouse'] })
   assert.match(await answer(s, 'Who is the owner of Lighthouse?'), /Mira Reed/)
@@ -192,7 +203,8 @@ test('a follow-up uses only the previous verified question, never generated name
   add(s, 'project', 'Beacon', { detail: 'Owner: Dana Roy' })
   const overview = () => complete(s, ask(s, 'What do we know about Deck A?'), () => 'Dana Roy owns Beacon.')
   await overview()
-  assert.equal(queued(s, 'Who owns it?', channel).chatMemory, undefined)
+  assert.equal(queued(s, 'Who owns it?', addChannel(s).id).chatMemory, undefined)
+  assert.match(await answer(s, 'Who owns it?', channel), /Dev Cho/)
   assert.match(await answer(s, 'And who owns it?'), /Mira Reed/)
   assert.match(await answer(s, 'Who owns Atlas?', channel), /Dev Cho/)
   assert.match(await answer(s, 'Who leads Atlas?'), /Nia Chen/)
@@ -415,8 +427,7 @@ test('a crowded project keeps the current owner ahead of recent links and omits 
   const mobile = add(s, 'project', 'Atlas Mobile', { aliases: ['AM', 'private@example.test'] })
   instruction(s, 'Remember that Mira Reed owns Atlas Mobile.')
   instruction(s, 'Correction: Rowan Hill owns Atlas Mobile, not Mira Reed.')
-  for (let n = 1; n <= 11; n++)
-    add(s, 'decision', 'Review phase ' + n, { links: [mobile.id] })
+  for (let n = 1; n <= 11; n++) add(s, 'decision', 'Review phase ' + n, { links: [mobile.id] })
   // Even if all twelve link slots are in use, an explicit role has its own evidence.
   instruction(s, 'Remember that Nia Chen leads Atlas Mobile.')
   assert.match(await answer(s, 'Who owns AM?'), /Rowan Hill/)
@@ -443,7 +454,8 @@ test('a literal project name cannot pass as its owner in a suggestion and only a
   add(s, 'project', 'Atlas')
   const mobile = add(s, 'project', 'Atlas Mobile')
   const quote = 'Mira Reed owns project Atlas Mobile.'
-  const propose = (name: string) => complete(s, queued(s, quote), () => JSON.stringify({ quote, kind: 'person', name }))
+  const propose = (name: string) =>
+    complete(s, queued(s, quote), () => JSON.stringify({ quote, kind: 'person', name }))
   await propose('Atlas Mobile')
   assert.equal(workMemoryState(s).items.length, 2)
   await propose('Mira Reed')
@@ -457,10 +469,21 @@ test('a literal project name cannot pass as its owner in a suggestion and only a
   change(s, { action: 'access', option: 'suggest', value: false })
   assert.doesNotMatch(await answer(s, 'Who owns Atlas Mobile?'), /Mira/)
   assert.match(instruction(s, 'Correction: Jo Bell owns Atlas Mobile, not Mira Reed.'), /unchanged/)
+  change(s, { action: 'access', option: 'suggest', value: true })
+  assert.match(instruction(s, 'Correction: Jo Bell owns Atlas Mobile, not Mira Reed.'), /updated/)
+  change(s, { action: 'access', option: 'suggest', value: false })
+  assert.match(await answer(s, 'Who owns Atlas Mobile?'), /Jo Bell/)
+  assert.equal(workMemoryState(s).items.find((i) => i.id === candidate.id)?.origin, 'suggestion')
+  s.remove('messages', candidate.source!.id)
+  assert.match(await answer(s, 'Who owns Atlas Mobile?'), /Jo Bell/)
 })
 
 test('the desktop worker handles a corrected relationship and private follow-up with a single synthetic summary', async (t) => {
-  const { store: s, worker, calls } = await appFixture(t, async function* () {
+  const {
+    store: s,
+    worker,
+    calls,
+  } = await appFixture(t, async function* () {
     yield 'Synthetic summary about Atlas.'
   })
   recall(s)
@@ -504,10 +527,52 @@ test('explicit project and client names constrain role matches and aliases never
   assert.match(await answer(s, 'Who owns client Northstar?'), /Ari Cruz/)
   assert.match(instruction(s, 'Remember that Li Chen is the new owner of Northstar.'), /updated/)
   assert.match(await answer(s, 'Who owns Northstar?'), /Li Chen/)
+  assert.match(instruction(s, 'Correction: Ownership of Northstar moved from Li Chen to Jade Park.'), /updated/)
+  assert.match(await answer(s, 'Who owns Northstar?'), /Jade Park/)
+  assert.match(instruction(s, 'Remember that Jade Park doesn’t own Northstar anymore.'), /removed/)
   instruction(s, 'Remember that Mae Young reports to Li Chen.')
   instruction(s, 'Remember that Rin Park is our manager.')
   assert.deepEqual(s.all('notes'), [])
   assert.match(instruction(s, 'Forget person Jo.'), /couldn’t match/)
   assert.match(instruction(s, 'Forget person Jo Bell.'), /removed/)
   assert.match(instruction(s, 'Forget person Jo.'), /removed/)
+})
+
+test('a role stated with aliases uses active identities and never copies private profile fields', async (t) => {
+  const s = workspace(t)
+  recall(s)
+  add(s, 'project', 'Atlas', { aliases: ['Deck A'] })
+  const person = add(s, 'person', 'Mira Reed', { aliases: ['MR'], detail: 'PRIVATE-PROFILE' })
+  const statement = 'Remember that MR owns Deck A.'
+  instruction(s, statement)
+  const assignment = workMemoryState(s).items.find((i) => i.source?.quote === statement)!
+  assert.equal(assignment.detail, 'MR owns Deck A')
+  assert.match(await answer(s, 'Who owns Atlas?'), /Mira Reed owns Atlas/)
+  assert.match(await answer(s, 'What does MR own?'), /Mira Reed owns Atlas/)
+  const waiting = ask(s, 'Who owns Deck A?')
+  change(s, { action: 'enable', id: person.id, enabled: false })
+  assert.match((await complete(s, waiting)).text, /changed/)
+  assert.doesNotMatch(await answer(s, 'Who owns Deck A?'), /Mira Reed|PRIVATE-PROFILE/)
+  change(s, { action: 'enable', id: person.id, enabled: true })
+  assert.match(instruction(s, 'Correction: Rowan Hill owns Atlas, not Mira Reed.'), /updated/)
+  assert.match(await answer(s, 'Who owns Deck A?'), /Rowan Hill/)
+  const profile = workMemoryState(s).items.find((i) => i.id === person.id)!
+  assert.equal(profile.detail, 'PRIVATE-PROFILE')
+  assert.deepEqual(profile.links, [])
+})
+
+test('rich and qualified descriptions stay intact for local review and never become automatic corrections', async (t) => {
+  const s = workspace(t)
+  recall(s)
+  const entry = add(s, 'project', 'Atlas', { detail: 'Possible owner is Mira Reed. Check with finance first.' })
+  add(s, 'person', 'Jo Bell', { detail: 'PRIVATE-UNRELATED', links: [entry.id] })
+  const prompts: ModelRequest[] = []
+  await complete(s, ask(s, 'Who owns Atlas?'), (request) => {
+    prompts.push(request)
+    return 'Ownership is unconfirmed.'
+  })
+  assert.match(prompts[0].messages[0].content, /Possible owner is Mira Reed/)
+  assert.doesNotMatch(JSON.stringify(prompts), /PRIVATE-UNRELATED/)
+  assert.match(instruction(s, 'Correction: Jo Bell owns Atlas, not Mira Reed.'), /unchanged/)
+  assert.equal(workMemoryState(s).items.find((i) => i.id === entry.id)?.detail, entry.detail)
 })

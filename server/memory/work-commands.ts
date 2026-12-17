@@ -12,12 +12,12 @@ import { activeChannel, directMessage } from './scope.ts'
 import { matchingSubjects } from './work-match.ts'
 import { availableFacts, listWorkMemory, sameName, saveWorkFact, workFact } from './work-store.ts'
 import { workAccess } from './work-access.ts'
-import { priorFocus } from './work-followup.ts'
+import { priorFocus, rememberStatement } from './work-followup.ts'
 import {
+  assignments,
   cleanName,
   forTarget,
   named,
-  roleEvidence,
   roleInstruction,
   roleLine,
   roleTopic,
@@ -52,8 +52,12 @@ function remember(text: string) {
   }
   const decision = /^(?:we|I) (?:decided|agreed|chose) (?:to )?([\s\S]+)$/i.exec(body)
   if (decision) return { kind: 'decision' as const, name: decision[1], detail: body }
+  const contact = /^(?:our|my) (?:new )?(?:manager|colleague|contact) is (.+)$/i.exec(body)
+  if (contact) return { kind: 'person' as const, name: contact[1], detail: body }
   const person =
-    /^(.{2,80}?) (?:(?:works (?:for|at|with)|reports to) [\s\S]+|is (?:my|our) (?:new )?(?:manager|colleague|contact)(?: (?:at|for|on) [\s\S]+)?)$/i.exec(body)
+    /^(.{2,80}?) (?:(?:works (?:for|at|with)|reports to) [\s\S]+|is (?:my|our) (?:new )?(?:manager|colleague|contact)(?: (?:at|for|on) [\s\S]+)?)$/i.exec(
+      body,
+    )
   if (person) return { kind: 'person' as const, name: person[1], detail: body }
 }
 
@@ -82,6 +86,11 @@ function fact(kind: WorkKind, name: string, attention: WorkAttention, detail = '
   return { kind, name, attention, detail, aliases: [], links: [] }
 }
 
+function saveStatement(s: Store, input: Message, fact: WorkFact) {
+  saveWorkFact(s, { channel: input.channel, fact, source: input.id, origin: 'instruction', approved: true })
+  rememberStatement(s, input)
+}
+
 const unclear =
   'I need one clear subject. Try “Keep an eye on client Northstar” or choose an entry in Settings → Memory.'
 const unchanged = 'I left that entry unchanged. Review it in Settings → Memory.'
@@ -97,7 +106,7 @@ function remainder(previous: Evidence, active: WorkMemory[]): WorkFact | null | 
   const { kind, name, attention, aliases, origin } = entry
   const former = targets(active, target)
   const people = active.filter((i) => i.kind === 'person' && named(i, person))
-  if (origin === 'suggestion' || former.length > 1 || people.length > 1) return
+  if (former.length > 1 || people.length > 1) return
   const detach = kind === 'person' ? former : kind === 'topic' ? [...former, ...people] : people
   const links = entry.links.filter((id) => !detach.some((i) => i.id === id))
   const standalone = !links.length && !aliases.length && attention === 'normal' && !entry.attentionSource
@@ -107,7 +116,7 @@ function remainder(previous: Evidence, active: WorkMemory[]): WorkFact | null | 
 }
 
 function assign(s: Store, input: Message, change: RoleChange, saved: WorkMemory[], recall: boolean) {
-  const { channel, id } = input
+  const { channel } = input
   const { person, role, target, previous, replace, remove } = change
   if (replace && !recall)
     return 'Work recall is paused. Review the entry in Settings → Memory before changing a relationship.'
@@ -117,7 +126,7 @@ function assign(s: Store, input: Message, change: RoleChange, saved: WorkMemory[
   if (subject.length > 1 || people.length > 1) return checkRole
   if (previous && active.filter((item) => item.kind === 'person' && named(item, previous)).length > 1)
     return checkRole
-  const current = active.map(roleEvidence).filter((value): value is Evidence => value?.role === role)
+  const current = assignments(active).filter((value) => value.role === role)
   const claims = current.filter((claim) => forTarget(active, claim, target, subject[0]))
   if (claims.length > 1) return checkRole
   const samePerson = (claim: Evidence) =>
@@ -134,7 +143,7 @@ function assign(s: Store, input: Message, change: RoleChange, saved: WorkMemory[
     if (
       previous &&
       !sameName(previous, prior.person) &&
-      !(prior.entry.kind === 'person' && named(prior.entry, previous))
+      !active.some((i) => i.kind === 'person' && named(i, prior.person) && named(i, previous))
     )
       return checkRole
     if (remove && (!prior || !samePerson(prior))) return checkRole
@@ -179,7 +188,7 @@ function assign(s: Store, input: Message, change: RoleChange, saved: WorkMemory[
   value.links = [...subject, ...existing]
     .filter((i) => i.links.length < workLinkLimit || (prior && i.links.includes(prior.entry.id)))
     .map((i) => i.id)
-  saveWorkFact(s, { channel, fact: value, source: id, origin: 'instruction', approved: true })
+  saveStatement(s, input, value)
   if (prior) return 'I updated that relationship for this channel. Review the new source in Settings → Memory.'
   return (
     'I saved that ' +
@@ -269,12 +278,13 @@ export function workInstruction(s: Store, input: Message, legacyMatch: (term: st
     if (saved.some((i) => i.kind === kind && sameName(name, i.name))) return unchanged
     if (options.recall && (detail || kind === 'decision' || kind === 'goal')) {
       const { matches, ambiguous } = matchingSubjects(detail || name, availableFacts(s, channel))
-      if (!ambiguous) value.links = matches
-        .filter((i) => i.links.length < workLinkLimit)
-        .slice(0, 4)
-        .map((i) => i.id)
+      if (!ambiguous)
+        value.links = matches
+          .filter((i) => i.links.length < workLinkLimit)
+          .slice(0, 4)
+          .map((i) => i.id)
     }
-    saveWorkFact(s, { channel, fact: value, source: id, origin: 'instruction', approved: true })
+    saveStatement(s, input, value)
     return (
       'I saved that ' +
       kind +

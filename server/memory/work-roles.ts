@@ -19,7 +19,8 @@ export const uncertain =
 
 const qualifier =
   /\b(?:and|or|but|also|actually|probably|possibly|might|may be|think|guess|believe|assume|likely|heard|apparently|according to|reportedly|that|is|are|has|have|who|which|was|were|should|could|would|no longer|now|still|currently|used to|previously|formerly|owns|leads|manages|runs|please|remember|forget|update|mute|send|delete)\b/i
-const dated = /\b(?:tomorrow|today|yesterday|effective|starting|as of|from|since|when|after|before|while|once|pending|next|last|this (?:week|month|year))\b/i
+const dated =
+  /\b(?:tomorrow|today|yesterday|effective|starting|as of|from|since|when|after|before|while|once|pending|next|last|this (?:week|month|year))\b/i
 
 function simple(value: string) {
   return (
@@ -59,7 +60,10 @@ function parse(text: string): Assignment | undefined {
   if (active) return { person: active[1], role: active[2].toLowerCase() as Role, target: targetOf(active[3]) }
   const passive = /^(.+?) is (owned|led|managed|run) by (.+)$/i.exec(text)
   if (passive) return { person: passive[3], role: titleRole(passive[2]), target: targetOf(passive[1]) }
-  const title = /^(.+?) is (?:(?:our|the) )?(?:(?:project )?(owner|lead|manager) (?:of|on|for)|responsible for|in charge of) (.+)$/i.exec(text)
+  const title =
+    /^(.+?) is (?:(?:our|the) )?(?:(?:project )?(owner|lead|manager) (?:of|on|for)|responsible for|in charge of) (.+)$/i.exec(
+      text,
+    )
   if (title) return { person: title[1], role: titleRole(title[2] || 'owner'), target: targetOf(title[3]) }
   const reverse = /^(?:(?:our|the) )?(?:project )?(owner|lead|manager) (?:of|on|for) (.+?) is (.+)$/i.exec(text)
   if (reverse) return { person: reverse[3], role: titleRole(reverse[1]), target: targetOf(reverse[2]) }
@@ -77,19 +81,31 @@ function clear(assignment: Assignment) {
  * Strip negation only in the explicit handover and withdrawal forms below. */
 export function roleInstruction(text: string): { change?: RoleChange } | undefined {
   const command =
-    /^(?:please )?(remember(?:\s+(?:that\s+)?|:\s*)|correction[:,]\s*|update (?:(?:my |the )?(?:work )?memory):\s*)([\s\S]+?)[.!]?$/i.exec(
+    /^(?:please )?(remember(?:\s+(?:that\s+)?|:\s*)|correction[:,]\s*|update (?:my |the )?(?:work )?memory:\s*)([\s\S]+?)[.!]?$/i.exec(
       text,
     )
   if (!command) return
   let body = command[2]
+  if (
+    /^(?:(?:my|our|the) )?(?:goal|decision|topic)\b|^(?:we|i) (?:agreed|chose|decided)\b|^(?:my|our) (?:new )?manager is /i.test(
+      body,
+    )
+  )
+    return
   if (/^(?:(?:our|my|the) )?(client|project|person|topic|goal|decision)\b.+?(?::|\s[-–—]\s)/i.test(body)) return
   if (
-    !/\b(?:owns|leads|manages|runs|(?:owner|lead|manager) (?:of|on|for|is)|['’]s (?:owner|lead|manager)|owned by|led by|managed by|run by|responsible for|in charge of|(?:does not|doesn['’]t|will|might|now) (?:own|lead|manage|run))\b/i.test(
+    !/\b(?:owns|leads|manages|runs|ownership of|(?:owner|lead|manager) (?:of|on|for|is)|owned by|led by|managed by|run by|responsible for|in charge of|(?:does not|doesn['’]t|will|might|now) (?:own|lead|manage|run))\b|['’]s (?:new |current )?(?:owner|lead|manager)\b/i.test(
       body,
     )
   )
     return
   if (text.length > 600 || /[\p{Cc}\p{Cf}<>"“”\x60]|https?:/iu.test(text)) return {}
+  body = body
+    .replace(
+      /^(?:the )?ownership of (.+?) (?:has )?(?:moved|changed|transferred) from (.+?) to (.+)$/i,
+      '$3 owns $1, not $2',
+    )
+    .replace(/^(.+?) (?:took|has taken) over ownership of (.+?) from (.+)$/i, '$1 owns $2, not $3')
   const handover =
     /^(.+?) no longer (owns|leads|manages|runs) (.+?)(?:[.;,] | and )(.+?) (?:does(?: now)?|(?:now )?\2 it(?: now)?)$/i.exec(
       body,
@@ -107,10 +123,17 @@ export function roleInstruction(text: string): { change?: RoleChange } | undefin
   }
   if (/[.!]\s+\S/u.test(body)) return {}
   body = body.replace(/^([^,]+), not ([^,]+), (.+)$/i, '$1 $3, not $2')
+  body = body.replace(
+    /^(.+?) (?:does not|doesn['’]t) (own|lead|manage|run) (.+?)(?: any ?more)?$/i,
+    '$1 no longer $2s $3',
+  )
   const previous = /(?:,?\s+not | instead of )(.+)$/i.exec(body)
   const current = previous ? body.slice(0, previous.index) : body
   const remove = /\bno longer (?:owns|leads|manages|runs)\b|\bis no longer /i.test(current)
-  const update = /\bnow (?:owns|leads|manages|runs|is)\b|\bis now |\s+now$|\bnew (?:project )?(?:owner|lead|manager)\b/i.test(current)
+  const update =
+    /\bnow (?:owns|leads|manages|runs|is)\b|\bis now |\s+now$|\bnew (?:project )?(?:owner|lead|manager)\b/i.test(
+      current,
+    )
   const statement = current
     .replace(/\b(?:now|no longer) (?=owns |leads |manages |runs |is )|\b(is )(?:now|no longer) |\s+now$/i, '$1')
     .replace(/^person /i, '')
@@ -164,6 +187,25 @@ export function roleEvidence(entry: WorkMemory): Evidence | undefined {
   if (clear(claim)) return { ...claim, entry }
 }
 
+/** Expand an explicitly stated alias only through a single active link.
+ * Store the original words so revoking the link also revokes the expansion. */
+export function assignments(items: WorkMemory[]) {
+  const byId = new Map(items.map((entry) => [entry.id, entry]))
+  const result: Evidence[] = []
+  for (const entry of items) {
+    const claim = roleEvidence(entry)
+    if (!claim) continue
+    const links = entry.links.map((id) => byId.get(id)).filter((i): i is WorkMemory => !!i)
+    const people = links.filter((i) => i.kind === 'person' && named(i, claim.person))
+    if (entry.kind !== 'person' && people.length === 1 && simple(people[0].name)) claim.person = people[0].name
+    const subjects = targets(links, claim.target)
+    if (entry.kind !== 'project' && entry.kind !== 'client' && subjects.length === 1 && simple(subjects[0].name))
+      claim.target.name = subjects[0].name
+    result.push(claim)
+  }
+  return result
+}
+
 /** A kind or an explicit link can disambiguate a project and client with the
  * same name. Never bind an unqualified claim to both records. */
 export function forTarget(items: WorkMemory[], claim: Evidence, subject: Target, match?: WorkMemory) {
@@ -181,6 +223,10 @@ export function forTarget(items: WorkMemory[], claim: Evidence, subject: Target,
 
 export function roleQuestion(text: string): RoleQuestion | undefined {
   const ask = text
+    .replace(
+      /^(?:based on|from|according to|using) (?:(?:my|our|the|your) )?(?:saved )?work memor(?:y|ies),? /i,
+      '',
+    )
     .replace(
       /^(?:and |(?:please )?(?:(?:can|could|would) you )?(?:remind|tell) me |do you (?:know|remember) )/i,
       '',

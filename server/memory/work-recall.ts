@@ -4,6 +4,7 @@ import { availableFacts, sameName } from './work-store.ts'
 import { workOptions } from './work-access.ts'
 import { matchingSubjects } from './work-match.ts'
 import {
+  assignments,
   forTarget,
   named,
   roleEvidence,
@@ -12,7 +13,6 @@ import {
   targetOf,
   targets,
   type Assignment,
-  type Evidence as RoleEvidence,
   type RoleQuestion,
 } from './work-roles.ts'
 
@@ -33,15 +33,26 @@ function ambiguous(items: WorkMemory[]): Recall {
   }
 }
 
-function roleAnswer(items: WorkMemory[], { role, subject, kind }: RoleQuestion): Recall | undefined {
+const roleWords = {
+  owns: /\b(?:owns?|owner|owned|ownership|responsible for|in charge of)\b/i,
+  leads: /\b(?:leads?|led|leading)\b/i,
+  manages: /\b(?:manages?|manager|managed|managing)\b/i,
+  runs: /\b(?:runs?|running)\b/i,
+}
+
+function roleAnswer(
+  items: WorkMemory[],
+  { role, subject, kind }: RoleQuestion,
+  except?: Assignment['target'],
+): Recall | undefined {
   const matches =
     subject.kind === 'person'
       ? items.filter((i) => i.kind === 'person' && named(i, subject.name))
       : targets(items, subject)
   if (matches.length > 1) return ambiguous(matches)
   const match = matches[0]
-  const assignments = items.map(roleEvidence).filter((claim): claim is RoleEvidence => !!claim)
-  const identified = assignments.filter((claim) => {
+  const all = assignments(items)
+  const identified = all.filter((claim) => {
     return subject.kind === 'person'
       ? match
         ? named(match, claim.person)
@@ -49,8 +60,10 @@ function roleAnswer(items: WorkMemory[], { role, subject, kind }: RoleQuestion):
       : forTarget(items, claim, subject, match)
   })
   if (!match && !identified.length) return
+  const excluded = except && targets(items, except)[0]
   const claims = identified.filter((claim) => {
     if (claim.role !== role) return false
+    if (except && forTarget(items, claim, except, excluded)) return false
     if (!kind) return true
     if (claim.target.kind) return claim.target.kind === kind
     const candidates = targets(items, claim.target)
@@ -62,14 +75,18 @@ function roleAnswer(items: WorkMemory[], { role, subject, kind }: RoleQuestion):
   )
   // The same conflict must be reported from either direction. Filtering
   // first by person otherwise hides a second owner of the same project.
-  const conflict = subject.kind !== 'person'
-    ? claims.some((c) => !sameName(c.person, claims[0].person))
-    : claims.some((claim) => {
-        const candidates = targets(items, claim.target)
-        const target = candidates.length === 1 ? candidates[0] : candidates.find((i) => claim.entry.links.includes(i.id))
-        return assignments.some((other) => other.role === role && !identified.includes(other) &&
-          forTarget(items, other, claim.target, target))
-      })
+  const conflict =
+    subject.kind !== 'person'
+      ? claims.some((c) => !sameName(c.person, claims[0].person))
+      : claims.some((claim) => {
+          const candidates = targets(items, claim.target)
+          const target =
+            candidates.length === 1 ? candidates[0] : candidates.find((i) => claim.entry.links.includes(i.id))
+          return all.some(
+            (other) =>
+              other.role === role && !identified.includes(other) && forTarget(items, other, claim.target, target),
+          )
+        })
   if (conflict)
     return {
       items: evidence,
@@ -84,12 +101,26 @@ function roleAnswer(items: WorkMemory[], { role, subject, kind }: RoleQuestion):
           inverse: true,
         }
       : { target: subject, person: claims[0]?.person, role }
-  if (!claims.length)
+  if (!claims.length) {
+    if (except) return { items: evidence, answer: 'I don’t have another saved assignment for that role.' }
+    // Longer descriptions can contain other facts, qualifiers or dates.
+    // Keep them intact for the local model and out of automatic corrections.
+    const detail =
+      match &&
+      items.filter(
+        (item) =>
+          roleWords[role].test(item.detail) &&
+          !roleEvidence(item) &&
+          (item === match || (linked(item, match) && matchingSubjects(item.detail, [match]).matches.length)),
+      )
+    if (detail?.length) return { items: [...new Set([match, ...detail])].slice(0, 6), focus }
     return {
       items: evidence,
       focus,
-      answer: 'I don’t have a saved statement for that role in this channel. A link alone doesn’t establish it.',
+      answer:
+        'I can’t verify that role from the saved details in this channel. A link alone doesn’t establish it.',
     }
+  }
   const lines = [...new Set(claims.filter((c) => evidence.includes(c.entry)).map(roleLine))]
   return {
     items: evidence,
@@ -161,7 +192,11 @@ export function recallPlan(s: Store, channel: string, text: string, prior?: Reca
       if (!prior?.target || (subject.kind && prior.target.kind && subject.kind !== prior.target.kind)) return
       query.subject = prior.target
     }
-    return roleAnswer(items, query)
+    const except =
+      /^what else\b/i.test(text) && prior?.person && sameName(prior.person, subject.name)
+        ? prior.target
+        : undefined
+    return roleAnswer(items, query, except)
   }
   const next = prior?.role && aboutNext(text)
   if (next && prior?.role) {

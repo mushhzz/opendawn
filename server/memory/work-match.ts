@@ -101,7 +101,9 @@ export function workPriorities(
     const fields = typeof row === 'string' ? [row] : [row.title, row.from, row.list, ...(row.to || [])]
     const input = fields.filter((text): text is string => !!text).map(phrases)
     const match = (item: WorkMemory) =>
-      input.some((text) => [item.name, ...item.aliases].some((name) => matchName(text, name, item.kind === 'topic')))
+      input.some((text) =>
+        [item.name, ...item.aliases].some((name) => matchName(text, name, item.kind === 'topic')),
+      )
     if (quiet.some(match)) return 'quiet'
     if (boosted.some(match)) return 'prioritize'
     return 'normal'
