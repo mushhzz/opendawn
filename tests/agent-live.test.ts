@@ -141,6 +141,53 @@ test('local model checks Reminders without altering the previous email schedule'
   }
 })
 
+test(
+  'local model schedules an informal inbox request before reading mail and edits only the requested times',
+  options,
+  async (t) => {
+    const { s, send, calls, w, kit, run } = await local(t)
+    kit.list = () => [account]
+    let reads = 0
+    kit.recent = async (opts) => {
+      assert.equal(opts?.kind, 'mail')
+      reads++
+      return { items: [], errors: [], truncated: false }
+    }
+    const active = await send(
+      "Could you keep an eye on my inbox every 15 mins from 8 am to 10 pm on weekdays and only tell me if there's something I need to do?",
+    )
+    assert.ok(active.routine, active.text)
+    const selected = () => s.need('routines', active.routine!)
+    const days = [1, 2, 3, 4, 5]
+    const window = { start: '08:00', end: '22:00' }
+    assert.deepEqual(selected().schedule, { type: 'interval', minutes: 15, window, days })
+    assert.deepEqual(
+      calls[0].tools?.map((t) => t.definition.name),
+      ['schedule_inbox_checks'],
+    )
+    assert.deepEqual(calls[0].tools?.[0].call, { purpose: 'triage' })
+    const hourly = await send('Make it hourly')
+    assert.equal(hourly.routine, active.routine, hourly.text)
+    assert.deepEqual(selected().schedule, { type: 'interval', minutes: 60, window, days })
+    const change = await send('Only from 9 am to 5 pm please')
+    assert.equal(change.routine, active.routine, change.text)
+    assert.deepEqual(selected().schedule, {
+      type: 'interval',
+      minutes: 60,
+      window: { start: '09:00', end: '17:00' },
+      days,
+    })
+    assert.equal(s.all('routines').length, 3)
+    assert.equal(s.all('approvals').length, 0)
+    assert.equal(reads, 0)
+    const before = calls.length
+    const empty = await run(w.runRoutine(selected(), true)!.id)
+    assert.match(empty.text, /no new priority items/i)
+    assert.equal(reads, 1)
+    assert.equal(calls.length, before)
+  },
+)
+
 test('local model completes a report and a separate unsent email from ordinary chat', options, async (t) => {
   const { s, run } = await local(t)
   const text =

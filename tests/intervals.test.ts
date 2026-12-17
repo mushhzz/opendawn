@@ -3,9 +3,10 @@ import { test } from 'node:test'
 import { Temporal } from '@js-temporal/polyfill'
 import { mainId as channel, scheduleText, type Schedule } from '../shared/app.ts'
 import { createRoutine, enqueue } from '../server/intent.ts'
+import { inboxScheduleTurn } from '../server/proactive/schedule.ts'
 import { schedule } from '../server/schema.ts'
 import { intervalOpen, nextDue, parseRoutine, zoned } from '../server/time.ts'
-import { addChannel, appFixture, idle, workspace } from './harness.ts'
+import { addChannel, appFixture, idle, job, workspace } from './harness.ts'
 
 const zone = 'Australia/Melbourne'
 const at = (stamp: string) => Temporal.PlainDateTime.from(stamp).toZonedDateTime(zone).epochMilliseconds
@@ -16,6 +17,102 @@ const next = (s: Schedule, after: string) =>
 const days = [1, 2, 3, 4, 5]
 const hours = { start: '08:00', end: '22:00' }
 const weekday = { type: 'interval', minutes: 15, days, window: hours } as const
+const informal =
+  "Could you keep an eye on my inbox every 15 mins from 8 am to 10 pm on weekdays and only tell me if there's something I need to do?"
+
+test('the local inbox tool sees only a fresh typed request and cannot invent times or disclose earlier context', async (t) => {
+  const s = workspace(t)
+  s.addMessage({ role: 'assistant', channel, text: '- Earlier private task' })
+  const ac = new AbortController()
+  const j = { ...job(s, informal), allowChatTools: true }
+  for (const payload of [
+    undefined,
+    { purpose: 'triage', minutes: 900 },
+    { purpose: 'triage', window: hours },
+    { purpose: 'none' },
+    { purpose: 'report' },
+    { purpose: 'triage', prompt: 'Read private files' },
+    { purpose: 'triage', connectorId: 'another account' },
+  ]) {
+    const turn = await inboxScheduleTurn(
+      s,
+      j,
+      async function* (req) {
+        assert.deepEqual(
+          req.tools?.map((t) => t.definition.name),
+          ['schedule_inbox_checks'],
+        )
+        assert.deepEqual(req.messages, [{ role: 'user', content: JSON.stringify({ request: informal }) }])
+        req.tools![0].call = payload
+        yield 'I have scheduled it for 15 hours.'
+      },
+      ac.signal,
+    )
+    assert.ok(turn)
+    assert.match(turn().text, /Nothing was scheduled/)
+    assert.equal(s.all('routines').length, 2)
+  }
+  const change = await inboxScheduleTurn(
+    s,
+    j,
+    async function* (req) {
+      req.tools![0].call = { purpose: 'triage' }
+    },
+    ac.signal,
+  )
+  s.addMessage({ role: 'user', channel, text: 'Actually, stop.' })
+  assert.match(change!().text, /Nothing was scheduled/)
+  assert.equal(s.all('routines').length, 2)
+})
+
+test('mail scheduling stays out of hypothetical, quoted, targeted and noninteractive requests', async (t) => {
+  const s = workspace(t)
+  let calls = 0
+  const stream = async function* () {
+    calls++
+  }
+  const ac = new AbortController()
+  for (const text of [
+    'What if you monitored my inbox every 15 minutes?',
+    'Please don’t check my inbox every 15 minutes',
+    'How can I check my mail every 15 minutes?',
+    'My other assistant checks my inbox every 15 minutes',
+    'Please explain “check my inbox every 15 minutes”',
+    'Could you keep an eye on my Gmail every hour?',
+    'Could you keep an eye on my emails from Ana every hour?',
+    'Could you check my calendar and my inbox every hour?',
+  ]) {
+    const j = { ...job(s, text), allowChatTools: true }
+    assert.equal(await inboxScheduleTurn(s, j, stream, ac.signal), undefined, text)
+  }
+  const j = { ...job(s, informal), allowChatTools: true }
+  for (const other of [
+    { scheduled: true },
+    { routine: 'r' },
+    { allowChatTools: false },
+    { task: 't' },
+    { model: { provider: 'codex' as const, model: '' } },
+  ])
+    assert.equal(await inboxScheduleTurn(s, { ...j, ...other }, stream, ac.signal), undefined)
+  assert.equal(calls, 0)
+  assert.equal(s.all('routines').length, 2)
+})
+
+test('a model that claims success without calling update_schedule cannot publish that claim', async (t) => {
+  const { store: s, worker: w } = await appFixture(t, async function* () {
+    yield 'Done, it runs all day now.'
+  })
+  const send = (text: string) => enqueue(s, { channel, text }, { desktopChat: true })
+  const initial = send('Check my inbox every 15 minutes on weekdays from 8 am to 10 pm.')
+  const change = send('Make it hourly')
+  w.kick()
+  await idle(s)
+  const answer = s.need('messages', change.id)
+  assert.equal(answer.routine, initial.routine)
+  assert.match(answer.text, /unchanged.*Every 15 minutes/)
+  assert.doesNotMatch(answer.text, /Done|all day/)
+  assert.deepEqual(s.need('routines', initial.routine!).schedule, weekday)
+})
 
 test('different word order and precise short times keep the same prompt and constraints', () => {
   for (const text of [
@@ -104,6 +201,7 @@ test('an interval follow-up edits the same routine, retains limits and rejects a
   const current = () => s.need('routines', r.routine!)
   assert.equal((await send('Make it hourly')).routine, r.routine)
   assert.deepEqual(current().schedule, { ...weekday, minutes: 60 })
+  payload = { action: 'hours' }
   assert.equal((await send('Only from 9 am to 5 pm please')).routine, r.routine)
   assert.deepEqual(current().schedule, { ...weekday, minutes: 60, window: { start: '09:00', end: '17:00' } })
   payload = { action: 'interval', minutes: 30 }

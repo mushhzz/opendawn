@@ -109,7 +109,7 @@ export function intervalRequest(text: string) {
         'What interval and hours should I use? Try “Check my inbox every 15 minutes from 8 am to 6 pm on weekdays.” I haven’t scheduled anything.',
     } as const
   const schedule: Interval = { type: 'interval', minutes, ...parts.limits }
-  return { schedule, rest: parts.rest, phrase, index }
+  return { schedule, rest: parts.rest, index }
 }
 
 /** A clock-only reply can complete a missing AM/PM range. Do not retain a

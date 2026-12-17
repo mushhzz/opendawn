@@ -1,8 +1,14 @@
-import type { ModelRequest } from '../../shared/providers.ts'
+import type { ModelConfig, ModelRequest } from '../../shared/providers.ts'
 import { isRemote } from '../../shared/goals.ts'
 import { generalMailRequest } from '../lookup.ts'
 import type { Job, Store } from '../store.ts'
 import { hash } from './assess.ts'
+
+export function rememberMonitor(s: Store, routine: string, model: ModelConfig, text: string, triage: boolean) {
+  const previous = s.getMeta<Record<string, boolean>>('monitorIntent', {})
+  const key = hash(routine, model, text)
+  s.meta('monitorIntent', Object.fromEntries(Object.entries({ ...previous, [key]: triage }).slice(-100)))
+}
 
 /** Ask only about the user's saved instruction. This choice can narrow an
  * already-authorized mail lookup to summaries. It cannot select another
@@ -54,7 +60,7 @@ export async function mailMonitor(
     const answer = JSON.parse(raw)
     if (!answer || Object.keys(answer).length !== 1 || !['answer', 'triage'].includes(answer.purpose)) return false
     const monitor = answer.purpose === 'triage'
-    s.meta('monitorIntent', Object.fromEntries(Object.entries({ ...previous, [key]: monitor }).slice(-100)))
+    rememberMonitor(s, j.routine, j.model, j.compose.text, monitor)
     return monitor
   } catch {
     signal.throwIfAborted()

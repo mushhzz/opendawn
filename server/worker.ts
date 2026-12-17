@@ -7,6 +7,7 @@ import { assess } from './proactive/assess.ts'
 import { linkedFinding, readEvidence, sentEvidence, verifySelection } from './proactive/evidence.ts'
 import { prepareReplies } from './proactive/replies.ts'
 import { mailMonitor } from './proactive/monitor.ts'
+import { inboxScheduleTurn } from './proactive/schedule.ts'
 import { mailCoverage, type MailCoverage } from './proactive/coverage.ts'
 import { checkWatches, hasDueWatches, observeWatches, watchTurn } from './watches/index.ts'
 import { candidates, flagNewReplies, pendingPreparation, reconcile } from './proactive/state.ts'
@@ -380,6 +381,12 @@ export class Worker {
         return
       }
       if (j.allowChatTools) {
+        const schedule = await inboxScheduleTurn(s, j, this.stream, signal)
+        signal.throwIfAborted()
+        if (schedule) {
+          s.atomic(() => this.finish(j, schedule(), 'done'))
+          return
+        }
         const connection =
           (await workMemoryTurn(s, j, this.stream, signal)) ??
           (j.pluginScope?.kind === 'tools'
@@ -908,7 +915,7 @@ export class Worker {
           signal.throwIfAborted()
           text += chunk
           if (text.length > 900000) throw new AppError('The response was too long. Try a smaller request.')
-          if (Date.now() - last > (file ? 900 : 100) && !json && !deferSources) {
+          if (Date.now() - last > (file ? 900 : 100) && !json && !deferSources && !tools?.update_schedule) {
             last = Date.now()
             s.patch(
               'messages',
@@ -921,7 +928,8 @@ export class Worker {
         }
       signal.throwIfAborted()
       const called = params.tools?.find((t) => t.call !== undefined)
-      if (!called && !text.trim()) throw new AppError('The selected model did not return any text.')
+      if (!called && !text.trim() && !tools?.update_schedule)
+        throw new AppError('The selected model did not return any text.')
       if (structured)
         for (const usage of structured.usage) s.countUsage(j.model, usage.input, usage.output, usage.duration)
       else
@@ -931,8 +939,12 @@ export class Worker {
           text.length + (called ? JSON.stringify(called.call).length : 0),
           Date.now() - start,
         )
-      if (called) {
-        const apply = tools?.[called.definition.name as keyof NonNullable<typeof tools>]
+      // Only publish the verified schedule receipt. A model can otherwise
+      // announce a successful change without issuing a tool call.
+      if (called || tools?.update_schedule) {
+        const apply = called
+          ? tools?.[called.definition.name as keyof NonNullable<typeof tools>]
+          : tools?.update_schedule
         if (!apply) throw new AppError('That tool is unavailable.')
         s.atomic(() => this.finish(j, apply(s, j)))
         return
