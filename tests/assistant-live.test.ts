@@ -113,10 +113,24 @@ test(
       assert.ok(brief.sources?.some((i) => i.kind === 'mail'))
       assert.match(brief.text, /Workshop planning with Priya/)
       assert.doesNotMatch(brief.text, /connect gmail|via gmail|send access/i)
-      assert.ok(brief.brief?.items.some((i) => i.title.includes('Venue quote') && i.source))
+      // A suggested task has an action title. Check the underlying email
+      // and linked task independently of the generated wording.
+      const venue = brief.brief?.items.find((i) => {
+        const source = i.source && brief.sources?.[i.source - 1]
+        return source && source.kind === 'mail' && source.title === 'Venue quote needs approval today'
+      })
+      assert.ok(venue?.source && venue.task)
       for (const item of brief.brief?.items || []) {
-        if (item.source) assert.ok(brief.sources?.[item.source - 1].title.includes(item.title))
-        if (item.task) assert.equal(s.need('tasks', item.task).status, item.status)
+        const task = item.task && s.need('tasks', item.task)
+        if (task) assert.equal(task.status, item.status)
+        if (!item.source) continue
+        const cited = brief.sources?.[item.source - 1]
+        assert.ok(cited)
+        if (task) {
+          assert.equal(task.sourceId, cited.id)
+          assert.deepEqual(task.finding?.sources[0], cited)
+          assert.equal(task.title, item.title)
+        } else assert.ok(cited.title.includes(item.title))
       }
       const id = brief.id
       await page.reload()

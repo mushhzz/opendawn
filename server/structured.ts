@@ -10,6 +10,7 @@ import {
   checkSlideFacts,
   fromClosedBrief,
   noteReference,
+  figureReference,
   briefReference,
   isStandaloneLocalDeck,
 } from './structured/slides.ts'
@@ -66,6 +67,9 @@ export function structuredGuide(job: Job, previous?: string) {
       : sheetGuide(job, previous))
   return (
     guide +
+    (job.compose.kind === 'slides' && job.reference && !previous
+      ? ' Convert the supplied file version into slides. It supersedes earlier drafts. Put every specifically requested fact in the visible slides, copying exact figures, units and dates from the file. Do not invent details.'
+      : '') +
     ' Stay on the current topic. Use memories, previous messages and provided sources only when directly relevant. Do not reuse unrelated project names or data.'
   )
 }
@@ -86,7 +90,13 @@ export function structuredFile(job: Job, raw: string, previous?: string): Genera
 type Generate = (request: ModelRequest) => AsyncIterable<string>
 
 /** Retry a malformed local file once. Never replay network failures or subscriptions. */
-export async function generateStructured(job: Job, stream: Generate, request: ModelRequest, previous?: string) {
+export async function generateStructured(
+  job: Job,
+  stream: Generate,
+  request: ModelRequest,
+  previous?: string,
+  source?: string,
+) {
   const usage: { input: number; output: number; duration: number }[] = []
   // The local Qwen 3.5 runtime sometimes escapes subsequent keys inside a
   // note string with the extended schema. Keep JSON mode and validate all
@@ -100,7 +110,9 @@ export async function generateStructured(job: Job, stream: Generate, request: Mo
   const focus =
     noteDeck && fields.length === 1 && previous && request.config.provider === 'ollama'
       ? noteReference(previous, fields[0], job.compose.text)
-      : undefined
+      : source && job.reference && !previous && job.compose.kind === 'slides'
+        ? figureReference(source, job.compose.text)
+        : undefined
   const reference =
     focus?.prompt ??
     (request.config.provider === 'ollama' && isStandaloneLocalDeck(job, previous)

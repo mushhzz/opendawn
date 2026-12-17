@@ -743,7 +743,13 @@ export class Worker {
       const toolsAllowed = j.allowChatTools && !isRemote(j.model) && !sources.items.length
       const tools = toolsAllowed ? chatTools(params, s, j) : undefined
       const structured = structuredArtifact
-        ? await generateStructured(outputJob, stream, params, previous)
+        ? await generateStructured(
+            outputJob,
+            stream,
+            params,
+            previous,
+            j.reference && c.kind === 'slides' ? version(s, j.reference.id, j.reference.version).body : undefined,
+          )
         : file && ['page', 'design', 'motion'].includes(c.kind || '')
           ? await generateWebFile(outputJob, stream, params, (length, retry) =>
               this.activity(

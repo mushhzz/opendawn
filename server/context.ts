@@ -70,12 +70,20 @@ export function history(store: Store, j: Job) {
     /\b(?:(?:from|using|based on|according to|summari[sz]e|turn|expand|adapt|rework) (?:this|that|these|those|it)|(?:the |your )?(?:above|previous|earlier|last response)|what we|we discussed|same as|make it|turn it|those (?:points|ideas|messages)|that (?:plan|idea|file|summary|draft|message))\b/i.test(
       j.compose.text,
     )
+  // A conversion already has the pinned file. Older requests and answers
+  // can contain superseded facts, such as a price before the last edit.
+  const fileOnly =
+    j.mode === 'artifact' &&
+    j.reference &&
+    !/\b(?:conversation|chat|messages?|earlier|previous|above|what we|we discussed|last (?:answer|response))\b/i.test(
+      j.compose.text,
+    )
   const same = earlier.filter(
     (m) =>
       (j.task && m.task === j.task) ||
       (!m.internal &&
         m.channel === j.compose.channel &&
-        (!isolated || (followup && !j.routine && !j.compose.artifact)) &&
+        (!isolated || (followup && !fileOnly && !j.routine && !j.compose.artifact)) &&
         (!j.task || m.createdAt >= j.createdAt - 30 * 60 * 1000)),
   )
   const recent: ModelMessage[] = []

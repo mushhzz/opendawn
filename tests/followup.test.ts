@@ -57,8 +57,19 @@ test('follow-ups pin and query the actual document, create a version for edits a
   assert.notEqual(slides.artifact, initial.id)
   assert.equal(s.need('artifacts', slides.artifact!).kind, 'slides')
   assert.match(calls[3].messages.at(-1)!.content, /842/)
+  assert.doesNotMatch(JSON.stringify(calls[3].messages), /721|840/)
+  assert.match(calls[3].system, /copying exact figures/)
   assert.match(version(s, slides.artifact!).body, /Timing/)
   assert.equal(s.need('artifacts', initial.id).version, 3)
+
+  const conversion = s.jobForMessage(slides.id)!
+  const withChat = {
+    ...conversion,
+    compose: { ...conversion.compose, text: 'Turn that report and our earlier discussion into slides.' },
+  }
+  const request = assemble(s, withChat, empty)
+  assert.match(JSON.stringify(request.messages.slice(0, -1)), /721/)
+  assert.match(request.messages.at(-1)!.content, /842/)
 })
 
 test('questions and conversions inside a task do not overwrite its original file', (t) => {
