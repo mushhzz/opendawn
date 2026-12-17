@@ -13,13 +13,28 @@ Use **Settings → Memory → Work memory** to keep people, clients, projects, d
 
 A priority changes how OpenDawn ranks work it can already see. It never connects an app, grants background access, creates a scheduled watch, enables notifications, prepares a draft or sends anything. Your scheduled brief or check-in needs to run in the same channel. Changes to a draft awaiting your review should stay visible independently of these preferences.
 
+## Remember who owns a project
+
+Turn on **Use work memory in chat** for an eligible local model. In one desktop channel, type each statement or question in its own message.
+
+1. “Remember that Mira Reed owns project Atlas.” You can save this before making a separate project entry.
+2. “Remember that Nia Chen leads Atlas.” Try “Who owns Atlas?” and “Who leads Atlas?” OpenDawn keeps those roles separate. A link by itself establishes neither role.
+3. “Correction: Rowan Hill now owns Atlas, not Mira Reed.” OpenDawn checks the previous assignment before changing it. Try “What does Rowan Hill own?” The previous owner keeps any separate aliases, priorities and unrelated links.
+4. “What do we know about Atlas?” A summary can use the selected local model. Immediately after the answer, ask “Who owns it?” OpenDawn checks the previous question and the current saved records. It never takes a name from the model’s response as evidence.
+
+You can also type “Remember that Rowan Hill no longer owns Atlas” to remove just the assignment. To correct a project name, try “Correction: Rowan Hill owns Beacon, not Atlas.” A direct reply like “Actually, Jo Bell owns Atlas now” can correct a single verified answer to “Who owns Atlas?” Repeat the full names after intervening messages, ten minutes, a restart or a change in access.
+
+For an exact role question, OpenDawn can answer directly from the saved statement without calling a model. **Review memory** shows the source. A short name such as “Sam” must be saved as a name or alias. If two entries share it, use a full name. If both a client and a project are named Atlas, say “project Atlas” or “client Atlas.” Conflicting assignments need review in Settings. A later edit or priority change alone cannot establish a new owner.
+
+Each assignment has its own source. When a person already has a record, another assignment appears as a linked topic such as **Beacon owner**. Removing or editing the source of a correction removes that assignment. The previous assignment stays retired. Separate statements in other entries keep their own sources. For a longer description with several roles, use **Edit** to review the details and links yourself.
+
 ## Choose each use separately
 
 All three options start off, including for people who already use chat history or writing preferences.
 
 | Option | What it allows |
 | --- | --- |
-| Use work memory in chat | A matching question can use up to six active entries in the same channel, including direct links. Try “Who leads Atlas?” or “Show my work memories.” |
+| Use work memory in chat | A matching question can use up to six active entries in the same channel, including directly stated relationships and links. Try “Who leads Atlas?” or “Show my work memories.” |
 | Suggest work memories | With **Generate memory from chats** also on, the selected offline Ollama model may classify a short, new work statement typed in an ordinary desktop chat. Every suggestion needs review. |
 | Work priorities | Local matching against authorized titles, senders, recipients and list names. Match names and aliases as whole phrases. Body text cannot change your preferences. |
 

@@ -178,14 +178,14 @@ export function decideChatMemory(s: Store, input: MemoryDecision) {
   })
 }
 
-export function chatMemorySources(s: Store, c: Compose) {
+export function chatMemorySources(s: Store, c: Compose, inputId?: string) {
   if (!plainChat(s, c)) return
   const sources = chatMemoryActive(s.settings)
     ? entries(s, c.channel)
         .filter((entry) => entry.approved && relevant(presets[entry.preset], c.text))
         .map((entry) => entry.source)
     : []
-  const work = workSubmission(s, c)
+  const work = workSubmission(s, c, inputId)
   if (work) sources.push(work)
   return sources.length ? sources : undefined
 }

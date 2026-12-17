@@ -26,7 +26,7 @@ import { ruleWindow, explainWindow } from '../shared/rules.ts'
 import { createGoal } from './goals/state.ts'
 import { assertTabDestinations } from './research-file.ts'
 import { splitObjective } from './objectives.ts'
-import { isWorkInstruction } from './memory/work.ts'
+import { isWorkInstruction, isWorkReminderQuestion } from './memory/work.ts'
 import {
   chatMemorySources,
   decideChatMemory,
@@ -264,6 +264,7 @@ export function saveChatRoutine(store: Store, channel: string, request: ParsedSc
   }
 }
 function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false) {
+  if (desktopChat && isWorkReminderQuestion(store, c)) return
   const text = c.text.trim()
   if (commitmentPeriod(text)) return
   const channel = c.channel
@@ -963,7 +964,9 @@ export function enqueue(
       taskListId: scoped ? undefined : taskListId,
       watchRequest: watchRequest || undefined,
       chatMemory:
-        desktopChat && !task && mode === 'answer' && !reference ? chatMemorySources(store, c) : undefined,
+        desktopChat && !scoped && !taskListId && !task && mode === 'answer' && !reference
+          ? chatMemorySources(store, c, input?.id)
+          : undefined,
     })
     return finish(output)
   })

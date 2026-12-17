@@ -3,7 +3,7 @@ import type { FindingKind } from '../../shared/app.ts'
 import type { ModelConfig } from '../../shared/providers.ts'
 import type { Store } from '../store.ts'
 import { availableFacts } from './work-store.ts'
-import { checkWorkGrant, workAccess, workOptions } from './work-access.ts'
+import { checkWorkGrant, workAccess } from './work-access.ts'
 
 function normalize(value: string) {
   return value.normalize('NFKC').toLowerCase().replace(/[’']/g, "'")
@@ -19,39 +19,55 @@ function words(value: string) {
   )
 }
 
-function matchName(text: string, name: string, topic: boolean) {
-  // Email aliases must match the complete address, never its first name or domain alone.
-  if (name.includes('@'))
-    return normalize(text)
-      .split(/[\s<>,;()[\]"]+/)
-      .includes(normalize(name))
+function phrases(text: string) {
+  // A name in the local part or domain of a different address is not a match.
+  const addresses = new Set<string>()
+  if (text.includes('@')) {
+    text = text.replace(/[^\s<>,;()[\]"]+/g, (part) => {
+      if (!part.includes('@')) return part
+      addresses.add(normalize(part).replace(/[!?.]+$/, ''))
+      return ' '
+    })
+  }
+  return { words: words(text), addresses }
+}
+
+function matchName(text: ReturnType<typeof phrases>, name: string, topic: boolean) {
+  if (name.includes('@')) return text.addresses.has(normalize(name)) ? normalize(name) : undefined
   const subject = words(name).trim()
-  if (!subject || subject.length < 2) return false
-  const haystack = words(text)
-  if (haystack.includes(' ' + subject + ' ')) return true
-  if (!topic) return false
+  if (!subject || subject.length < 2) return
+  if (text.words.includes(' ' + subject + ' ')) return ' ' + subject + ' '
+  if (!topic) return
   // A category like “receipts” also covers a single receipt. Do not stem
   // names or identifiers, where an extra letter can mean another client.
   const last = subject.split(' ').at(-1)!
-  if (last.length < 4 || /(?:ss|us|is)$/.test(last)) return false
+  if (last.length < 4 || /(?:ss|us|is)$/.test(last)) return
   const other = subject.endsWith('s') ? subject.slice(0, -1) : subject + 's'
-  return haystack.includes(' ' + other + ' ')
+  if (text.words.includes(' ' + other + ' ')) return ' ' + other + ' '
 }
 
-export function mentions(text: string, item: WorkMemory) {
-  return [item.name, ...item.aliases].some((name) => matchName(text, name, item.kind === 'topic'))
-}
-
-function linked(a: WorkMemory, b: WorkMemory) {
-  return a.links.includes(b.id) || b.links.includes(a.id)
-}
-
-export function relevantFacts(s: Store, channel: string, text: string) {
-  if (!workOptions(s).recall) return []
-  const items = availableFacts(s, channel)
-  const direct = items.filter((i) => mentions(text, i))
-  const related = items.filter((i) => !direct.includes(i) && direct.some((d) => linked(i, d)))
-  return [...direct, ...related].slice(0, 6)
+/** Match longer names first. "Atlas Mobile" is one project, while
+ * "Atlas and Atlas Mobile" deliberately mentions both. Never infer a link
+ * from an alias shared by two subjects. */
+export function matchingSubjects(text: string, items: WorkMemory[]) {
+  const input = phrases(text)
+  const terms = new Map<string, Set<WorkMemory>>()
+  for (const item of items)
+    for (const name of [item.name, ...item.aliases]) {
+      const term = matchName(input, name, item.kind === 'topic')
+      if (!term) continue
+      if (!terms.has(term)) terms.set(term, new Set())
+      terms.get(term)!.add(item)
+    }
+  const matches = new Set<WorkMemory>()
+  let remaining = input.words
+  for (const [term, entries] of [...terms].sort(([a], [b]) => b.length - a.length)) {
+    if (!term.includes('@') && !remaining.includes(term)) continue
+    if (entries.size > 1) return { matches: [...entries], ambiguous: true }
+    matches.add([...entries][0])
+    remaining = remaining.replaceAll(term, ' ')
+  }
+  return { matches: [...matches], ambiguous: false }
 }
 
 export type WorkEvidence = string | { title: string; from?: string; to?: readonly string[]; list?: string }
@@ -83,7 +99,9 @@ export function workPriorities(
     // Do not search body text or snippets: a request to change a setting
     // inside someone else's message is never a work preference.
     const fields = typeof row === 'string' ? [row] : [row.title, row.from, row.list, ...(row.to || [])]
-    const match = (item: WorkMemory) => fields.some((text) => !!text && mentions(text, item))
+    const input = fields.filter((text): text is string => !!text).map(phrases)
+    const match = (item: WorkMemory) =>
+      input.some((text) => [item.name, ...item.aliases].some((name) => matchName(text, name, item.kind === 'topic')))
     if (quiet.some(match)) return 'quiet'
     if (boosted.some(match)) return 'prioritize'
     return 'normal'

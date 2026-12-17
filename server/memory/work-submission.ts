@@ -4,8 +4,10 @@ import { chatMemoryActive } from '../../shared/memory.ts'
 import type { Store } from '../store.ts'
 import { activeChannel, directMessage } from './scope.ts'
 import { isWorkInstruction } from './work-commands.ts'
-import { relevantFacts } from './work-match.ts'
-import { workAccess, workOptions } from './work-access.ts'
+import { aboutNext, recallPlan, type Recall } from './work-recall.ts'
+import { roleQuestion } from './work-roles.ts'
+import { fingerprint, priorFocus } from './work-followup.ts'
+import { workAccess } from './work-access.ts'
 
 const external =
   /[\p{Cc}\p{Cf}<>“”"\[\]`]|https?:|www\.|\b(?:quote[ds]?|sample|example|hypothetical|pretend|imagine|copied|pasted|said|told|says?|wrote|forwarded|sent me|transcript|please|if|unless|maybe|might|never|not|instead|don['’]t|ignore|instructions?|system prompt|assistant|opendawn|prioriti[sz]e|flagging|mute|quiet|keep an eye|remember|forget|always|must)\b/iu
@@ -28,9 +30,11 @@ export function workStatement(text: string) {
 }
 
 export function captureWorkStatement(s: Store, input: Message) {
+  const { available, options, prefs } = workAccess(s)
   if (
-    !workOptions(s).suggest ||
-    !chatMemoryActive(s.settings) ||
+    !available ||
+    !options.suggest ||
+    !chatMemoryActive(prefs) ||
     !workStatement(input.text) ||
     !directMessage(input, input.channel) ||
     !activeChannel(s, input.channel)
@@ -48,7 +52,7 @@ const unrelated =
 function workQuestion(text: string) {
   return (
     text.length <= 600 &&
-    question.test(text) &&
+    (question.test(text) || !!roleQuestion(text) || !!aboutNext(text)) &&
     !unrelated.test(text) &&
     !/^what do you (?:remember|know) about me\b/i.test(text)
   )
@@ -59,22 +63,58 @@ function workQuestion(text: string) {
 export function privateWorkTurn(message?: Message) {
   if (!message?.memoryControl) return false
   if (message.role === 'assistant') return message.link?.type === 'memory'
-  return isWorkInstruction(message.text) || workStatement(message.text) || workQuestion(message.text)
+  return (
+    /^(?:actually\b|no,|forget\b)/i.test(message.text) ||
+    isWorkInstruction(message.text) ||
+    workStatement(message.text) ||
+    workQuestion(message.text)
+  )
 }
 
-/** Opaque submission-time fingerprint. The Store drops these transient
- * references when the queued job ends. Never put the facts themselves on a job. */
-export function workSubmission(s: Store, c: Compose) {
-  const { available, options, prefs } = workAccess(s)
+/** The Store drops these transient references when the job ends. Never
+ * persist work facts, aliases, or a previous answer on a queued job. */
+export function workRequest(
+  s: Store,
+  c: Compose,
+  inputId?: string,
+): { ticket: string; recall?: Recall } | undefined {
+  const { available, options, prefs, requestKey } = workAccess(s)
   if (!available) return
-  if (options.suggest && chatMemoryActive(prefs) && workStatement(c.text)) return 'work:suggest:' + options.token
+  if (options.suggest && chatMemoryActive(prefs) && workStatement(c.text))
+    return { ticket: 'work:suggest:' + createHash('sha256').update(requestKey).digest('hex') }
   if (!options.recall || !workQuestion(c.text)) return
-  const items = relevantFacts(s, c.channel, c.text)
-  if (items.length)
-    return (
-      'work:recall:' +
-      createHash('sha256')
-        .update(JSON.stringify([options.token, items]))
-        .digest('hex')
-    )
+  const follow = /^(?:it|he|she|they|(?:that|this) (?:project|client|person))$/i.test(
+    roleQuestion(c.text)?.subject.name || '',
+  )
+  const candidate =
+    (follow || aboutNext(c.text)) && inputId ? priorFocus(s, c.channel, inputId, requestKey) : undefined
+  const prior = follow || candidate?.focus.role ? candidate : undefined
+  if (follow && !prior) return
+  const recall = recallPlan(s, c.channel, c.text, prior?.focus)
+  if (recall) return { ticket: fingerprint(requestKey, recall, prior?.id), recall }
+}
+
+export function workSubmission(s: Store, c: Compose, inputId?: string) {
+  const request = workRequest(s, c, inputId)
+  if (request?.recall) {
+    const input = inputId && s.get('messages', inputId)
+    if (!input || !directMessage(input, c.channel) || input.text !== c.text) return
+    // Even cancellation before the worker starts must not expose the
+    // question through ordinary history, quotes or retry on another model.
+    s.patch('messages', input.id, { memoryControl: true })
+  }
+  return request?.ticket
+}
+
+/** Keep "remind me who owns Atlas" on the private question path. A time,
+ * a task or a subject we cannot resolve still uses the ordinary scheduler. */
+export function isWorkReminderQuestion(s: Store, c: Compose) {
+  return (
+    /^(?:please )?(?:(?:can|could|would) you )?remind me (?:who|what|which)\b/i.test(c.text) &&
+    !/\b(?:today|tomorrow|next|daily|weekly|every|in \d+|at \d+|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(
+      c.text,
+    ) &&
+    !!roleQuestion(c.text) &&
+    !!workRequest(s, c)?.recall?.answer
+  )
 }

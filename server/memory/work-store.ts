@@ -6,7 +6,6 @@ import {
   workAttentionLevels,
   workKinds,
   workLinkLimit,
-  workMemoryAvailable,
   type WorkFact,
   type WorkMemory,
   type WorkMemoryState,
@@ -137,8 +136,10 @@ export function availableFacts(s: Store, channel: string) {
   )
 }
 
-export const sameName = (a: string, b: string) =>
-  a.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ') === b.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
+function normalizedName(value: string) {
+  return value.normalize('NFKC').trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ')
+}
+export const sameName = (a: string, b: string) => normalizedName(a) === normalizedName(b)
 
 function stale(): never {
   throw new AppError('Work memory changed. Reopen the entry and check it again.', 409)
@@ -250,7 +251,7 @@ export function changeWorkMemory(s: Store, raw: unknown) {
       }
     } else if (change.action === 'access') {
       const { option, value } = change
-      if (value && (!workMemoryAvailable(prefs, local) || (option === 'suggest' && !chatMemoryActive(prefs))))
+      if (value && (!workAccess(s).available || (option === 'suggest' && !chatMemoryActive(prefs))))
         throw new AppError('Check chat history, memory generation and the selected local model first.', 409)
       if (prefs.model.provider === 'openai') {
         if (!local?.trusted || option === 'suggest') stale()

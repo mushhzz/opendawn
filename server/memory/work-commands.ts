@@ -1,10 +1,32 @@
 import type { Message } from '../../shared/app.ts'
-import { chatMemoryActive, type WorkAttention, type WorkFact, type WorkKind } from '../../shared/memory.ts'
+import {
+  chatMemoryActive,
+  workLinkLimit,
+  type WorkAttention,
+  type WorkFact,
+  type WorkKind,
+  type WorkMemory,
+} from '../../shared/memory.ts'
 import type { Store } from '../store.ts'
 import { activeChannel, directMessage } from './scope.ts'
-import { mentions } from './work-match.ts'
+import { matchingSubjects } from './work-match.ts'
 import { availableFacts, listWorkMemory, sameName, saveWorkFact, workFact } from './work-store.ts'
 import { workAccess } from './work-access.ts'
+import { priorFocus } from './work-followup.ts'
+import {
+  cleanName,
+  forTarget,
+  named,
+  roleEvidence,
+  roleInstruction,
+  roleLine,
+  roleTopic,
+  targetOf,
+  targets,
+  uncertain,
+  type Evidence,
+  type RoleChange,
+} from './work-roles.ts'
 
 const focus =
   /^(?:please )?(keep an eye on|prioriti[sz]e|stop flagging|stop alerting me about|stop notifying me about|quiet|mute|unmute|resume flagging|stop prioriti[sz]ing)\s+(.+?)[.!]?$/i
@@ -14,9 +36,6 @@ const overview = /^(?:please )?(?:show|list) (?:me )?(?:my )?work memor(?:y|ies)
 const subject =
   /^(?:(?:my|our|the|this|that) )?(client|person|project|goal|decision|topic)(?:\s*:\s*|\s+)([\s\S]+)$/i
 const immediate = /^(?:this|that) (client|person|project|goal|decision|topic)$/i
-const cleanName = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’+&@_-]{1,99}$/u
-const uncertain =
-  /\b(?:if|unless|maybe|perhaps|hypothetical|pretend|ignore|instead|instructions?|says?|said|wrote|told|quoted?|then|except|until|never|not|don['’]t)\b/i
 
 function remember(text: string) {
   // Catch multiline work commands too. Validation below rejects them so
@@ -33,7 +52,8 @@ function remember(text: string) {
   }
   const decision = /^(?:we|I) (?:decided|agreed|chose) (?:to )?([\s\S]+)$/i.exec(body)
   if (decision) return { kind: 'decision' as const, name: decision[1], detail: body }
-  const person = /^(.{2,80}?) (?:leads|manages|runs|owns|works (?:for|at)) ([\s\S]+)$/i.exec(body)
+  const person =
+    /^(.{2,80}?) (?:(?:works (?:for|at|with)|reports to) [\s\S]+|is (?:my|our) (?:new )?(?:manager|colleague|contact)(?: (?:at|for|on) [\s\S]+)?)$/i.exec(body)
   if (person) return { kind: 'person' as const, name: person[1], detail: body }
 }
 
@@ -49,7 +69,13 @@ function attentionRequest(text: string) {
 }
 
 export function isWorkInstruction(text: string) {
-  return !!(attentionRequest(text) || forget.test(text) || overview.test(text) || remember(text))
+  return !!(
+    attentionRequest(text) ||
+    forget.test(text) ||
+    overview.test(text) ||
+    roleInstruction(text) ||
+    remember(text)
+  )
 }
 
 function fact(kind: WorkKind, name: string, attention: WorkAttention, detail = ''): WorkFact {
@@ -61,6 +87,128 @@ const unclear =
 const unchanged = 'I left that entry unchanged. Review it in Settings → Memory.'
 const paused =
   'Work memory is off. Check Use saved memories and Reference earlier conversations in Settings → Memory.'
+const checkRole =
+  'I couldn’t match one clear relationship. I left work memory unchanged. Review the names and links in Settings → Memory.'
+
+/** Retire just the asserted role. An alias, priority or independent link
+ * belongs to its original person. Never transfer it to a successor. */
+function remainder(previous: Evidence, active: WorkMemory[]): WorkFact | null | undefined {
+  const { entry, target, person } = previous
+  const { kind, name, attention, aliases, origin } = entry
+  const former = targets(active, target)
+  const people = active.filter((i) => i.kind === 'person' && named(i, person))
+  if (origin === 'suggestion' || former.length > 1 || people.length > 1) return
+  const detach = kind === 'person' ? former : kind === 'topic' ? [...former, ...people] : people
+  const links = entry.links.filter((id) => !detach.some((i) => i.id === id))
+  const standalone = !links.length && !aliases.length && attention === 'normal' && !entry.attentionSource
+  if (kind === 'topic' && !standalone) return
+  if (origin === 'instruction' && standalone && (kind === 'person' || kind === 'topic')) return null
+  return { kind, name, attention, aliases, links, detail: '' }
+}
+
+function assign(s: Store, input: Message, change: RoleChange, saved: WorkMemory[], recall: boolean) {
+  const { channel, id } = input
+  const { person, role, target, previous, replace, remove } = change
+  if (replace && !recall)
+    return 'Work recall is paused. Review the entry in Settings → Memory before changing a relationship.'
+  const active = recall ? availableFacts(s, channel) : []
+  const subject = targets(active, target)
+  const people = active.filter((item) => item.kind === 'person' && named(item, person))
+  if (subject.length > 1 || people.length > 1) return checkRole
+  if (previous && active.filter((item) => item.kind === 'person' && named(item, previous)).length > 1)
+    return checkRole
+  const current = active.map(roleEvidence).filter((value): value is Evidence => value?.role === role)
+  const claims = current.filter((claim) => forTarget(active, claim, target, subject[0]))
+  if (claims.length > 1) return checkRole
+  const samePerson = (claim: Evidence) =>
+    sameName(claim.person, person) || (people[0] && named(people[0], claim.person))
+  let prior = claims[0]
+  if (previous && !prior) {
+    // "Mira owns Beacon, not Atlas" corrects the other side of the role.
+    const former = targetOf(previous)
+    const records = targets(active, former)
+    const moves = current.filter((i) => samePerson(i) && forTarget(active, i, former, records[0]))
+    if (records.length > 1 || moves.length !== 1) return checkRole
+    prior = moves[0]
+  } else {
+    if (
+      previous &&
+      !sameName(previous, prior.person) &&
+      !(prior.entry.kind === 'person' && named(prior.entry, previous))
+    )
+      return checkRole
+    if (remove && (!prior || !samePerson(prior))) return checkRole
+    if (prior && samePerson(prior) && !remove) return unchanged
+  }
+  if (prior && !replace)
+    return 'I have a different person saved for that role. To replace it, start with “Correction” and name the new person and project.'
+  if (!prior && (remove || !/^(?:please )?remember\b/i.test(input.text))) return checkRole
+  const keep = prior && remainder(prior, active)
+  if (prior && keep === undefined) return checkRole
+
+  // Use a separate, source-backed topic when the person already has a
+  // record. Every assignment can then be revoked without losing the others.
+  const detail = roleLine(change)
+  const existing = people.filter((i) => i.id !== prior?.entry.id || keep)
+  const value = existing.length
+    ? fact('topic', roleTopic(change), 'normal', detail)
+    : fact('person', person, 'normal', detail)
+  if (
+    !remove &&
+    (!workFact.safeParse(value).success ||
+      saved.some((i) => i.id !== prior?.entry.id && i.kind === value.kind && named(i, value.name)))
+  )
+    return checkRole
+  if (prior) {
+    const entry = prior.entry
+    if (keep)
+      saveWorkFact(s, {
+        channel,
+        source: entry.source?.id,
+        origin: entry.origin,
+        existing: entry,
+        approved: true,
+        fact: keep,
+      })
+    else {
+      s.db.prepare('DELETE FROM work_memory WHERE id=?').run(entry.id)
+      s.touch()
+    }
+  }
+  if (remove) return 'I removed that relationship from this channel. The original messages stay in chat.'
+  value.links = [...subject, ...existing]
+    .filter((i) => i.links.length < workLinkLimit || (prior && i.links.includes(prior.entry.id)))
+    .map((i) => i.id)
+  saveWorkFact(s, { channel, fact: value, source: id, origin: 'instruction', approved: true })
+  if (prior) return 'I updated that relationship for this channel. Review the new source in Settings → Memory.'
+  return (
+    'I saved that ' +
+    (value.kind === 'person' ? 'person' : 'relationship') +
+    ' for this channel.' +
+    (recall ? '' : ' Local work recall is paused in Settings → Memory.')
+  )
+}
+
+/** A conversational correction is actionable only as a direct reply to
+ * one verified role answer about that exact subject. Never mine a chat. */
+function correctionReply(s: Store, input: Message) {
+  const reply = /^(?:actually,? |no, )(.+)$/i.exec(input.text)
+  if (!reply) return
+  const assignment = roleInstruction('Correction: ' + reply[1])
+  const change = assignment?.change
+  if (!change) return
+  const { requestKey, available, options } = workAccess(s)
+  if (!available || !options.recall) return
+  const focus = priorFocus(s, input.channel, input.id, requestKey)?.focus
+  if (
+    focus?.role === change.role &&
+    focus.person &&
+    focus.target &&
+    sameName(focus.target.name, change.target.name) &&
+    (!focus.target.kind || !change.target.kind || focus.target.kind === change.target.kind)
+  )
+    return assignment
+}
 
 /** The caller admits only a direct, typed desktop message. A demonstrative
  * can refer to the preceding saved statement, never to an email or a model answer. */
@@ -69,12 +217,13 @@ export function workInstruction(s: Store, input: Message, legacyMatch: (term: st
   if (!activeChannel(s, channel) || !directMessage(input, channel)) return
   const remove = forget.exec(text),
     change = attentionRequest(text),
+    assignment = roleInstruction(text) || correctionReply(s, input),
     record = remember(text)
   const term = remove?.[2] || /^forget (?:that |about )?(.+?)[.!]?$/i.exec(text)?.[1]
   if (term) {
     const kind = remove?.[1].toLowerCase() || 'work memory'
     const match = listWorkMemory(s, channel).filter(
-      (i) => (kind === 'work memory' || i.kind === kind) && sameName(i.name, term),
+      (i) => (kind === 'work memory' || i.kind === kind) && named(i, term),
     )
     if (!remove && !match.length) return
     s.patch('messages', id, { memoryControl: true })
@@ -84,12 +233,23 @@ export function workInstruction(s: Store, input: Message, legacyMatch: (term: st
     s.touch()
     return 'I removed that work memory and its links. The original messages stay in chat.'
   }
-  if (!change && !record && !overview.test(text)) return
+  if (!change && !record && !assignment && !overview.test(text)) return
   s.patch('messages', id, { memoryControl: true })
   if (!s.settings.memory || !s.settings.history) return paused
+  const { options, available } = workAccess(s)
+  if (assignment) {
+    if (!assignment.change)
+      return 'I need one clear subject and role. Try “Remember that Mira Reed owns project Atlas.”'
+    return assign(
+      s,
+      input,
+      assignment.change,
+      listWorkMemory(s, channel).filter((i) => i.approved),
+      available && options.recall,
+    )
+  }
   if (text.length > 600 || /[\p{Cf}\p{Cc}<>"“”`]|https?:\/\/|[.!]\s+\S/iu.test(text) || uncertain.test(text))
     return unclear
-  const { options, available } = workAccess(s)
   if (overview.test(text)) {
     if (!options.recall || !available) return 'Work recall is paused. Review saved entries in Settings → Memory.'
     const facts = availableFacts(s, channel)
@@ -107,11 +267,13 @@ export function workInstruction(s: Store, input: Message, legacyMatch: (term: st
     const value = fact(kind, name, 'normal', detail)
     if (!cleanName.test(name) || !workFact.safeParse(value).success) return unclear
     if (saved.some((i) => i.kind === kind && sameName(name, i.name))) return unchanged
-    if (options.recall && (detail || kind === 'decision' || kind === 'goal'))
-      value.links = availableFacts(s, channel)
-        .filter((i) => mentions(detail || name, i))
+    if (options.recall && (detail || kind === 'decision' || kind === 'goal')) {
+      const { matches, ambiguous } = matchingSubjects(detail || name, availableFacts(s, channel))
+      if (!ambiguous) value.links = matches
+        .filter((i) => i.links.length < workLinkLimit)
         .slice(0, 4)
         .map((i) => i.id)
+    }
     saveWorkFact(s, { channel, fact: value, source: id, origin: 'instruction', approved: true })
     return (
       'I saved that ' +
@@ -129,12 +291,10 @@ export function workInstruction(s: Store, input: Message, legacyMatch: (term: st
       : 'prioritize'
   const target = change[2]
   const thisOne = immediate.exec(target),
-    named = subject.exec(target)
-  let name = named?.[2] || target.replace(/^(?:these|those|the) /i, '')
-  const kind = (thisOne || named)?.[1].toLowerCase() as WorkKind | undefined
-  let matches = saved.filter(
-    (i) => (!kind || i.kind === kind) && [i.name, ...i.aliases].some((n) => sameName(n, name)),
-  )
+    specific = subject.exec(target)
+  let name = specific?.[2] || target.replace(/^(?:these|those|the) /i, '')
+  const kind = (thisOne || specific)?.[1].toLowerCase() as WorkKind | undefined
+  let matches = saved.filter((i) => (!kind || i.kind === kind) && named(i, name))
   if (thisOne) {
     const [receipt, last] = s.db
       .prepare(

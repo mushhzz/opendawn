@@ -7,15 +7,19 @@ import type { Store } from '../store.ts'
 type Options = WorkMemoryOptions & { token: string }
 type Grant = Pick<Options, 'briefs' | 'recall' | 'token'> & { target: string }
 
-export function workTarget(prefs: Partial<Preferences>) {
-  if (prefs.model?.provider !== 'openai') return
-  const model = prefs.model.model
+function localTarget(prefs: Partial<Preferences>) {
+  if (prefs.model?.provider !== 'openai' && prefs.model?.provider !== 'ollama') return
+  const { model, provider } = prefs.model
   try {
-    return { ...localEndpoint('openai', model), model }
+    return { ...localEndpoint(provider, model), model }
   } catch {
     // Never echo an invalid URL or private path into Settings or errors.
     return
   }
+}
+
+export function workTarget(prefs: Partial<Preferences>) {
+  if (prefs.model?.provider === 'openai') return localTarget(prefs)
 }
 
 /** Check on startup, on settings changes and at use. A different model or
@@ -30,7 +34,8 @@ export function checkWorkGrant(db: DatabaseSync, prefs: Partial<Preferences>, ta
 
 export function workAccess(s: Store) {
   const prefs = s.settings
-  const target = workTarget(prefs)
+  const endpoint = localTarget(prefs)
+  const target = prefs.model.provider === 'openai' ? endpoint : undefined
   const grant = prefs.model.provider === 'openai' && checkWorkGrant(s.db, prefs, target)
   const local = target && { ...target, trusted: !!grant }
   const options: Options =
@@ -42,7 +47,14 @@ export function workAccess(s: Store) {
           suggest: false,
           token: grant ? grant.token : '',
         }
-  return { prefs, local, options, available: workMemoryAvailable(prefs, local) }
+  return {
+    prefs,
+    local,
+    options,
+    endpoint: endpoint?.fingerprint,
+    requestKey: options.token + ':' + endpoint?.fingerprint,
+    available: !!endpoint && workMemoryAvailable(prefs, local),
+  }
 }
 
 export function workOptions(s: Store) {
