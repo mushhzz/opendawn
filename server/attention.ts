@@ -2,7 +2,7 @@ import type { Message, Routine } from '../shared/app.ts'
 import { isRemote } from '../shared/goals.ts'
 import type { Connectors } from './connectors/index.ts'
 import type { Store } from './store.ts'
-import { defaultCheckTimes, quietUntil } from './time.ts'
+import { defaultCheckTimes, intervalOpen, nextDue, quietUntil } from './time.ts'
 
 export function deferUntil(store: Store, routine: Routine, now: number) {
   if (!['brief', 'checkin'].includes(routine.kind)) return
@@ -31,6 +31,11 @@ const checkSources = (kit: Connectors) =>
 
 export function routineDue(s: Store, kit: Connectors, r: Routine, now: number) {
   if (!r.next) return false
+  // Do not catch up a sleeping host outside the user's allowed hours.
+  if (r.next <= now && !intervalOpen(r.schedule, s.settings.timezone, now)) {
+    s.patch('routines', r.id, { next: nextDue(r.schedule, s.settings.timezone, now) })
+    return false
+  }
   const standard =
     r.id === 'checkin' &&
     r.kind === 'checkin' &&

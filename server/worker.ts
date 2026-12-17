@@ -45,7 +45,7 @@ import { generatedTitle, version, writeArtifact } from './files.ts'
 import { prepare, planAction, actionPrompt } from './reviews.ts'
 import { agenda, structuredFormat, generateStructured, structuredGuide } from './structured.ts'
 import { routineDue, recordCheck, pendingFollowUps, markFollowUps } from './attention.ts'
-import { nextDue, zoned } from './time.ts'
+import { intervalOpen, nextDue, zoned } from './time.ts'
 
 import { formats } from './output-formats.ts'
 
@@ -341,6 +341,13 @@ export class Worker {
       c = j.compose
     try {
       s.patch('jobs', j.id, { state: 'running', startedAt: Date.now() })
+      // Queued checks may outlive a window while another job owns the model.
+      // A manual Run now is an explicit exception.
+      const schedule = j.scheduled && j.routine && s.get('routines', j.routine)?.schedule
+      if (schedule && !intervalOpen(schedule, s.settings.timezone, Date.now())) {
+        this.finish(j, { text: 'Skipped outside the scheduled hours.', internal: true }, 'done')
+        return
+      }
       if (j.scheduledBy && !s.settings.prepare) {
         s.stopJob(j)
         return

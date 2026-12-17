@@ -8,6 +8,8 @@ Open **Tasks** to see active requests, decisions, suggestions and resolved work.
 | --- | --- |
 | “Remind me tomorrow at 9 am to call Sam.” | A single reminder appears in this conversation. |
 | “Remind me to renew my pass.” | OpenDawn asks when. Reply with a future time in the same conversation within ten minutes. |
+| “Check my inbox every 15 minutes from 8 am to 10 pm on weekdays.” | The first slot each weekday is 8 am. The last is 9:45 pm. The schedule is saved in chat. |
+| “Make it hourly.” | Immediately after that request, OpenDawn can update the existing schedule. The days and hours stay the same. |
 | “Every Friday at 3 pm, list what I committed to this week.” | A recap links explicit commitments in your own messages and shows tracked tasks separately. |
 | “Every Friday at 3 pm, list my open tasks and summarize what I finished this week.” | An activity review counts open work and tasks resolved this week. It links up to ten of each. |
 | “Pause all scheduled tasks.” | Pause scheduled work, including automatic drafts already in the queue. Foreground chat stays active. |
@@ -16,6 +18,12 @@ Open **Tasks** to see active requests, decisions, suggestions and resolved work.
 Open **Tasks → Scheduled** to check the parsed time and channel, edit a schedule, inspect history, run it immediately, pause, delete or restore it. Deleted schedules are restorable for 14 days. A previous run can remain in chat after a schedule is deleted. For unusual phrasing, use the editor for exact times, multiple weekdays, fortnightly repeats, a monthly date or intervals. Times are in the workspace time zone. A monthly date beyond the length of a month falls on its last day. Recurrences use calendar dates so the wall clock time follows daylight saving.
 
 A reminder posts its saved text. An ordinary routine submits its prompt as a new job. Choosing **Run now** explicitly starts a run even if scheduled work is paused. A schedule that fails validation at execution time is paused and its error appears in the conversation. Correct the prompt and time before re-enabling it.
+
+### Limit an interval to selected hours
+
+Include both times with am or pm, or use a 24-hour range such as “08:00–17:00”. If OpenDawn asks which hours you meant, reply with just the range in the same chat within ten minutes. A follow-up such as “Only from 9 am to 5 pm please” can change the hours of the interval you just discussed. You can also select days and **Limit hours** in the schedule editor.
+
+Constrained intervals start at the opening time, or midnight for a days-only restriction. They repeat in local clock time and stop before the end time. An overnight window belongs to the day it opens. The clock skips missing daylight-saving times and uses the first occurrence of a repeated time. If your Mac wakes outside the window, the scheduler waits for the next eligible start. Queued checks that missed their window also skip that run. A check already underway can finish afterward. **Run now** still works outside the window. These limits apply to this schedule alone. The built-in brief and check-ins keep their own hours.
 
 ## How the day starts
 

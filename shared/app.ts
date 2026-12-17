@@ -186,6 +186,7 @@ export interface Message extends Entity, ToolLinks {
   /** Memory commands and suggestion turns stay outside conversational recall. */
   memoryControl?: boolean
   reminderPrompt?: string
+  intervalPrompt?: string
   model?: ModelConfig
   /** Task-internal discussion is only visible in the task thread. */
   internal?: boolean
@@ -304,7 +305,7 @@ export interface Task extends Entity {
 export type Schedule =
   | { type: 'once'; at: number }
   | { type: 'weekly'; days: number[]; time: string }
-  | { type: 'interval'; minutes: number }
+  | { type: 'interval'; minutes: number; days?: number[]; window?: { start: string; end: string } }
   | { type: 'monthly'; day: number | 'last'; time: string }
   | { type: 'fortnightly'; date: string; time: string }
   | { type: 'checkin'; times: string[] }
@@ -409,6 +410,13 @@ export const accents: Record<ChannelColor, string> = {
   purple: '#a89af0',
 }
 export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+function dayNames(days: number[]) {
+  if (days.length === 7) return 'Daily'
+  const set = days.slice().sort().join()
+  if (set === '1,2,3,4,5') return 'Weekdays'
+  if (set === '0,6') return 'Weekends'
+  return days.length === 1 ? weekdays[days[0]] + 's' : days.map((d) => weekdays[d].slice(0, 3)).join(', ')
+}
 export function scheduleText(schedule: Schedule, zone?: string): string {
   const time = (str: string) => {
     const [h, m] = str.split(':').map(Number)
@@ -431,26 +439,25 @@ export function scheduleText(schedule: Schedule, zone?: string): string {
       return (
         'Every other ' + weekdays[new Date(schedule.date + 'T00:00Z').getUTCDay()] + ' at ' + time(schedule.time)
       )
-    case 'interval':
-      return schedule.minutes % 60
-        ? `Every ${schedule.minutes} minutes`
-        : schedule.minutes === 60
-          ? 'Hourly'
-          : `Every ${schedule.minutes / 60} hours`
+    case 'interval': {
+      const repeat =
+        schedule.minutes === 1
+          ? 'Every minute'
+          : schedule.minutes % 60
+            ? `Every ${schedule.minutes} minutes`
+            : schedule.minutes === 60
+              ? 'Hourly'
+              : `Every ${schedule.minutes / 60} hours`
+      const { window, days } = schedule
+      const span = window
+        ? time(window.start) + '–' + time(window.end) + (window.end < window.start ? ' next day' : '')
+        : ''
+      return [repeat, days && dayNames(days), span].filter(Boolean).join(' · ')
+    }
     case 'checkin':
       return `${schedule.times.length} times a day`
     case 'weekly':
-      return (
-        (schedule.days.length === 7
-          ? 'Daily'
-          : schedule.days.slice().sort().join() === '1,2,3,4,5'
-            ? 'Weekdays'
-            : schedule.days.length === 1
-              ? weekdays[schedule.days[0]] + 's'
-              : schedule.days.map((d) => weekdays[d].slice(0, 3)).join(', ')) +
-        ' at ' +
-        time(schedule.time)
-      )
+      return dayNames(schedule.days) + ' at ' + time(schedule.time)
   }
 }
 

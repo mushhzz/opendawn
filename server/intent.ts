@@ -33,7 +33,8 @@ import {
   plainChat,
   suggestChatMemory,
 } from './memory/index.ts'
-import { parseRoutine, nextDue, readWhen, reminderBody } from './time.ts'
+import { routineRequest, nextDue, readWhen, reminderBody, type ParsedSchedule } from './time.ts'
+import { intervalLimits } from './intervals.ts'
 
 export function isBrief(q: string) {
   if (/^(?:what is (?:a|the)|how (?:do|would|can)|explain|describe|write a guide|teach me)\b/i.test(q.trim()))
@@ -230,6 +231,37 @@ export function createRoutine(
   if (!next) throw new AppError('Choose a time in the future.')
   return store.put('routines', { ...entity(), ...fields, enabled: true, next })
 }
+export function saveChatRoutine(store: Store, channel: string, request: ParsedSchedule) {
+  const { settings } = store
+  const { schedule, prompt, kind } = request
+  const existing =
+    schedule.type === 'interval' &&
+    store
+      .all('routines')
+      .find(
+        (r) =>
+          !r.deletedAt &&
+          r.kind === kind &&
+          r.channel === channel &&
+          r.prompt.toLowerCase() === prompt.toLowerCase() &&
+          r.schedule.type === 'interval' &&
+          r.schedule.minutes === schedule.minutes &&
+          r.schedule.days?.join() === schedule.days?.join() &&
+          r.schedule.window?.start === schedule.window?.start &&
+          r.schedule.window?.end === schedule.window?.end,
+      )
+  const routine = existing || createRoutine(store, { ...request, title: titleFor(prompt), channel })
+  const confirmation = existing ? 'Already scheduled' : 'I’ve scheduled'
+  const paused = !settings.background
+    ? ' Scheduled work is paused. Resume it in Settings to run this.'
+    : !routine.enabled
+      ? ' This schedule is paused.'
+      : ''
+  return {
+    routine: routine.id,
+    text: `${confirmation} “${routine.title}”. ${scheduleText(routine.schedule, settings.timezone)} (${settings.timezone}).${paused}`,
+  }
+}
 function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false) {
   const text = c.text.trim()
   if (commitmentPeriod(text)) return
@@ -239,7 +271,32 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
     return store.addMessage({ channel, role: 'assistant', task: task?.id, text, ...extra })
   }
   const settings = store.settings
-  let schedule = parseRoutine(text, settings.timezone)
+  const requested = routineRequest(text, settings.timezone)
+  if (requested && 'issue' in requested)
+    return reply(
+      requested.issue,
+      desktopChat && requested.intervalPrompt ? { intervalPrompt: requested.intervalPrompt } : {},
+    )
+  let schedule = requested
+  if (!schedule && desktopChat && text.length < 100) {
+    const previous = store
+      .all('messages')
+      .filter((m) => m.channel === channel && !m.internal)
+      .at(-2)
+    if (
+      previous?.role === 'assistant' &&
+      previous.intervalPrompt &&
+      Date.now() - previous.createdAt <= 10 * 60000
+    ) {
+      const times = intervalLimits(text)
+      if (times?.limits.window && !times.rest.replace(/[.,!\s]/g, '')) {
+        const resolved = routineRequest(previous.intervalPrompt + ' ' + text, settings.timezone)
+        if (!resolved || 'issue' in resolved)
+          return reply('Please include the whole schedule with its hours. Nothing was saved.')
+        schedule = resolved
+      }
+    }
+  }
   if (!schedule && text.length < 100) {
     const previous = store
       .all('messages')
@@ -271,11 +328,8 @@ function quickAction(store: Store, c: Compose, task?: Task, desktopChat = false)
     return
   if (schedule) {
     if (!schedule.prompt) return reply('What should I remind you about? Include the time in your reply.')
-    const routine = createRoutine(store, { ...schedule, title: titleFor(schedule.prompt), channel })
-    return reply(
-      `I’ve scheduled “${routine.title}”. ${scheduleText(routine.schedule, settings.timezone)} (${settings.timezone}).${settings.background ? '' : ' Scheduled work is paused. Resume it in Settings to run this.'}`,
-      { routine: routine.id },
-    )
+    const saved = saveChatRoutine(store, channel, schedule)
+    return reply(saved.text, { routine: saved.routine })
   }
   const body = reminderBody(text)
   if (body !== undefined) {

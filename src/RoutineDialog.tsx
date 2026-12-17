@@ -119,7 +119,14 @@ export function RoutineDialog({ id, history = false }: { id?: string; history?: 
   const [once, setOnce] = useState(localStamp(zone, schedule?.type === 'once' ? schedule.at : undefined))
   const [days, setDays] = useState(schedule?.type === 'weekly' ? schedule.days : [1])
   const [times, setTimes] = useState(schedule?.type === 'checkin' ? schedule.times : ['08:00', '12:00', '17:00'])
-  const [minutes, setMinutes] = useState(String(schedule?.type === 'interval' ? schedule.minutes : 60))
+  const interval = schedule?.type === 'interval' ? schedule : undefined
+  const [minutes, setMinutes] = useState(String(interval?.minutes ?? 60))
+  const [intervalDays, setIntervalDays] = useState(interval?.days ?? [0, 1, 2, 3, 4, 5, 6])
+  const [limited, setLimited] = useState(Boolean(interval?.window))
+  const [start, setStart] = useState(interval?.window?.start ?? '08:00')
+  const [end, setEnd] = useState(interval?.window?.end ?? '22:00')
+  const selected = freq === 'interval' ? intervalDays : days
+  const setSelected = freq === 'interval' ? setIntervalDays : setDays
   const [enabled, setEnabled] = useState(item?.deletedAt ? true : (item?.enabled ?? true))
   const [tab, setTab] = useState<'Schedule' | 'History'>(history ? 'History' : 'Schedule')
   const [error, setError] = useState('')
@@ -149,7 +156,16 @@ export function RoutineDialog({ id, history = false }: { id?: string; history?: 
       const n = Number(minutes)
       if (!Number.isInteger(n) || n < 1 || n > 10080)
         return setError('Choose an interval from 1 to 10,080 minutes.')
-      value = { type: 'interval', minutes: n }
+      if (!intervalDays.length) return setError('Choose at least one day.')
+      if (limited && (!start || !end || start === end)) return setError('Choose different start and end times.')
+      if (n > 1440 && (limited || intervalDays.length < 7))
+        return setError('Use an interval of at most 24 hours when limiting days or times.')
+      value = {
+        type: 'interval',
+        minutes: n,
+        ...(intervalDays.length < 7 && { days: intervalDays.slice().sort() }),
+        ...(limited && { window: { start, end } }),
+      }
     } else if (freq === 'checkin') {
       if (times.some((t) => !t) || !times.length) return setError('Add at least one check-in time.')
       value = { type: 'checkin', times: [...new Set(times)].sort() }
@@ -326,20 +342,49 @@ export function RoutineDialog({ id, history = false }: { id?: string; history?: 
                 <input type="date" required value={firstDate} onChange={(e) => setFirstDate(e.target.value)} />
               </label>
             )}
-            {freq === 'weekly' && (
+            {(freq === 'weekly' || freq === 'interval') && (
               <div className="weekdays" role="group" aria-label="Days">
                 {[1, 2, 3, 4, 5, 6, 0].map((i) => (
                   <button
                     type="button"
-                    aria-pressed={days.includes(i)}
+                    aria-pressed={selected.includes(i)}
                     aria-label={weekdays[i]}
                     key={i}
-                    onClick={() => setDays(days.includes(i) ? days.filter((d) => d !== i) : [...days, i])}
+                    onClick={() =>
+                      setSelected(selected.includes(i) ? selected.filter((d) => d !== i) : [...selected, i])
+                    }
                   >
                     {weekdays[i].slice(0, 2)}
                   </button>
                 ))}
               </div>
+            )}
+            {freq === 'interval' && (
+              <>
+                <div className="setting-row">
+                  <strong>Limit hours</strong>
+                  <Switch label="Limit hours" value={limited} onChange={setLimited} />
+                </div>
+                {limited && (
+                  <>
+                    <div className="frequency-row">
+                      <label className="field">
+                        Start
+                        <input type="time" required value={start} onChange={(e) => setStart(e.target.value)} />
+                      </label>
+                      <label className="field">
+                        Stop before
+                        <input type="time" required value={end} onChange={(e) => setEnd(e.target.value)} />
+                      </label>
+                    </div>
+                    <small className="form-note">
+                      {start > end
+                        ? 'Each selected day starts a window that ends the next day.'
+                        : 'Runs at the start time and repeats until the cutoff.'}
+                    </small>
+                  </>
+                )}
+              </>
             )}
             {freq === 'checkin' && (
               <div className="check-times">

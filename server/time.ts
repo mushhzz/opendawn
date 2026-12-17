@@ -1,13 +1,67 @@
 import { Temporal } from '@js-temporal/polyfill'
 import * as chrono from 'chrono-node'
 import { weekdays, type Schedule } from '../shared/app.ts'
+import { intervalRequest, missingIntervalHours } from './intervals.ts'
 
 export function zoned(ms: number, zone: string) {
   return Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(zone)
 }
+type Interval = Extract<Schedule, { type: 'interval' }>
+
+/** End is exclusive. A Friday evening window that crosses midnight belongs
+ * to Friday even when the current clock reads Saturday morning. */
+export function intervalOpen(schedule: Schedule, zone: string, at: number) {
+  if (schedule.type !== 'interval' || (!schedule.days && !schedule.window)) return true
+  const local = zoned(at, zone)
+  const { window, days } = schedule
+  let weekday = local.dayOfWeek % 7
+  if (window) {
+    const time = local.toPlainTime().toString({ smallestUnit: 'minute' })
+    if (window.start < window.end) {
+      if (time < window.start || time >= window.end) return false
+    } else if (time < window.end) weekday = (weekday + 6) % 7
+    else if (time < window.start) return false
+  }
+  return !days || days.includes(weekday)
+}
+
+function nextInterval({ minutes, days, window }: Interval, zone: string, after: number) {
+  if (!days && !window) return after + minutes * 60000
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440 || (window && window.start === window.end))
+    return null
+  const local = zoned(after, zone)
+  const midnight = local.toPlainDate()
+  const start = Temporal.PlainTime.from(window?.start || '00:00')
+  const end = Temporal.PlainTime.from(window?.end || '00:00')
+  const overnight = Temporal.PlainTime.compare(end, start) <= 0
+  // Anchor to wall time so a late tick cannot shift all later checks.
+  // Allow a second week in case the only slot falls in the spring DST gap.
+  for (let i = overnight ? -1 : 0; i <= 14; i++) {
+    const day = midnight.add({ days: i })
+    if (days && !days.includes(day.dayOfWeek % 7)) continue
+    const from = day.toPlainDateTime(start)
+    const until = (overnight ? day.add({ days: 1 }) : day).toPlainDateTime(end)
+    const elapsed = local.toPlainDateTime().since(from, { largestUnit: 'minutes' }).minutes
+    const delta =
+      Temporal.PlainDateTime.compare(local.toPlainDateTime(), from) < 0
+        ? 0
+        : (Math.floor(elapsed / minutes) + 1) * minutes
+    for (
+      let slot = from.add({ minutes: delta });
+      Temporal.PlainDateTime.compare(slot, until) < 0;
+      slot = slot.add({ minutes })
+    ) {
+      const instant = slot.toZonedDateTime(zone)
+      // Skip nonexistent times and use only the first occurrence in a fold.
+      if (instant.epochMilliseconds > after && instant.toPlainDateTime().equals(slot))
+        return instant.epochMilliseconds
+    }
+  }
+  return null
+}
 export function nextDue(schedule: Schedule, zone: string, after = Date.now()): number | null {
   if (schedule.type === 'once') return schedule.at > after ? schedule.at : null
-  if (schedule.type === 'interval') return after + schedule.minutes * 60000
+  if (schedule.type === 'interval') return nextInterval(schedule, zone, after)
   const date = zoned(after, zone).toPlainDate()
   if (schedule.type === 'monthly') {
     for (let i = 0; i < 3; i++) {
@@ -90,7 +144,7 @@ const weekdayPattern = '(?:' + weekdayNames.join('|') + ')s?'
 const dayList = weekdayPattern + '(?:(?:,\\s*(?:and\\s+)?|\\s+(?:and|&)\\s+)' + weekdayPattern + '){0,6}'
 const repeatPattern = new RegExp(
   '\\b(?:(?:on\\s+)?(?:the\\s+)?(?:first|last|(?:[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)?)(?:\\s+day)?\\s+of\\s+(?:every|each)\\s+month|' +
-    '(?:every|each)\\s+(?:(?:\\d+\\s+)?(?:minutes?|hours?)|weekdays?|weekends?|days?|mornings?|evenings?|nights?|month|week|(?:other |second )?' +
+    '(?:every|each)\\s+(?:weekdays?|weekends?|days?|mornings?|evenings?|nights?|month|week|(?:other |second )?' +
     dayList +
     ')|' +
     'daily|hourly|weekly|monthly|fortnightly|(?:on\\s+)?(?:' +
@@ -119,28 +173,63 @@ function cleanPrompt(s: string) {
     .trim()
 }
 export function parseRoutine(text: string, zone: string, now = Date.now()): ParsedSchedule | undefined {
+  const parsed = routineRequest(text, zone, now)
+  return parsed && 'schedule' in parsed ? parsed : undefined
+}
+export function routineRequest(
+  text: string,
+  zone: string,
+  now = Date.now(),
+): ParsedSchedule | { issue: string; intervalPrompt?: string } | undefined {
   const raw = text.trim().replace(askPrefix, '')
   const remind = reminderStart.test(raw)
   const repeat = raw.match(repeatPattern)
+  const interval = intervalRequest(raw)
   const kind = remind ? 'reminder' : 'routine'
   if (!remind) {
     if (
-      !repeat ||
+      (!repeat && !interval) ||
       /^(?:how|when|why|what|is|do|did|explain|stop|cancel|pause|delete|summari[sz]e my routine|show me my)\b/i.test(
         raw,
       )
     )
       return
-    if (repeat.index !== 0 && !scheduleVerb.test(raw)) return
+    if (
+      repeat?.index !== 0 &&
+      interval?.index !== 0 &&
+      !scheduleVerb.test(raw) &&
+      !(interval?.schedule && scheduleVerb.test(interval.rest.replace(/^[:, ]+/, '')))
+    )
+      return
     // “Make a weekly budget” describes a file. “Make a budget weekly” requests a schedule.
-    if (/^(?:weekly|daily|monthly|hourly|fortnightly)$/i.test(repeat[0])) {
+    if (repeat && /^(?:weekly|daily|monthly|hourly|fortnightly)$/i.test(repeat[0])) {
       const before = raw.slice(0, repeat.index).trim()
       const after = raw.slice((repeat.index || 0) + repeat[0].length).trim()
-      if (before && !/^schedule\b/i.test(before) && after && !/^(?:at\b|on\b|[.,:!]|starting\b)/i.test(after))
+      if (
+        before &&
+        !/^schedule\b/i.test(before) &&
+        after &&
+        !/^(?:(?:at|on|starting)\b|[.,:!])/i.test(after) &&
+        !(interval && /^(?:from|between|on|weekdays?|weekends?|and|only)\b/i.test(after))
+      )
         return
-      if (!before && !scheduleVerb.test(after.replace(/^[:, ]+/, '')) && !/^at\b/i.test(after)) return
+      if (!before && !scheduleVerb.test((interval?.rest ?? after).replace(/^[:, ]+/, '')) && !/^at\b/i.test(after))
+        return
     }
     if (/(?:[`"“”]|\b(?:if|unless|without|instead of|do not|don['’]t|example|phrase)\b)/i.test(raw)) return
+  }
+  if (interval) {
+    if (interval.issue) {
+      const intervalPrompt = missingIntervalHours(raw)
+      return intervalPrompt
+        ? {
+            issue:
+              'Which hours did you mean? Reply with a range like “8 am to 10 pm” or “08:00–22:00”. Nothing is scheduled yet.',
+            intervalPrompt,
+          }
+        : { issue: interval.issue }
+    }
+    return { kind, schedule: interval.schedule, prompt: cleanPrompt(interval.rest) }
   }
   if (!repeat) {
     if (!remind) return
@@ -149,13 +238,7 @@ export function parseRoutine(text: string, zone: string, now = Date.now()): Pars
     return { kind, schedule: { type: 'once', at: when.date }, prompt: cleanPrompt(raw.replace(when.matched, ' ')) }
   }
   const phrase = repeat[0].toLowerCase()
-  const interval = phrase.match(/(\d+)?\s*(minute|hour)/)
   let rest = raw.replace(repeat[0], ' ')
-  if (interval) {
-    const minutes = Number(interval[1] || 1) * (interval[2] === 'hour' ? 60 : 1)
-    if (minutes < 1 || minutes > 10080) return
-    return { kind, schedule: { type: 'interval', minutes }, prompt: cleanPrompt(rest) }
-  }
   if (
     /\bat\s+\d{1,2}:\d{2}/i.test(rest) &&
     !/\bat\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/i.test(rest.replace(/(am|pm)\b/gi, ''))

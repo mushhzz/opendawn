@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Temporal } from '@js-temporal/polyfill'
+import { mainId as channel, scheduleText, type Schedule } from '../shared/app.ts'
+import { createRoutine, enqueue } from '../server/intent.ts'
+import { schedule } from '../server/schema.ts'
+import { intervalOpen, nextDue, parseRoutine, zoned } from '../server/time.ts'
+import { addChannel, appFixture, idle, workspace } from './harness.ts'
+
+const zone = 'Australia/Melbourne'
+const at = (stamp: string) => Temporal.PlainDateTime.from(stamp).toZonedDateTime(zone).epochMilliseconds
+const next = (s: Schedule, after: string) =>
+  zoned(nextDue(s, zone, at(after))!, zone)
+    .toPlainDateTime()
+    .toString({ smallestUnit: 'minute' })
+const days = [1, 2, 3, 4, 5]
+const hours = { start: '08:00', end: '22:00' }
+const weekday = { type: 'interval', minutes: 15, days, window: hours } as const
+
+test('different word order and precise short times keep the same prompt and constraints', () => {
+  for (const text of [
+    'Check my emails every 15 minutes on weekdays from 8 am to 10 pm.',
+    'Every weekday, check my emails every 15 mins between 8am and 10pm',
+    'On weekdays from 08:00 to 22:00, check my emails every quarter of an hour',
+    'Mon-Fri, 08:00–22:00, check my emails every 15 minutes.',
+    'Every 15 minutes Monday through Friday from 08:00 until 22:00, check my emails.',
+  ]) {
+    const result = parseRoutine(text, zone)
+    assert.deepEqual(result?.schedule, weekday, text)
+    assert.equal(result?.prompt.toLowerCase(), 'check my emails', text)
+  }
+  const hourly = parseRoutine('Check my email hourly from 8 am to 10 pm', zone)
+  assert.deepEqual(hourly?.schedule, { type: 'interval', minutes: 60, window: hours })
+  assert.equal(hourly?.prompt, 'Check my email')
+  assert.deepEqual(parseRoutine('Remind me to stretch every half hour on weekends', zone), {
+    kind: 'reminder',
+    prompt: 'stretch',
+    schedule: { type: 'interval', minutes: 30, days: [0, 6] },
+  })
+})
+
+test('unresolved timing never starts an all-day routine or a one-off job', (t) => {
+  const s = workspace(t)
+  for (const text of [
+    'Check my email every 15 minutes until 9pm',
+    'Check my email every 15 minutes or every hour',
+    'Check my inbox every 15 minutes from 8am to 8am',
+    'Check my inbox every hour from 8 am until 10 pm UTC',
+    'Check my inbox every hour during business hours',
+    'Every weekday, check my inbox every 30 minutes except holidays',
+    'Every 15 minutes on weekdays from 9am to noon and 3pm to 4pm, check mail',
+    'Check my email every 25 hours from 9am to 5pm',
+    'Check my email every 15 minutes from 27:00 to 8pm',
+  ]) {
+    const result = enqueue(s, { channel, text }, { desktopChat: true })
+    assert.match(result.text, /haven’t scheduled/, text)
+  }
+  for (const text of [
+    'Create an hourly budget chart',
+    'What happens every 15 minutes on weekdays?',
+    'Do not check my emails every hour',
+    'Write an example about checking email every hour on weekdays',
+  ])
+    assert.equal(parseRoutine(text, zone), undefined, text)
+  assert.equal(s.all('routines').length, 2)
+  assert.equal(s.all('jobs').length, 0)
+})
+
+test('a typed time-only reply can complete just the preceding same-channel request and repeated chat saves do not duplicate it', (t) => {
+  const s = workspace(t)
+  const other = addChannel(s).id
+  const send = (text: string, id = channel) => enqueue(s, { channel: id, text }, { desktopChat: true })
+  const unclear = 'Check my mail every 15 minutes from 8 to 10 on weekdays'
+  const question = send(unclear)
+  assert.match(question.text, /Which hours/)
+  assert.equal(s.all('routines').length, 2)
+  assert.equal(send('8 am to 10 pm', other).routine, undefined)
+  const reply = send('8 am to 10 pm')
+  const r = s.need('routines', reply.routine!)
+  assert.deepEqual(r.schedule, weekday)
+  assert.equal(r.prompt, 'Check my mail')
+  assert.match(reply.text, /8:00 AM–10:00 PM/)
+  assert.equal(send('Check my mail every 15 minutes from 8am to 10pm weekdays').routine, r.id)
+  send(unclear)
+  send('Show my scheduled tasks')
+  assert.equal(send('09:00–20:00').routine, undefined)
+  assert.equal(s.all('routines').length, 3)
+})
+
+test('an interval follow-up edits the same routine, retains limits and rejects an invented window', async (t) => {
+  let payload: unknown = { action: 'interval', minutes: 60 }
+  const { store: s, worker: w } = await appFixture(t, async function* (request) {
+    const tool = request.tools?.find((t) => t.definition.name === 'update_schedule')
+    if (tool) tool.call = payload
+    else yield 'No changes.'
+  })
+  const send = async (text: string) => {
+    const m = enqueue(s, { channel, text }, { desktopChat: true })
+    w.kick()
+    await idle(s)
+    return s.need('messages', m.id)
+  }
+  const r = await send('Check my emails every 15 minutes from 8am to 10pm weekdays')
+  const current = () => s.need('routines', r.routine!)
+  assert.equal((await send('Make it hourly')).routine, r.routine)
+  assert.deepEqual(current().schedule, { ...weekday, minutes: 60 })
+  assert.equal((await send('Only from 9 am to 5 pm please')).routine, r.routine)
+  assert.deepEqual(current().schedule, { ...weekday, minutes: 60, window: { start: '09:00', end: '17:00' } })
+  payload = { action: 'interval', minutes: 30 }
+  assert.equal((await send('Make it every 30 minutes from 8am to 10pm weekdays only')).routine, r.routine)
+  const unchanged = { ...weekday, minutes: 30 }
+  assert.deepEqual(current().schedule, unchanged)
+  payload = { action: 'interval', minutes: 60, window: { start: '00:00', end: '23:59' } }
+  assert.match((await send('Make it hourly')).text, /unchanged/)
+  assert.deepEqual(current().schedule, unchanged)
+  assert.equal(s.all('routines').length, 3)
+})
+
+test('a late tick keeps its phase and the end of the window belongs to the next run day', () => {
+  assert.equal(next(weekday, '2026-12-18T07:59'), '2026-12-18T08:00')
+  assert.equal(next(weekday, '2026-12-18T08:00:08'), '2026-12-18T08:15')
+  assert.equal(next(weekday, '2026-12-18T21:45'), '2026-12-21T08:00')
+  assert.equal(next(weekday, '2026-12-20T18:30'), '2026-12-21T08:00')
+  assert.equal(intervalOpen(weekday, zone, at('2026-12-18T22:00')), false)
+  assert.equal(intervalOpen(weekday, zone, at('2026-12-18T08:00')), true)
+  assert.equal(next({ ...weekday, window: undefined }, '2026-12-18T23:59'), '2026-12-21T00:00')
+  assert.equal(scheduleText(weekday, zone), 'Every 15 minutes · Weekdays · 8:00 AM–10:00 PM')
+})
+
+test('an overnight run belongs to the day its window opened', () => {
+  const overnight = { ...weekday, days: [5], window: { start: '22:30', end: '01:30' } }
+  assert.equal(next(overnight, '2026-12-18T23:59'), '2026-12-19T00:00')
+  assert.equal(next(overnight, '2026-12-19T00:01'), '2026-12-19T00:15')
+  assert.equal(intervalOpen(overnight, zone, at('2026-12-19T01:00')), true)
+  assert.equal(intervalOpen(overnight, zone, at('2026-12-18T01:00')), false)
+  assert.equal(next(overnight, '2026-12-19T01:15'), '2026-12-25T22:30')
+  assert.match(scheduleText(overnight), /Fridays.*next day/)
+})
+
+test('a missing DST slot is skipped and a repeated wall time is used only once', () => {
+  const sunday = { ...weekday, days: [0], window: { start: '02:00', end: '03:00' } }
+  assert.equal(next(sunday, '2026-09-27T02:55'), '2026-10-11T02:00')
+  assert.equal(next(sunday, '2026-04-05T02:45'), '2026-04-12T02:00')
+  assert.equal(
+    next({ ...sunday, window: { start: '01:30', end: '04:00' } }, '2026-10-04T01:55'),
+    '2026-10-04T03:00',
+  )
+  assert.equal(
+    next({ ...sunday, window: { start: '01:30', end: '04:00' } }, '2026-04-05T02:55'),
+    '2026-04-05T03:00',
+  )
+})
+
+test('a malformed interval never silently becomes an all-day schedule', () => {
+  assert.deepEqual(schedule.parse(weekday), weekday)
+  for (const patch of [
+    { days: [] },
+    { days: [7] },
+    { window: { start: '8', end: '10' } },
+    { window: { start: '08:00', end: '08:00' } },
+    { window: { start: '08:00' } },
+    { window: { start: '08:00', end: '24:00' } },
+    { minutes: 1441 },
+    { until: '10:00' },
+  ])
+    assert.equal(schedule.safeParse({ ...weekday, ...patch }).success, false)
+  assert.equal(schedule.safeParse({ type: 'interval', minutes: 10080 }).success, true)
+})
+
+test('a sleeping or busy host skips missed starts outside the window, while Run now stays explicit', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: at('2026-12-18T21:30') })
+  const { store: s, worker: w, calls } = await appFixture(t)
+  s.meta('preferences', { ...s.settings, timezone: zone })
+  for (const r of s.all('routines')) s.patch('routines', r.id, { enabled: false })
+  const prompt = 'List the colors of the rainbow.'
+  const r = createRoutine(s, { kind: 'routine', prompt, title: prompt, schedule: weekday, channel })
+  assert.equal(r.next, at('2026-12-18T21:45'))
+  t.mock.timers.setTime(at('2026-12-18T22:01'))
+  w.tick()
+  assert.equal(s.all('jobs').length, 0)
+  assert.equal(s.need('routines', r.id).last, undefined)
+  assert.equal(s.need('routines', r.id).next, at('2026-12-21T08:00'))
+  const queued = w.runRoutine(r, false)!
+  w.kick()
+  await idle(s)
+  assert.equal(s.need('messages', queued.id).internal, true)
+  assert.equal(calls.length, 0)
+  w.runRoutine(r, true)
+  w.kick()
+  await idle(s)
+  assert.equal(calls.length, 1)
+  t.mock.timers.setTime(at('2026-12-21T08:03'))
+  w.tick()
+  await idle(s)
+  assert.equal(calls.length, 2)
+  assert.equal(s.need('routines', r.id).next, at('2026-12-21T08:15'))
+})

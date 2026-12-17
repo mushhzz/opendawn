@@ -122,15 +122,16 @@ export const updateTask = z
     channel: id,
   })
   .partial()
+const scheduleDays = z
+  .array(z.number().int().min(0).max(6))
+  .min(1)
+  .max(7)
+  .transform((d) => [...new Set(d)])
 export const schedule = z.discriminatedUnion('type', [
   z.object({ type: z.literal('once'), at: z.number().int().positive().max(8640000000000000) }),
   z.object({
     type: z.literal('weekly'),
-    days: z
-      .array(z.number().int().min(0).max(6))
-      .min(1)
-      .max(7)
-      .transform((d) => [...new Set(d)]),
+    days: scheduleDays,
     time: hhmm,
   }),
   z.object({
@@ -139,7 +140,17 @@ export const schedule = z.discriminatedUnion('type', [
     time: hhmm,
   }),
   z.object({ type: z.literal('fortnightly'), date: z.iso.date(), time: hhmm }),
-  z.object({ type: z.literal('interval'), minutes: z.number().int().min(1).max(10080) }),
+  z
+    .strictObject({
+      type: z.literal('interval'),
+      minutes: z.number().int().min(1).max(10080),
+      days: scheduleDays.optional(),
+      window: z
+        .strictObject({ start: hhmm, end: hhmm })
+        .refine((v) => v.start !== v.end)
+        .optional(),
+    })
+    .refine((v) => !(v.window || v.days) || v.minutes <= 1440),
   z.object({
     type: z.literal('checkin'),
     times: z
